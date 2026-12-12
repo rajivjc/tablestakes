@@ -12,7 +12,7 @@ Multi-turn negotiation simulator + targeted drill trainer. The user negotiates a
 - `@anthropic-ai/sdk` 0.137.0 — held on 0.x deliberately; see `docs/STATUS.md` §5 #3
 - Anthropic API (Claude Haiku) — 13 calls per full negotiation session, 1 call per drill
 - Tailwind CSS 3.4.19 (inline, no separate CSS files beyond globals.css)
-- ESLint 9.39.5 + eslint-config-next 15.5.29 (`.eslintrc.json`; `next lint` is deprecated, §5 #1)
+- ESLint 9.39.5 + eslint-config-next 15.5.29 (flat config in `eslint.config.mjs` via `FlatCompat`; ESLint CLI, not `next lint`)
 - Vitest 5.1.2 — tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
 - Playwright smoke scripts in `scripts/` (global Playwright, not a project dependency)
 - Vercel deployment at tablestakes-sage.vercel.app
@@ -84,7 +84,7 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 npm run dev    # local development (needs ANTHROPIC_API_KEY in .env.local for real AI calls)
 npm run build  # production build
 npm start      # serve the production build (next start)
-npm run lint   # next lint over app, components, lib, tests (deprecated in Next 16, see STATUS §5 #1)
+npm run lint   # eslint (flat config) over app, components, lib, tests, vitest.config.ts
 npm test       # vitest run — unit, route and component tests; no network, no API key
 npm audit      # dependency advisories; currently clean
 

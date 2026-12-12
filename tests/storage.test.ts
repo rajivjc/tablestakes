@@ -11,6 +11,8 @@ import {
   MAX_IMPORT_BYTES,
   sanitizeDrill,
   sanitizeSession,
+  sanitizeStrategyGuess,
+  readAccuracy,
   clearSessions,
   getDrillResults,
   getSession,
@@ -554,5 +556,64 @@ describe("sanitizeDrill", () => {
       whatWorked: [],
       whatToImprove: [],
     });
+  });
+});
+
+describe("strategyGuess (GUESS-1)", () => {
+  const withGuess = (id: string, guessedId: string, correct: boolean): SessionResult => ({
+    ...session(id),
+    strategyGuess: { guessedId, correct },
+  });
+
+  it("is saved and read back with the session", () => {
+    saveSession(withGuess("g1", "evasive", false));
+    expect(getSessions()[0].strategyGuess).toEqual({ guessedId: "evasive", correct: false });
+  });
+
+  it("sanitizeSession keeps a well-formed guess", () => {
+    expect(sanitizeSession(withGuess("g1", "hardball", true))?.strategyGuess).toEqual({ guessedId: "hardball", correct: true });
+    expect(sanitizeSession(withGuess("g2", "collaborative", false))?.strategyGuess).toEqual({ guessedId: "collaborative", correct: false });
+  });
+
+  it.each<[string, unknown]>([
+    ["a string", "hardball"],
+    ["an unknown strategy id", { guessedId: "nope", correct: false }],
+    ["a non-boolean correct", { guessedId: "evasive", correct: "no" }],
+    ["a missing correct", { guessedId: "evasive" }],
+    ["correct that disagrees with the actual strategy", { guessedId: "evasive", correct: true }],
+    ["null", null],
+  ])("sanitizeSession drops %s but keeps the session", (_label, guess) => {
+    const out = sanitizeSession({ ...session("g3"), strategyGuess: guess });
+    expect(out).not.toBeNull();
+    expect(out && "strategyGuess" in out).toBe(false);
+  });
+
+  it("a session without the field stays without it", () => {
+    const out = sanitizeSession(session("plain"));
+    expect(out && "strategyGuess" in out).toBe(false);
+  });
+
+  it("sanitizeStrategyGuess checks correctness against the actual strategy", () => {
+    expect(sanitizeStrategyGuess({ guessedId: "hardball", correct: true }, "hardball")).toEqual({ guessedId: "hardball", correct: true });
+    expect(sanitizeStrategyGuess({ guessedId: "hardball", correct: false }, "hardball")).toBeNull();
+  });
+
+  it("export then import keeps a well-formed guess and drops a malformed one", () => {
+    saveSession(withGuess("good", "evasive", false));
+    const exported = buildHistoryExport();
+    exported.sessions.push({ ...session("bad"), strategyGuess: { guessedId: "evasive", correct: "yes" } } as unknown as SessionResult);
+    clearSessions();
+    expect(importHistory(JSON.stringify(exported))).toMatchObject({ ok: true, sessions: 2 });
+    const byId = Object.fromEntries(getSessions().map((s) => [s.id, s]));
+    expect(byId.good.strategyGuess).toEqual({ guessedId: "evasive", correct: false });
+    expect("strategyGuess" in byId.bad).toBe(false);
+  });
+
+  it("readAccuracy needs at least 3 guessed sessions", () => {
+    const two = [withGuess("a", "hardball", true), withGuess("b", "evasive", false), session("c")];
+    expect(readAccuracy(two)).toBeNull();
+    const three = [...two, withGuess("d", "hardball", true)];
+    expect(readAccuracy(three)).toEqual({ percent: 67, guesses: 3 });
+    expect(readAccuracy([])).toBeNull();
   });
 });

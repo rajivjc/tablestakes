@@ -7,6 +7,7 @@ import { STRATEGIES, getRandomStrategy } from "@/lib/strategies";
 import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
 import {
   saveSession,
+  type StrategyGuess,
   isStorageAvailable,
   getSessions,
   type SessionResult,
@@ -38,25 +39,77 @@ const ANALYZING_LINES = [
 
 // Full-column overlay while the debrief is requested. Only the main line is announced;
 // the rotating line is decorative and hidden from assistive tech.
-function AnalyzingOverlay() {
+interface GuessQuestion {
+  onPick: (strategyId: string) => void;
+  onSkip: () => void;
+}
+
+// Full-column overlay while the debrief is requested. Only the main line is announced;
+// the rotating line is decorative and hidden from assistive tech. In Random games it also
+// asks the player to name the opponent's strategy before the reveal.
+function AnalyzingOverlay({ question, ready }: { question: GuessQuestion | null; ready: boolean }) {
   const [line, setLine] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const id = setInterval(() => setLine((i) => (i + 1) % ANALYZING_LINES.length), ANALYZING_LINE_MS);
     return () => clearInterval(id);
   }, []);
+  const asking = question !== null;
+  // Move focus to the question when it appears
+  useEffect(() => {
+    if (asking) headingRef.current?.focus();
+  }, [asking]);
   return (
     <div
       data-testid="analyzing-overlay"
       className="fixed inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-40 bg-surface/95 flex items-center justify-center px-6"
     >
-      <div className="text-center space-y-3">
-        <div className="w-8 h-8 mx-auto border-2 border-accent/30 border-t-accent rounded-full motion-safe:animate-spin" aria-hidden="true" />
+      <div className="w-full text-center space-y-3">
+        {!ready && (
+          <div className="w-8 h-8 mx-auto border-2 border-accent/30 border-t-accent rounded-full motion-safe:animate-spin" aria-hidden="true" />
+        )}
         <p role="status" aria-live="polite" className="text-sm text-gray-200">
-          Analyzing your negotiation.
+          {ready ? "Analysis ready." : "Analyzing your negotiation."}
         </p>
-        <p data-testid="analyzing-line" aria-hidden="true" className="text-xs font-mono text-muted">
-          {ANALYZING_LINES[line]}
-        </p>
+        {!ready && (
+          <p data-testid="analyzing-line" aria-hidden="true" className="text-xs font-mono text-muted">
+            {ANALYZING_LINES[line]}
+          </p>
+        )}
+        {question && (
+          <div
+            data-testid="guess-question"
+            role="group"
+            aria-labelledby="guess-heading"
+            className="pt-6 space-y-3"
+          >
+            <h2
+              id="guess-heading"
+              ref={headingRef}
+              tabIndex={-1}
+              className="font-display text-xl text-gray-100 italic focus:outline-none"
+            >
+              What were they playing?
+            </h2>
+            <div className="grid grid-cols-2 gap-2">
+              {STRATEGIES.map((st) => (
+                <button
+                  key={st.id}
+                  onClick={() => question.onPick(st.id)}
+                  className="min-h-[44px] px-3 rounded-lg border border-subtle text-sm text-gray-200 hover:border-accent hover:text-accent transition-colors"
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={question.onSkip}
+              className="min-h-[44px] min-w-[44px] px-4 text-xs font-mono text-muted hover:text-gray-200 tracking-wider uppercase transition-colors"
+            >
+              Skip
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -138,6 +191,13 @@ export default function Home() {
   // Latest momentum history for the session save (read after async work), and a
   // once-per-game guard so a session is saved exactly once, on debrief success.
   const momentumHistoryRef = useRef<number[]>([50]);
+
+  // Strategy guess (Random games): undefined = not answered yet, null = skipped.
+  // A debrief that arrives before the answer is held until the player answers or skips.
+  const guessRef = useRef<StrategyGuess | null | undefined>(undefined);
+  const [guessAnswered, setGuessAnswered] = useState(false);
+  const [strategyGuess, setStrategyGuess] = useState<StrategyGuess | null>(null);
+  const [heldDebrief, setHeldDebrief] = useState<{ data: DebriefData; finalMessages: Message[] } | null>(null);
   const sessionSavedRef = useRef(false);
 
   // Drill state
@@ -307,6 +367,7 @@ export default function Home() {
     sessionSavedRef.current = false;
     clearInProgress();
     setResumable(null);
+    resetGuess();
 
     if (difficulty === "hard") {
       setCurveball(getRandomCurveball());
@@ -319,7 +380,7 @@ export default function Home() {
 
   // Save session to localStorage
   const saveCurrentSession = useCallback(
-    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[]) => {
+    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[], guess: StrategyGuess | null) => {
       if (!storageAvailable || !activeStrategy) return;
 
       const presetMatch = SCENARIOS.find((s) => s.briefing === scenario);
@@ -377,6 +438,7 @@ export default function Home() {
         ...(hasPrepContent ? { prepPlan } : {}),
         ...(debriefData.planAdherence ? { planAdherence: debriefData.planAdherence } : {}),
         ...(curveball ? { curveballLabel: curveball.label, curveballTurn: curveballTurn ?? undefined } : {}),
+        ...(guess ? { strategyGuess: guess } : {}),
         score: debriefData.overallScore,
         momentum: momentumValues,
         turns,
@@ -508,19 +570,12 @@ export default function Home() {
 
       const data: DebriefData = await res.json();
       await holdOverlay();
-      clearRevealTimers();
-      setRevealStage(0);
-      setDebrief(data);
-      setScreen("debrief");
-      track("debrief_viewed", { score_bucket: scoreBucket(data.overallScore), difficulty });
-      clearInProgress();
-      setResumable(null);
-
-      // Save session to localStorage, exactly once per game
-      if (!sessionSavedRef.current) {
-        sessionSavedRef.current = true;
-        saveCurrentSession(data, finalMessages, momentumHistoryRef.current);
+      // Random game and no answer yet: hold the reveal (no timeout) until the player answers or skips
+      if (strategyChoice === "random" && guessRef.current === undefined) {
+        setHeldDebrief({ data, finalMessages });
+        return;
       }
+      showDebrief(data, finalMessages, guessRef.current ?? null);
     } catch {
       track("debrief_failed", {});
       await holdOverlay();
@@ -528,6 +583,45 @@ export default function Home() {
     } finally {
       setIsAnalyzing(false);
     }
+  };
+
+  // Reveal the debrief and save the session (exactly once per game)
+  const showDebrief = (data: DebriefData, finalMessages: Message[], guess: StrategyGuess | null) => {
+    clearRevealTimers();
+    setRevealStage(0);
+    setDebrief(data);
+    setScreen("debrief");
+    track("debrief_viewed", { score_bucket: scoreBucket(data.overallScore), difficulty });
+    clearInProgress();
+    setResumable(null);
+    if (!sessionSavedRef.current) {
+      sessionSavedRef.current = true;
+      saveCurrentSession(data, finalMessages, momentumHistoryRef.current, guess);
+    }
+  };
+
+  // Answer (or skip, with null) the "What were they playing?" question
+  const answerGuess = (guessedId: string | null) => {
+    if (guessRef.current !== undefined || !activeStrategy) return;
+    const guess: StrategyGuess | null = guessedId
+      ? { guessedId, correct: guessedId === activeStrategy.id }
+      : null;
+    guessRef.current = guess;
+    setGuessAnswered(true);
+    setStrategyGuess(guess);
+    if (guess) track("strategy_guessed", { correct: guess.correct });
+    if (heldDebrief) {
+      const held = heldDebrief;
+      setHeldDebrief(null);
+      showDebrief(held.data, held.finalMessages, guess);
+    }
+  };
+
+  const resetGuess = () => {
+    guessRef.current = undefined;
+    setGuessAnswered(false);
+    setStrategyGuess(null);
+    setHeldDebrief(null);
   };
 
   // Resume a game from before a reload
@@ -561,6 +655,7 @@ export default function Home() {
     setFailedTurnText(null);
     setUserInput("");
     sessionSavedRef.current = false;
+    resetGuess();
     setResumable(null);
     setScreen("negotiation");
     // All six moves were played but no debrief came back: go straight to analysing
@@ -709,6 +804,7 @@ export default function Home() {
     sessionSavedRef.current = false;
     clearInProgress();
     setResumable(null);
+    resetGuess();
   };
 
   // Header "New game" / logo: confirm first if a negotiation is under way
@@ -809,7 +905,16 @@ export default function Home() {
       </header>
 
       {/* Outside the screen containers: .screen-enter keeps a transform, which would trap position:fixed */}
-      {isAnalyzing && <AnalyzingOverlay />}
+      {(isAnalyzing || heldDebrief) && (
+        <AnalyzingOverlay
+          ready={heldDebrief !== null}
+          question={
+            strategyChoice === "random" && !guessAnswered
+              ? { onPick: (id) => answerGuess(id), onSkip: () => answerGuess(null) }
+              : null
+          }
+        />
+      )}
 
       <div className="flex-1 max-w-lg mx-auto w-full">
         {/* ── SCREEN 1: SETUP ── */}
@@ -1346,6 +1451,13 @@ export default function Home() {
                       {STRATEGIES.find((s) => s.id === debrief.strategy)
                         ?.description || ""}
                     </p>
+                    {strategyGuess && (
+                      <p data-testid="guess-result" className="text-sm text-gray-200 pt-1">
+                        {strategyGuess.correct
+                          ? "You read it."
+                          : `You guessed ${STRATEGIES.find((s) => s.id === strategyGuess.guessedId)?.label ?? strategyGuess.guessedId}. They were playing ${debrief.strategyLabel}.`}
+                      </p>
+                    )}
                   </>
                 ) : (
                   <>

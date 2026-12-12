@@ -68,6 +68,16 @@ export default function SessionCard({ session }: SessionCardProps) {
                 {session.difficulty === "easy" ? "Easy" : session.difficulty === "hard" ? "Hard" : "Medium"}
               </span>
             )}
+            {session.strategyGuess && (
+              <span
+                data-testid="guess-tag"
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                  session.strategyGuess.correct ? "bg-emerald-400/15 text-emerald-400" : "bg-subtle/50 text-muted"
+                }`}
+              >
+                {session.strategyGuess.correct ? "read" : "missed"}
+              </span>
+            )}
             {session.curveballLabel && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-400/15 text-red-400">
                 {session.curveballLabel}

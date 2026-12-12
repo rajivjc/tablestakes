@@ -219,6 +219,9 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
             <p className="text-xs font-mono text-muted tracking-wider uppercase mt-1">
               Score
             </p>
+            <p className="text-[11px] font-mono text-muted mt-1">
+              Graded by an AI.
+            </p>
           </div>
 
           {/* Verdict */}

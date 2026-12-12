@@ -26,7 +26,7 @@ const debriefPayload = {
 const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specific number'], whatToImprove: ['Pause after the number'] };
 
 /** Run the main flow; returns analytics logs, all requests, console errors. */
-async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false } = {}) {
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
@@ -81,6 +81,14 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
         limitCardVisible = await page.getByTestId('limit-card').isVisible().catch(() => false);
         break;
       }
+    }
+    // GUESS-1: Random games ask "What were they playing?" before the reveal. Skip (sends nothing)
+    // unless this run picks a strategy.
+    const question = page.getByTestId('guess-question');
+    if (!limitCardVisible && await question.waitFor({ timeout: 4000 }).then(() => true, () => false)) {
+      await (guessPick
+        ? question.getByRole('button', { name: guessPick, exact: true })
+        : question.getByRole('button', { name: 'Skip', exact: true })).click();
     }
     await page.waitForTimeout(1800);
     if (debriefFail) {
@@ -149,6 +157,13 @@ expectTrue('debrief 500: api_error {debrief} then debrief_failed, no debrief_vie
 const pf = await runFlow('?debug_analytics=1', { planFirst: true });
 expectTrue('Plan first on: CTA logs start {"mode":"prep"} once', pf.analytics.filter((l) => l.startsWith('[analytics] start ')).join('|') === '[analytics] start {"mode":"prep"}', pf.analytics.filter((l) => l.includes(' start ')).join(' | '));
 expectTrue('Plan first on: turns and debrief still logged', pf.analytics.filter((l) => l.includes('turn_sent')).length === 6 && pf.analytics.some((l) => l.includes('debrief_viewed')));
+
+const g = await runFlow('?debug_analytics=1', { guessPick: 'Evasive' });
+const guessLogs = g.analytics.filter((l) => l.includes('strategy_guessed'));
+expectTrue('GUESS-1: a pick logs strategy_guessed once with a boolean "correct", before debrief_viewed',
+  guessLogs.length === 1 && /^\[analytics\] strategy_guessed \{"correct":(true|false)\}$/.test(guessLogs[0]) &&
+  g.analytics.findIndex((l) => l.includes('strategy_guessed')) < g.analytics.findIndex((l) => l.includes('debrief_viewed')), guessLogs.join(' | '));
+expectTrue('GUESS-1: Skip sends nothing', !a.analytics.some((l) => l.includes('strategy_guessed')));
 
 // ── 4 + 5: no debug ──
 console.log('── 4–5. Without debug_analytics ──');

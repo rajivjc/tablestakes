@@ -1,4 +1,4 @@
-import type { SessionResult } from "@/lib/storage";
+import { readAccuracy, type SessionResult } from "@/lib/storage";
 
 interface StatsRowProps {
   sessions: SessionResult[];
@@ -9,6 +9,8 @@ export default function StatsRow({ sessions }: StatsRowProps) {
   const scores = sessions.map((s) => s.score);
   const avg = count > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / count) : 0;
   const best = count > 0 ? Math.max(...scores) : 0;
+  // Shown once at least 3 sessions carry a strategy guess
+  const accuracy = readAccuracy(sessions);
 
   const stats = [
     { label: "Sessions", value: count.toString() },
@@ -17,6 +19,7 @@ export default function StatsRow({ sessions }: StatsRowProps) {
   ];
 
   return (
+    <div className="space-y-2">
     <div className="grid grid-cols-3 gap-2">
       {stats.map((stat) => (
         <div
@@ -31,6 +34,16 @@ export default function StatsRow({ sessions }: StatsRowProps) {
           </p>
         </div>
       ))}
+    </div>
+    {accuracy && (
+      <p
+        data-testid="read-accuracy"
+        className="flex items-baseline justify-between bg-surface-raised border border-subtle rounded-lg px-3 py-2 text-[11px] font-mono text-muted tracking-wider uppercase"
+      >
+        <span>Read accuracy {accuracy.percent}%</span>
+        <span className="normal-case tracking-normal">{accuracy.guesses} guesses</span>
+      </p>
+    )}
     </div>
   );
 }

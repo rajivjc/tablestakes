@@ -4,7 +4,12 @@ import { useState, useEffect } from "react";
 import { getDrillResults, clearDrillResults, type DrillResult } from "@/lib/storage";
 import { DRILL_TYPES, type DrillType } from "@/lib/drillScenarios";
 
-export default function DrillHistory() {
+interface DrillHistoryProps {
+  /** Called after the drill history is cleared, so the parent can refresh what it derives from it. */
+  onCleared?: () => void;
+}
+
+export default function DrillHistory({ onCleared }: DrillHistoryProps = {}) {
   const [results, setResults] = useState<DrillResult[]>([]);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
@@ -16,6 +21,7 @@ export default function DrillHistory() {
     clearDrillResults();
     setResults([]);
     setShowClearConfirm(false);
+    onCleared?.();
   };
 
   // Stats

@@ -20,7 +20,7 @@ const config: Config = {
         },
         danger: "#c44b4b",
         success: "#4b9c6b",
-        muted: "#6b6b78",
+        muted: "#8b8b98",
         subtle: "#3a3a44",
       },
       fontFamily: {

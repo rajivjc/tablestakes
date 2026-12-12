@@ -86,7 +86,7 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
                 x={padX - 6}
                 y={y + 3}
                 textAnchor="end"
-                fill="#6b6b78"
+                fill="#8b8b98"
                 fontSize={9}
                 fontFamily="JetBrains Mono, monospace"
               >
@@ -157,7 +157,7 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
             x={p.x}
             y={height - 6}
             textAnchor="middle"
-            fill="#6b6b78"
+            fill="#8b8b98"
             fontSize={8}
             fontFamily="JetBrains Mono, monospace"
           >

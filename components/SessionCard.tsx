@@ -73,7 +73,7 @@ export default function SessionCard({ session }: SessionCardProps) {
                 {session.curveballLabel}
               </span>
             )}
-            <span className="text-[10px] text-subtle">
+            <span className="text-[10px] text-muted">
               {formatRelativeDate(session.timestamp)}
             </span>
           </div>
@@ -179,7 +179,7 @@ export default function SessionCard({ session }: SessionCardProps) {
                       >
                         {flag.label}
                       </span>
-                      <span className="text-[10px] font-mono text-subtle shrink-0">
+                      <span className="text-[10px] font-mono text-muted shrink-0">
                         Turn {flag.turnNumber}
                       </span>
                     </div>

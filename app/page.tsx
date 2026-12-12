@@ -62,6 +62,7 @@ export default function Home() {
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [isCustomScenario, setIsCustomScenario] = useState(false);
   const [showStrategies, setShowStrategies] = useState(false);
+  const [confirmNewGame, setConfirmNewGame] = useState(false);
   const [planFirst, setPlanFirst] = useState(false);
 
   // Game state
@@ -464,6 +465,7 @@ export default function Home() {
 
   // Reset
   const resetGame = () => {
+    setConfirmNewGame(false);
     setScreen("setup");
     setMessages([]);
     setTurnNumber(0);
@@ -478,6 +480,15 @@ export default function Home() {
     setCurveballTurn(null);
     setError(null);
     setUserInput("");
+  };
+
+  // Header "New game" / logo: confirm first if a negotiation is under way
+  const requestNewGame = () => {
+    if (screen === "negotiation" && turnNumber > 0) {
+      setConfirmNewGame(true);
+    } else {
+      resetGame();
+    }
   };
 
   // Keyboard submit
@@ -503,8 +514,8 @@ export default function Home() {
       <header className="sticky top-0 z-50 bg-surface/80 backdrop-blur-md border-b border-subtle/30">
         <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between">
           <button
-            onClick={resetGame}
-            className="flex items-baseline gap-1.5 hover:opacity-80 transition-opacity"
+            onClick={requestNewGame}
+            className="-my-2 min-h-[44px] flex items-center gap-1.5 hover:opacity-80 transition-opacity"
           >
             <h1 className="font-display text-xl text-accent italic">
               TableStakes
@@ -527,14 +538,45 @@ export default function Home() {
             )}
             {screen !== "setup" && screen !== "prep" && screen !== "history" && screen !== "drill-picker" && screen !== "drill-active" && (
               <button
-                onClick={resetGame}
-                className="text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
+                onClick={requestNewGame}
+                aria-expanded={confirmNewGame}
+                className="-my-2 -mr-2 min-h-[44px] min-w-[44px] px-2 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
               >
                 New game
               </button>
             )}
           </div>
         </div>
+
+        {/* Inline confirm for abandoning a negotiation in progress */}
+        {confirmNewGame && (
+          <div
+            role="alertdialog"
+            aria-labelledby="confirm-new-game-title"
+            className="absolute left-0 right-0 top-full bg-surface-raised border-b border-subtle"
+          >
+            <div className="max-w-lg mx-auto px-4 py-3 space-y-3">
+              <p id="confirm-new-game-title" className="text-sm text-gray-200">
+                Leave this negotiation? This game won&apos;t be saved.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  autoFocus
+                  onClick={() => setConfirmNewGame(false)}
+                  className="flex-1 min-h-[44px] rounded-lg text-sm font-medium border border-subtle text-gray-200 hover:border-muted transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={resetGame}
+                  className="flex-1 min-h-[44px] rounded-lg text-sm font-medium bg-danger/20 text-red-400 border border-danger/30 hover:bg-danger/30 transition-colors"
+                >
+                  Leave
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       <div className="flex-1 max-w-lg mx-auto w-full">
@@ -554,22 +596,26 @@ export default function Home() {
             {/* Example debrief (static illustration, not a result) */}
             <figure
               aria-label="Example debrief"
-              className="rounded-lg border border-dashed border-subtle px-4 pt-3 pb-4 space-y-3"
+              className="rounded-lg border border-dashed border-subtle px-4 py-3"
             >
               <figcaption className="text-[11px] font-mono text-muted tracking-wider uppercase">
                 Example debrief
               </figcaption>
-              <div aria-hidden="true" className="opacity-80 space-y-3">
-                <ScoreDial score={74} />
-                <p className="text-center text-xs text-muted">
-                  Your opponent was playing{" "}
-                  <span className="font-display text-base text-accent italic">Hardball</span>
-                </p>
-                <p className="text-sm text-gray-400 border-l border-subtle pl-3">
-                  <span className="font-mono text-[11px] text-muted mr-1.5">Turn 2</span>
-                  You named a number, then explained it for three sentences. The
-                  explanation gave them room to push back.
-                </p>
+              <div className="mt-2 flex items-center gap-3">
+                <div aria-hidden="true" className="shrink-0">
+                  <ScoreDial score={74} compact />
+                </div>
+                <div className="min-w-0 space-y-1.5">
+                  <p className="text-xs text-muted">
+                    Your opponent was playing{" "}
+                    <span className="font-display text-sm text-accent italic">Hardball</span>
+                  </p>
+                  <p className="text-xs text-gray-400 leading-snug">
+                    <span className="font-mono text-[11px] text-muted mr-1">Turn 2</span>
+                    You named a number, then explained it for three sentences. That
+                    gave them room to push back.
+                  </p>
+                </div>
               </div>
             </figure>
 
@@ -603,7 +649,7 @@ export default function Home() {
                 <button
                   onClick={selectCustom}
                   aria-pressed={isCustomScenario}
-                  className={`chip px-3 py-1.5 rounded-full text-sm border ${
+                  className={`chip min-h-[44px] px-4 py-1.5 rounded-full text-sm border ${
                     isCustomScenario
                       ? "chip-selected border-accent"
                       : "border-subtle text-gray-300 hover:border-muted"
@@ -620,7 +666,7 @@ export default function Home() {
                   placeholder="Describe your own scenario..."
                   aria-label="Scenario briefing"
                   rows={3}
-                  className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 pr-8 text-sm text-gray-200 placeholder:text-subtle focus:outline-none focus:border-accent/50 resize-none"
+                  className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 pr-11 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
                 />
                 {scenario && (
                   <button
@@ -629,10 +675,15 @@ export default function Home() {
                       setSelectedPreset(null);
                       setIsCustomScenario(false);
                     }}
-                    className="absolute top-2.5 right-2.5 w-5 h-5 flex items-center justify-center rounded-full bg-subtle/50 text-muted hover:text-gray-200 hover:bg-subtle transition-colors text-xs"
+                    className="group absolute top-0 right-0 w-11 h-11 flex items-center justify-center rounded-lg"
                     aria-label="Clear scenario"
                   >
-                    &times;
+                    <span
+                      aria-hidden="true"
+                      className="w-5 h-5 flex items-center justify-center rounded-full bg-subtle/50 text-muted group-hover:text-gray-200 group-hover:bg-subtle transition-colors text-xs"
+                    >
+                      &times;
+                    </span>
                   </button>
                 )}
               </div>
@@ -729,9 +780,9 @@ export default function Home() {
                   <button
                     key={d.id}
                     onClick={() => setDifficulty(d.id)}
-                    className={`flex-1 px-3 py-1.5 rounded-full text-sm font-medium border transition-all ${
+                    className={`flex-1 min-h-[44px] px-3 py-1.5 rounded-full text-sm font-medium border transition-all ${
                       difficulty === d.id
-                        ? "bg-accent text-white border-accent"
+                        ? "bg-accent text-surface border-accent"
                         : "border-subtle text-muted hover:border-muted"
                     }`}
                   >
@@ -747,7 +798,7 @@ export default function Home() {
 
             {/* How this works (collapsible) */}
             <details className="group">
-              <summary className="text-xs font-mono text-muted tracking-wider uppercase cursor-pointer hover:text-gray-400 transition-colors flex items-center gap-1.5">
+              <summary className="min-h-[44px] text-xs font-mono text-muted tracking-wider uppercase cursor-pointer hover:text-gray-400 transition-colors flex items-center gap-1.5">
                 <span className="transition-transform group-open:rotate-90">
                   ▸
                 </span>
@@ -784,7 +835,7 @@ export default function Home() {
                   role="switch"
                   aria-checked={planFirst}
                   onClick={togglePlanFirst}
-                  className="w-full flex items-center gap-3 text-left"
+                  className="w-full min-h-[44px] flex items-center gap-3 text-left"
                 >
                   <span
                     className={`relative shrink-0 w-9 h-5 rounded-full border transition-colors ${
@@ -858,7 +909,7 @@ export default function Home() {
                   <p className="text-[11px] font-mono text-muted">
                     You&apos;re negotiating with an AI.
                   </p>
-                  <p className="text-xs text-subtle">
+                  <p className="text-xs text-muted">
                     Make your opening move.
                   </p>
                 </div>
@@ -910,9 +961,9 @@ export default function Home() {
 
             {/* Input area */}
             {turnNumber < TOTAL_TURNS && !isAnalyzing && (
-              <div className="border-t border-subtle/30 p-4">
+              <div className="border-t border-subtle/30 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
                 {error && (
-                  <p className="text-xs text-danger mb-2">{error}</p>
+                  <p className="text-xs text-red-400 mb-2">{error}</p>
                 )}
                 <div className="flex gap-2 items-end">
                   <textarea
@@ -927,7 +978,7 @@ export default function Home() {
                     }
                     rows={2}
                     disabled={isLoading}
-                    className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-sm text-gray-200 placeholder:text-subtle focus:outline-none focus:border-accent/50 resize-none disabled:opacity-50"
+                    className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none disabled:opacity-50"
                   />
                   <button
                     onClick={sendTurn}
@@ -937,7 +988,7 @@ export default function Home() {
                     Send
                   </button>
                 </div>
-                <p className="text-[10px] text-subtle mt-1.5 text-center">
+                <p className="text-[10px] text-muted mt-1.5 text-center">
                   {TOTAL_TURNS - turnNumber} move
                   {TOTAL_TURNS - turnNumber !== 1 ? "s" : ""} remaining
                 </p>
@@ -1060,7 +1111,7 @@ export default function Home() {
                       </p>
                       {debrief.planAdherence.deviations.map((point, i) => (
                         <div key={i} className="flex items-start gap-2 text-sm text-gray-400">
-                          <span className="text-amber-400 mt-0.5 shrink-0">&nearr;</span>
+                          <span className="text-amber-400 mt-0.5 shrink-0">{"↗"}</span>
                           <span>{point}</span>
                         </div>
                       ))}
@@ -1127,7 +1178,7 @@ export default function Home() {
                           >
                             {flag.label}
                           </span>
-                          <span className="text-[10px] font-mono text-subtle shrink-0">
+                          <span className="text-[10px] font-mono text-muted shrink-0">
                             Turn {flag.turnNumber}
                           </span>
                         </div>
@@ -1149,26 +1200,26 @@ export default function Home() {
               <div className="grid grid-cols-4 gap-2">
                 <button
                   onClick={() => handleShare("linkedin")}
-                  className="chip border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
+                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
                 >
                   LinkedIn
                 </button>
                 <button
                   onClick={() => handleShare("x")}
-                  className="chip border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
+                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
                 >
                   X
                 </button>
                 <button
                   onClick={() => handleShare("copy")}
-                  className="chip border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
+                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
                 >
                   {copied ? "Copied" : "Copy"}
                 </button>
                 <button
                   onClick={handleDownload}
                   disabled={isSaving}
-                  className="chip border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center disabled:opacity-50"
+                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center disabled:opacity-50"
                 >
                   {isSaving ? "Saving..." : "Download"}
                 </button>
@@ -1186,7 +1237,7 @@ export default function Home() {
               {storageAvailable && (
                 <button
                   onClick={() => setScreen("history")}
-                  className="w-full py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
+                  className="w-full min-h-[44px] py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
                 >
                   View History
                 </button>

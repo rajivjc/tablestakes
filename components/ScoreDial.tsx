@@ -1,18 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 interface ScoreDialProps {
   score: number; // 0-100
+  /** Smaller dial for inline illustrations. */
+  compact?: boolean;
 }
 
-export default function ScoreDial({ score }: ScoreDialProps) {
-  const [animated, setAnimated] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setAnimated(true), 100);
-    return () => clearTimeout(timer);
-  }, []);
+// The dial always renders its final state. The fill-in is a CSS animation
+// (`.dial-animate`) that only runs when the user has not asked for reduced motion.
+export default function ScoreDial({ score, compact = false }: ScoreDialProps) {
 
   // SVG arc calculations
   const radius = 50;
@@ -44,8 +40,8 @@ export default function ScoreDial({ score }: ScoreDialProps) {
   return (
     <div className="flex flex-col items-center">
       <svg
-        width="200"
-        height="120"
+        width={compact ? 112 : 200}
+        height={compact ? 67 : 120}
         viewBox="0 0 120 70"
         className="overflow-visible"
       >
@@ -66,7 +62,7 @@ export default function ScoreDial({ score }: ScoreDialProps) {
           strokeWidth="8"
           strokeLinecap="round"
           strokeDasharray={circumference}
-          strokeDashoffset={animated ? offset : circumference}
+          strokeDashoffset={offset}
           className="dial-animate"
           style={{
             filter: `drop-shadow(0 0 8px ${scoreColor}40)`,
@@ -83,7 +79,7 @@ export default function ScoreDial({ score }: ScoreDialProps) {
           fontSize="28"
           fontWeight="400"
         >
-          {animated ? score : 0}
+          {score}
         </text>
 
         {/* /100 label */}
@@ -91,7 +87,7 @@ export default function ScoreDial({ score }: ScoreDialProps) {
           x="60"
           y="64"
           textAnchor="middle"
-          fill="#6b6b78"
+          fill="#8b8b98"
           fontSize="9"
           fontFamily="JetBrains Mono, monospace"
         >
@@ -100,7 +96,7 @@ export default function ScoreDial({ score }: ScoreDialProps) {
       </svg>
 
       <span
-        className="text-sm font-medium -mt-1 tracking-wide"
+        className={`${compact ? "text-xs" : "text-sm"} font-medium -mt-1 tracking-wide`}
         style={{ color: scoreColor }}
       >
         {label}

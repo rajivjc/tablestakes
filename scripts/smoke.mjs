@@ -73,7 +73,7 @@ page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 
 let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500;
 // Stubbed failures: queues of HTTP statuses consumed per request (debrief, or turn N). Empty = 200.
-let debriefStatuses = [], turnStatuses = {}, expectStubFailures = false, sentByTurn = {};
+let debriefStatuses = [], turnStatuses = {}, expectStubFailures = false, sentByTurn = {}, momentumByTurn = {}, turnBodies = [];
 const LIMIT_TEXT = 'Daily session limit reached. Try again tomorrow.';
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
@@ -85,7 +85,9 @@ await page.route('**/api/negotiate', async route => {
     if (forced) return route.fulfill({ status: forced, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     const i = Math.min(turnIdx++, turnReplies.length - 1);
     sentByTurn[b.turnNumber] = { user: b.messages[b.messages.length - 1].content, them: turnReplies[i] };
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: 40 + b.turnNumber * 6 }) });
+    turnBodies.push(b);
+    const mom = momentumByTurn[b.turnNumber] ?? (40 + b.turnNumber * 6);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: mom }) });
   }
   if (b.type === 'debrief') {
     const forced = debriefStatuses.shift();
@@ -327,7 +329,7 @@ await check('first run setup'); await shot('00-first-run');
 {
   turnIdx = 0; lastTurnBody = null;
   await startBtn().click(); await page.waitForTimeout(700);
-  const onNeg = await page.getByText('You speak first.').isVisible();
+  const onNeg = await page.getByText('You speak first.', { exact: true }).isVisible();
   await page.locator('textarea').last().fill('I would like to talk about my compensation.');
   await page.keyboard.press('Enter'); await page.waitForTimeout(900);
   assert(onNeg && lastTurnBody && lastTurnBody.scenario === SALARY_BRIEFING, `2. CTA reaches negotiation with the Salary briefing ${JSON.stringify({ onNeg, scenario: lastTurnBody && lastTurnBody.scenario.slice(0, 40) })}`);
@@ -415,6 +417,8 @@ await check('first run setup'); await shot('00-first-run');
     return { text: svg.querySelector('text').textContent.trim(), dash: getComputedStyle(fill).strokeDashoffset, attr: fill.getAttribute('stroke-dashoffset'), animations: document.getAnimations().length, smooth: getComputedStyle(document.documentElement).scrollBehavior };
   });
   assert(r.text === '74' && Math.abs(parseFloat(r.dash) - parseFloat(r.attr)) < 0.01 && r.animations === 0 && r.smooth !== 'smooth', `A9. reduced motion: dial final immediately, no CSS animations on setup ${JSON.stringify(r)}`);
+  const pulseAnim = await p3.evaluate(() => { const d = document.createElement('div'); d.className = 'momentum-pulse'; document.body.appendChild(d); const a = getComputedStyle(d).animationName; d.remove(); return a; });
+  assert(pulseAnim === 'none', `C7c. reduced motion: the meter pulse class does not animate (${pulseAnim})`);
   await ctx3.close();
 }
 
@@ -452,7 +456,7 @@ await openStyles();
 await page.getByRole('button', { name: 'Hardball' }).click(); await page.waitForTimeout(250);
 await setPlanFirst(false);
 await startBtn().click(); await page.waitForTimeout(700);
-rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
+rec('  reached negotiation: ' + await page.getByText('You speak first.', { exact: true }).isVisible());
 {
   const r = await inFirstViewport(NEGOTIATION_AI_LINE);
   assert(r.ok, `turn 0: "${NEGOTIATION_AI_LINE}" visible without scrolling ${JSON.stringify(r)}`);
@@ -556,7 +560,7 @@ await tas.nth(1).fill("I won't go below $7.5K/month.");
 await tas.nth(2).fill('Open at $11K anchored to the extra scope they added.');
 await check('prep screen filled'); await shot('04b-prep-filled');
 await page.getByRole('button', { name: 'Start Negotiation' }).click(); await page.waitForTimeout(700);
-rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
+rec('  reached negotiation: ' + await page.getByText('You speak first.', { exact: true }).isVisible());
 await play6('04-prep', { wait: 0 });
 {
   // R6. A download taken mid-reveal must capture the final state: same PNG as one taken afterwards.
@@ -678,7 +682,7 @@ async function sendMove(text) {
   await check('setup with resume banner'); await shot('07-resume-banner');
   await banner.getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
   const bubbles = await userBubbles();
-  const opp = await page.getByText('Opponent', { exact: true }).count();
+  const opp = await page.getByTestId('bubble-assistant').count();
   turnIdx = 3; lastTurnBody = null;
   await sendMove('Move 4: Let us settle at 165K.');
   assert(!!stored.session && /Move 4 of 6/.test(bannerText) && bubbles === 3 && opp === 3 && lastTurnBody && lastTurnBody.turnNumber === 4 && lastTurnBody.messages.length === 7,
@@ -880,6 +884,103 @@ await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await pa
   assert(kept.length === 3 && kept.every(g => g && typeof g.correct === 'boolean') && malformed && !('strategyGuess' in malformed),
     `G7. export → import keeps strategyGuess on 3 sessions and drops a malformed one ${JSON.stringify({ kept, malformedGuess: malformed && malformed.strategyGuess })}`);
   await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
+}
+
+// ── CHAT-1: negotiation chat identity and drama ──
+rec('── 10. Negotiation chat (CHAT-1) ──');
+await reset();
+await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(150);
+await openStyles(); await page.getByRole('button', { name: 'Hardball' }).click(); await page.waitForTimeout(150);
+await page.getByRole('button', { name: 'Hard', exact: true }).click(); await page.waitForTimeout(150);
+await setPlanFirst(false);
+{
+  turnIdx = 0; turnBodies = []; momentumByTurn = { 1: 57, 2: 40 };
+  // getCurveballTurn() picks 3 or 4 with Math.random() < 0.5: force turn 4 for this game only
+  await page.evaluate(() => { window.__rnd = Math.random; Math.random = () => 0.99; });
+  await startBtn().click();
+  await page.evaluate(() => { Math.random = window.__rnd; delete window.__rnd; });
+  await page.waitForTimeout(700);
+  const brief0 = await page.getByTestId('pinned-brief').evaluate(el => el.open);
+  const sendText = async (t) => {
+    await page.locator('textarea').last().fill(`Move ${t}: distinct message number ${t}.`);
+    const timing = page.evaluate(() => new Promise(res => {
+      const t0 = performance.now(), n0 = document.querySelectorAll('[data-testid="bubble-assistant"]').length; let typing = null;
+      const iv = setInterval(() => {
+        const ty = document.querySelector('[data-testid="typing"]'); if (ty && typing === null) typing = ty.textContent;
+        if (document.querySelectorAll('[data-testid="bubble-assistant"]').length > n0) { clearInterval(iv); res({ ms: Math.round(performance.now() - t0), typing }); }
+      }, 10);
+      setTimeout(() => { clearInterval(iv); res({ ms: null, typing }); }, 5000);
+    }));
+    await page.keyboard.press('Enter');
+    const r = await timing; await page.waitForTimeout(250); return r;
+  };
+  const t1 = await sendText(1);
+  await page.waitForTimeout(500); // fill (0.4s) and label colour (0.3s) transitions settle
+  const m1 = await page.evaluate(() => { const f = document.querySelector('[data-testid="momentum-fill"]'); const fb = f.getBoundingClientRect(); const track = f.parentElement.getBoundingClientRect();
+    return { side: f.dataset.side, left: Math.round(fb.left - track.left), centre: Math.round(track.width / 2), bg: getComputedStyle(f).backgroundImage.includes('75, 156, 107'),
+      label: document.querySelector('[data-testid="momentum-label"]').textContent, labelColor: getComputedStyle(document.querySelector('[data-testid="momentum-label"]')).color,
+      delta: document.querySelector('[data-testid="momentum-delta"]').textContent }; });
+  const brief1 = await page.getByTestId('pinned-brief').evaluate(el => el.open);
+  const roleLabel = await page.getByTestId('bubble-assistant').first().locator('span').first().textContent();
+  const mono = await page.getByTestId('monogram').first().textContent();
+  await check('chat after turn 1'); await shot('10a-chat-t1');
+  await assertContrast('user bubble text', page.getByTestId('bubble-user').first().locator('div'));
+  const t2 = await sendText(2);
+  await page.waitForTimeout(500); // fill (0.4s) and label colour (0.3s) transitions settle
+  const m2 = await page.evaluate(() => { const f = document.querySelector('[data-testid="momentum-fill"]'); const fb = f.getBoundingClientRect(); const track = f.parentElement.getBoundingClientRect();
+    return { side: f.dataset.side, right: Math.round(fb.right - track.left), centre: Math.round(track.width / 2), bg: getComputedStyle(f).backgroundImage.includes('196, 75, 75'),
+      label: document.querySelector('[data-testid="momentum-label"]').textContent, delta: document.querySelector('[data-testid="momentum-delta"]').textContent }; });
+  assert(m1.side === 'you' && Math.abs(m1.left - m1.centre) <= 1 && m1.bg && m1.label === "You're ahead" && m1.labelColor === 'rgb(52, 211, 153)',
+    `C2a. momentum 57: green fill from the centre toward You, "You're ahead" ${JSON.stringify(m1)}`);
+  assert(m2.side === 'them' && Math.abs(m2.right - m2.centre) <= 1 && m2.bg && m2.label === 'Slight disadvantage',
+    `C2b. momentum 40: red fill from the centre toward Them, "Slight disadvantage" ${JSON.stringify(m2)}`);
+  assert(m1.delta === '+7' && m2.delta === '\u221217', `C3. delta chip equals the difference: turn 1 ${m1.delta} (50→57), turn 2 ${m2.delta} (57→40)`);
+  assert(/Engineering manager/i.test(roleLabel) && mono === 'EM' && await page.getByText('Opponent', { exact: true }).count() === 0,
+    `C6. Salary opponent bubbles show "Engineering manager" with an EM monogram (${roleLabel.trim()}, ${mono})`);
+  assert(t1.typing && t1.typing.includes('Considering your offer.') && t1.ms >= 600 && t2.ms >= 600,
+    `C7a. "Considering your offer." shows and the reply waits >= 600ms (${t1.ms}ms, ${t2.ms}ms)`);
+  // Brief: open before turn 1, collapsed after, reopenable at turn 3
+  await sendText(3);
+  const brief3 = await page.getByTestId('pinned-brief').evaluate(el => el.open);
+  await page.getByTestId('pinned-brief').locator('summary').click(); await page.waitForTimeout(200);
+  const reopened = await page.getByTestId('pinned-brief').evaluate(el => el.open);
+  const briefText = await page.getByTestId('pinned-brief').getByText(/senior engineer asking for a 20% raise/).isVisible();
+  assert(brief0 && !brief1 && !brief3 && reopened && briefText, `C5. brief open at turn 0, collapsed after turn 1, reopened at turn 3 ${JSON.stringify({ brief0, brief1, brief3, reopened, briefText })}`);
+  await shot('10b-chat-brief-reopened');
+  await page.getByTestId('pinned-brief').locator('summary').click(); await page.waitForTimeout(150);
+  // Turn 4: curveball row and meter pulse
+  const pulseWatch = page.evaluate(() => new Promise(res => { let seen = false; const iv = setInterval(() => { if (document.querySelector('.momentum-pulse')) seen = true; }, 20); setTimeout(() => { clearInterval(iv); res(seen); }, 2500); }));
+  await sendText(4);
+  const pulsed = await pulseWatch;
+  const cb = await page.evaluate(() => { const row = document.querySelector('[data-testid="curveball-row"]'); if (!row) return null;
+    const assistants = [...document.querySelectorAll('[data-testid="bubble-assistant"]')]; const fourth = assistants[3];
+    const rb = row.getBoundingClientRect(), container = row.parentElement.parentElement.getBoundingClientRect();
+    return { text: row.textContent, afterTurn4: !!fourth && (fourth.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) > 0 && fourth.parentElement === row.parentElement,
+      width: Math.round(rb.width), containerWidth: Math.round(container.width), oldChip: document.body.textContent.includes('Curveball:') }; });
+  const cbTurn = (turnBodies.find(b => b.curveballId) || {}).turnNumber;
+  await check('chat curveball row'); await shot('10c-chat-curveball');
+  assert(cbTurn === 4 && cb && /New information/i.test(cb.text) && cb.afterTurn4 && cb.width >= cb.containerWidth - 34 && !cb.oldChip && pulsed,
+    `C1. curveball on turn ${cbTurn}: full-width "NEW INFORMATION" row after turn 4's reply, meter pulsed ${JSON.stringify({ ...cb, pulsed })}`);
+  await sendText(5);
+  const sendLabel = await page.getByTestId('send-button').textContent();
+  const disabledLook = await page.getByTestId('send-button').evaluate(el => ({ disabled: el.disabled, bgImage: getComputedStyle(el).backgroundImage, bg: getComputedStyle(el).backgroundColor, opacity: getComputedStyle(el).opacity }));
+  const remaining = await page.getByText(/moves? remaining/).count();
+  const dots = await page.locator('[data-testid="move-dots"] [data-state]').evaluateAll(els => els.map(e => e.dataset.state).join(','));
+  const srMove = await page.locator('[data-testid="move-dots"] .sr-only').textContent();
+  assert(sendLabel === 'Final move', `C4. on turn 6 the Send button reads "${sendLabel}"`);
+  assert(disabledLook.disabled && disabledLook.bgImage === 'none' && disabledLook.bg === 'rgb(58, 58, 68)' && remaining === 0 && dots === 'done,done,done,done,done,current' && srMove === 'Move 6 of 6',
+    `C7b. disabled Send is neutral bg-subtle, no "moves remaining", 6 progress dots with sr-only "Move 6 of 6" ${JSON.stringify({ disabledLook, remaining, dots, srMove })}`);
+  await check('chat final move'); await shot('10d-chat-final');
+  await sendText(6); await page.waitForTimeout(3500);
+  const payloadOk = turnBodies.length === 6 && turnBodies.every(b => {
+    const keys = Object.keys(b).sort().join(',');
+    return (keys === 'difficulty,messages,scenario,strategyId,totalTurns,turnNumber,type' || keys === 'curveballId,difficulty,messages,scenario,strategyId,totalTurns,turnNumber,type') && !JSON.stringify(b).includes('Engineering manager');
+  });
+  assert(payloadOk, `C9. turn payloads unchanged: same keys as before, no counterpart role ${JSON.stringify(Object.keys(turnBodies[0] || {}))}`);
+  assert(await page.locator('[data-testid="debrief-dial"]').count() === 1, 'C10. the game still reaches the debrief');
+  momentumByTurn = {};
+  await reset();
 }
 
 // ── F8: a resumed game's next turn passes the real route's validation ──

@@ -52,8 +52,13 @@ export default function DrillPicker({ onSelect, onBack, mode = "client" }: Drill
     const all = getDrillResults();
     // Stats and recommendations read this mode's drill results only
     setStats(statsByType(drillsForMode(all, mode)));
-    // No history at all: no recommendation (recommendDrill would fall back to its default)
-    if (sessions.length === 0 && all.length === 0) return;
+    // No history in this mode: no recommendation (recommendDrill would fall back to its default).
+    // Client mode counts client sessions and client drills only; Personal counts everything.
+    const hasHistory =
+      mode === "client"
+        ? sessions.some((s) => s?.mode === "client") || drillsForMode(all, "client").length > 0
+        : sessions.length > 0 || all.length > 0;
+    if (!hasHistory) return;
     setRecommendation(recommendDrill(sessions, all, mode));
   }, [mode]);
 

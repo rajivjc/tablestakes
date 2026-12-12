@@ -1020,6 +1020,13 @@ rec('  drills saved: ' + await page.evaluate(() => JSON.parse(localStorage.getIt
   const count = ((await page.getByTestId('drill-count-discovery').textContent().catch(() => '')) || '').trim();
   assert(stats === 'Best 71 · Last 71' && anchoringStats === 0 && count === 'Discovery · 1 of 3 done',
     `DRILL-C4. client picker stats read client drills only (the Personal anchoring result is not counted) ${JSON.stringify({ stats, anchoringStats, count })}`);
+  // Opening the same moment again gives a drill not yet practised, not the one just done
+  await page.getByTestId('drill-row-discovery').click(); await page.waitForTimeout(600);
+  const again = ((await page.locator('h2').first().textContent()) || '').trim();
+  const sameTitle = saved ? await page.getByText(saved.scenarioTitle, { exact: true }).count() : -1;
+  assert(again === 'Opening with a question' && sameTitle === 0,
+    `DRILL-C5. reopening a client moment opens an unpractised drill ${JSON.stringify({ again, done: saved && saved.scenarioTitle, sameTitle })}`);
+  await page.getByRole('button', { name: 'Back to drills' }).click(); await page.waitForTimeout(400);
   // Back to Personal for the rest of the walk
   await reset();
   await page.getByTestId('mode-toggle').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(200);

@@ -160,6 +160,8 @@ for (const [name, viewport] of [['375', { width: 375, height: 812 }], ['1280', {
   // Client mode with Personal history only: no client evidence, so no radar
   const { browser, page } = await open({ width: 375, height: 812 }, { sessions, drills }, { mode: 'client' });
   expectTrue('Client mode, Personal history only: no radar', (await page.getByTestId('skill-radar').count()) === 0);
+  const note = ((await page.getByTestId('skill-radar-mode-note').textContent()) || '').trim();
+  expectTrue('Client mode, Personal history only: a note points to Personal', note === 'The radar shows client sessions and drills. Switch to Personal for your earlier games.', note);
   await browser.close();
 }
 

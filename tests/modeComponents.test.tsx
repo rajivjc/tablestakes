@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import MomentumMeter from "@/components/MomentumMeter";
 import DrillPicker from "@/components/DrillPicker";
@@ -182,6 +182,62 @@ describe("DrillActive", () => {
   });
 });
 
+describe("DrillActive client follow-ups", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A localStorage holding these client drill results (newest first). */
+  function stubDrills(ids: string[]) {
+    const store = new Map<string, string>();
+    store.set(
+      "tablestakes-drills",
+      JSON.stringify(
+        ids.map((scenarioId, i) => ({
+          schemaVersion: 2,
+          id: `r${i}`,
+          timestamp: 1000 - i,
+          mode: "client",
+          type: "walking-away",
+          scenarioId,
+          scenarioTitle: "x",
+          userResponse: "x",
+          score: 50,
+          verdict: "",
+          whatWorked: [],
+          whatToImprove: [],
+        }))
+      )
+    );
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+    });
+  }
+
+  it("says fallback in Client and BATNA in Personal", () => {
+    const client = text(renderToStaticMarkup(<DrillActive drillType="walking-away" onBack={noop} onBackToDrills={noop} />));
+    expect(client).toContain("Your fallback:");
+    expect(client).not.toContain("BATNA");
+    const personal = text(renderToStaticMarkup(<DrillActive mode="personal" drillType="walking-away" onBack={noop} onBackToDrills={noop} />));
+    expect(personal).toContain("Your BATNA:");
+    expect(personal).not.toContain("fallback");
+  });
+
+  it("opens the client drill not yet practised, else the one practised longest ago", () => {
+    stubDrills(["client-walking-away-1", "client-walking-away-3"]);
+    for (let i = 0; i < 5; i++) {
+      const t = text(renderToStaticMarkup(<DrillActive drillType="walking-away" onBack={noop} onBackToDrills={noop} />));
+      expect(t).toContain("Unlimited Revisions and All the Risk");
+    }
+    stubDrills(["client-walking-away-2", "client-walking-away-1", "client-walking-away-3"]);
+    const t = text(renderToStaticMarkup(<DrillActive drillType="walking-away" onBack={noop} onBackToDrills={noop} />));
+    expect(t).toContain("Renewal Squeeze");
+  });
+});
+
 describe("SkillRadar", () => {
   it("Personal keeps four axes; Client draws the six competencies", () => {
     const personal = renderToStaticMarkup(<SkillRadar profile={skillProfile([], [{ id: "d", timestamp: 1, type: "anchoring", scenarioId: "anchoring-1", scenarioTitle: "x", userResponse: "x", score: 60, verdict: "", whatWorked: [], whatToImprove: [] }])} />);
@@ -202,6 +258,11 @@ describe("SkillRadar", () => {
     // Six-sided grid
     const grid = client.match(/<polygon points="([^"]+)" fill="none"/)![1];
     expect(grid.split(" ")).toHaveLength(6);
+    // The screen-reader table names competencies in Client and skills in Personal
+    expect(client).toContain("<caption>Competency scores, 0 to 100</caption>");
+    expect(client).toContain('<th scope="col">Competency</th>');
+    expect(personal).toContain("<caption>Skill scores, 0 to 100</caption>");
+    expect(personal).toContain('<th scope="col">Skill</th>');
   });
 
   it("renders nothing for a client profile with no evidence", () => {

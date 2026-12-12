@@ -194,10 +194,10 @@ export default function SkillRadar(props: SkillRadarProps) {
       )}
 
       <table className="sr-only">
-        <caption>Skill scores, 0 to 100</caption>
+        <caption>{client ? "Competency scores, 0 to 100" : "Skill scores, 0 to 100"}</caption>
         <thead>
           <tr>
-            <th scope="col">Skill</th>
+            <th scope="col">{client ? "Competency" : "Skill"}</th>
             <th scope="col">Score</th>
             <th scope="col">Based on</th>
           </tr>

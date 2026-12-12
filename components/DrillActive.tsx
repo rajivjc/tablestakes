@@ -8,7 +8,8 @@ import {
   getDrillScenarioById,
   DRILL_TYPES,
 } from "@/lib/drillScenarios";
-import { saveDrillResult, isStorageAvailable, DRILL_SCHEMA_VERSION } from "@/lib/storage";
+import { saveDrillResult, isStorageAvailable, getDrillResults, drillsForMode, DRILL_SCHEMA_VERSION } from "@/lib/storage";
+import { pickClientDrill } from "@/lib/patterns";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import { track, trackApiFailure, scoreBucket } from "@/lib/analytics";
 import type { Mode } from "@/lib/modes";
@@ -36,11 +37,24 @@ const PLACEHOLDER_TEXT: Record<DrillType, string> = {
   closing: "Name the next step...",
 };
 
-/** The requested drill if it fits the type and mode, else a random one of that type and mode. */
+/**
+ * Client mode: the drill of this type not yet practised, else the one practised longest ago
+ * (never `excludeId` while another exists). Personal: a random one, as before.
+ */
+function nextScenario(type: DrillType, mode: Mode, excludeId?: string): DrillScenario {
+  if (mode === "client") {
+    const id = pickClientDrill(type, drillsForMode(getDrillResults(), "client"));
+    const next = id ? getDrillScenarioById(id) : undefined;
+    if (next && next.id !== excludeId && next.type === type && next.mode === mode) return next;
+  }
+  return getRandomDrillScenario(type, excludeId, mode);
+}
+
+/** The requested drill if it fits the type and mode, else the next one of that type and mode. */
 function initialScenario(type: DrillType, mode: Mode, scenarioId?: string): DrillScenario {
   const wanted = scenarioId ? getDrillScenarioById(scenarioId) : undefined;
   if (wanted && wanted.type === type && wanted.mode === mode) return wanted;
-  return getRandomDrillScenario(type, undefined, mode);
+  return nextScenario(type, mode);
 }
 
 interface DrillDebrief {
@@ -142,7 +156,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
   };
 
   const handleTryAgain = () => {
-    const newScenario = getRandomDrillScenario(drillType, scenario.id, mode);
+    const newScenario = nextScenario(drillType, mode, scenario.id);
     setScenario(newScenario);
     setUserInput("");
     setSubmitted(false);
@@ -191,7 +205,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
         </p>
         {scenario.batna && (
           <p className="text-xs text-accent/80 border-l-2 border-accent/30 pl-3">
-            Your BATNA: {scenario.batna}
+            {client ? "Your fallback:" : "Your BATNA:"} {scenario.batna}
           </p>
         )}
       </div>

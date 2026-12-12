@@ -185,11 +185,20 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
 
       {/* Skill radar: both tabs, once there is enough history */}
       {compareMode === "off" &&
-        (mode === "client"
-          ? hasSkillEvidence(sessions.filter((s) => s.mode === "client").length, drillsForMode(drills, "client").length) && (
-              <SkillRadar mode="client" profile={clientSkillProfile(sessions, drills)} />
+        (mode === "client" ? (
+          hasSkillEvidence(sessions.filter((s) => s.mode === "client").length, drillsForMode(drills, "client").length) ? (
+            <SkillRadar mode="client" profile={clientSkillProfile(sessions, drills)} />
+          ) : (
+            // Earlier Personal (or pre-mode) history only: say where its radar went
+            hasSkillEvidence(sessions.length, drillsForMode(drills, "personal").length) && (
+              <p className="text-xs text-muted" data-testid="skill-radar-mode-note">
+                The radar shows client sessions and drills. Switch to Personal for your earlier games.
+              </p>
             )
-          : hasSkillEvidence(sessions.length, drillsForMode(drills, "personal").length) && <SkillRadar profile={skillProfile(sessions, drills)} />)}
+          )
+        ) : (
+          hasSkillEvidence(sessions.length, drillsForMode(drills, "personal").length) && <SkillRadar profile={skillProfile(sessions, drills)} />
+        ))}
 
       {/* Tab content */}
       {activeTab === "negotiations" && (

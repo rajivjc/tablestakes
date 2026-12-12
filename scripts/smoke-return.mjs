@@ -154,6 +154,21 @@ console.log('── 4. Drill history in the picker (Personal) ──');
   await browser.close();
 }
 
+// Client conversations with Personal history only: no recommendation (no default tag)
+console.log('── Client conversations, Personal history only ──');
+{
+  const sessions = [
+    session('p2', 8, 55, { debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: ['Never named a BATNA'], languageFlags: [], keyTakeaway: 'x' } }),
+    session('p1', 5, 52),
+  ];
+  const drills = [drill('pa1', 'anchoring', 90, 3000)];
+  const { browser, page, errors } = await open({ sessions, drills, mode: 'client' });
+  await openPicker(page);
+  expectTrue('client picker with Personal history only: no Recommended tag', (await page.getByTestId('drill-recommended').count()) === 0);
+  expectTrue('no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
 // 2c/4c. Client conversations: recommendations and stats read client results only
 console.log('── Client conversations: recommendation, stats and the recommended drill ──');
 {

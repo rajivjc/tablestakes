@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
-import { SCENARIOS } from "@/lib/scenarios";
+import { SCENARIOS, CUSTOM_COUNTERPART_ROLE } from "@/lib/scenarios";
 import { STRATEGIES, getRandomStrategy } from "@/lib/strategies";
 import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
 import {
@@ -29,6 +29,9 @@ import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/ana
 
 const TOTAL_TURNS = 6;
 const ANALYZING_MIN_MS = 800;
+// The opponent's reply bubble appears no sooner than this after Send
+const REPLY_MIN_MS = 600;
+const METER_PULSE_MS = 600;
 const ANALYZING_LINE_MS = 2500;
 const REVEAL_STEP_MS = 400;
 const ANALYZING_LINES = [
@@ -184,6 +187,10 @@ export default function Home() {
   // Debrief state
   const [debrief, setDebrief] = useState<DebriefData | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  // Negotiation chat: pinned brief open state and the curveball meter pulse
+  const [briefOpen, setBriefOpen] = useState(true);
+  const [meterPulse, setMeterPulse] = useState(false);
+
   // Debrief turn rows expanded (1-based turn numbers)
   const [expandedTurns, setExpandedTurns] = useState<number[]>([]);
   // Staged reveal: 0 = dial counting, 1 = key takeaway shown, 2 = strategy line shown
@@ -380,6 +387,8 @@ export default function Home() {
     clearInProgress();
     setResumable(null);
     resetGuess();
+    setBriefOpen(true);
+    setMeterPulse(false);
 
     if (difficulty === "hard") {
       setCurveball(getRandomCurveball());
@@ -485,6 +494,8 @@ export default function Home() {
     ];
 
     setMessages(newMessages);
+    if (currentTurn === 1) setBriefOpen(false);
+    const sentAt = Date.now();
     if (retryText === undefined) setUserInput("");
     setTurnNumber(currentTurn);
     setIsLoading(true);
@@ -524,12 +535,19 @@ export default function Home() {
       }
 
       const data = await res.json();
+      // Let "Considering your offer." breathe: the reply never lands sooner than REPLY_MIN_MS after Send
+      const wait = REPLY_MIN_MS - (Date.now() - sentAt);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
 
       const updatedMessages: Message[] = [
         ...newMessages,
         { role: "assistant", content: data.message },
       ];
       setMessages(updatedMessages);
+      if (curveball && curveballTurn === currentTurn) {
+        setMeterPulse(true);
+        setTimeout(() => setMeterPulse(false), METER_PULSE_MS);
+      }
       setMomentum(data.momentum);
       setMomentumHistory((prev) => [...prev, data.momentum]);
 
@@ -637,6 +655,16 @@ export default function Home() {
     setHeldDebrief(null);
   };
 
+  // Opponent's role on chat bubbles (display only, never sent)
+  const counterpartRole =
+    SCENARIOS.find((sc) => sc.briefing === scenario)?.counterpartRole ?? CUSTOM_COUNTERPART_ROLE;
+  const completedTurns = Math.max(0, momentumHistory.length - 1);
+  const lastDelta =
+    momentumHistory.length >= 2
+      ? momentumHistory[momentumHistory.length - 1] - momentumHistory[momentumHistory.length - 2]
+      : null;
+  const prepHasContent = !!prepPlan && !!(prepPlan.batna.trim() || prepPlan.walkAway.trim());
+
   // Debrief turn rows: You / Them / momentum delta from the game's own messages and
   // momentum history (index 0 is the 50 baseline, so turn N's delta is m[N] − m[N−1]).
   const turnDetails = useMemo<TurnDetail[]>(() => {
@@ -703,6 +731,7 @@ export default function Home() {
     setUserInput("");
     sessionSavedRef.current = false;
     resetGuess();
+    setBriefOpen(false);
     setResumable(null);
     setScreen("negotiation");
     // All six moves were played but no debrief came back: go straight to analysing
@@ -1308,8 +1337,10 @@ export default function Home() {
             <div className="px-4 py-3 border-b border-subtle/30">
               <MomentumMeter
                 score={momentum}
-                turnNumber={Math.min(turnNumber, TOTAL_TURNS)}
+                delta={lastDelta}
+                completed={Math.min(completedTurns, TOTAL_TURNS)}
                 totalTurns={TOTAL_TURNS}
+                pulse={meterPulse}
               />
             </div>
 
@@ -1336,6 +1367,39 @@ export default function Home() {
                 </p>
               )}
 
+              {/* Pinned brief: open before the first move, collapsed after */}
+              <details
+                data-testid="pinned-brief"
+                open={briefOpen}
+                onToggle={(e) => setBriefOpen((e.currentTarget as HTMLDetailsElement).open)}
+                className="group mb-4 bg-surface-raised border border-subtle rounded-lg"
+              >
+                <summary className="min-h-[44px] px-3 flex items-center gap-2 cursor-pointer text-[11px] font-mono text-muted tracking-wider uppercase hover:text-gray-300 transition-colors">
+                  <span aria-hidden="true" className="transition-transform group-open:rotate-90">▸</span>
+                  Your brief
+                  <span className="normal-case tracking-normal text-muted">· vs {counterpartRole}</span>
+                </summary>
+                <div className="px-3 pb-3 space-y-2">
+                  <p className="text-sm text-gray-300 leading-relaxed">{scenario}</p>
+                  {prepHasContent && prepPlan && (
+                    <dl className="text-xs space-y-1 border-t border-subtle/60 pt-2">
+                      {prepPlan.batna.trim() && (
+                        <div className="flex gap-2">
+                          <dt className="font-mono text-muted shrink-0">BATNA</dt>
+                          <dd className="text-gray-300">{prepPlan.batna}</dd>
+                        </div>
+                      )}
+                      {prepPlan.walkAway.trim() && (
+                        <div className="flex gap-2">
+                          <dt className="font-mono text-muted shrink-0">Walk-away</dt>
+                          <dd className="text-gray-300">{prepPlan.walkAway}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
+                </div>
+              </details>
+
               {messages.map((msg, i) => (
                 <div key={i}>
                   <ChatBubble
@@ -1346,18 +1410,28 @@ export default function Home() {
                         ? `You · Turn ${Math.floor(i / 2) + 1}`
                         : "Opponent"
                     }
+                    counterpartRole={counterpartRole}
                   />
                   {msg.role === "assistant" && curveball && curveballTurn === Math.floor(i / 2) + 1 && (
-                    <div className="flex justify-start mb-3">
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-red-400/15 text-red-400 tracking-wider uppercase">
-                        Curveball: {curveball.label}
-                      </span>
+                    <div
+                      role="note"
+                      data-testid="curveball-row"
+                      className="my-4 flex items-center gap-3"
+                    >
+                      <span aria-hidden="true" className="flex-1 h-px bg-red-400/40" />
+                      <div className="text-center">
+                        <p className="text-[10px] font-mono text-red-400 tracking-widest uppercase">
+                          New information
+                        </p>
+                        <p className="text-xs text-gray-200">{curveball.label}</p>
+                      </div>
+                      <span aria-hidden="true" className="flex-1 h-px bg-red-400/40" />
                     </div>
                   )}
                 </div>
               ))}
 
-              {isLoading && <TypingIndicator />}
+              {isLoading && <TypingIndicator label="Considering your offer." />}
 
               {/* Debrief request failed after the last turn */}
               {!isAnalyzing && debriefFailed && (
@@ -1453,17 +1527,14 @@ export default function Home() {
                     className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none disabled:opacity-50"
                   />
                   <button
+                    data-testid="send-button"
                     onClick={() => sendTurn()}
                     disabled={!userInput.trim() || isLoading}
-                    className="btn-primary px-4 py-3 rounded-xl text-sm shrink-0"
+                    className="btn-primary px-4 py-3 rounded-xl text-sm shrink-0 disabled:bg-none disabled:bg-subtle disabled:text-gray-300 disabled:!opacity-100"
                   >
-                    Send
+                    {turnNumber === TOTAL_TURNS - 1 ? "Final move" : "Send"}
                   </button>
                 </div>
-                <p className="text-[10px] text-muted mt-1.5 text-center">
-                  {TOTAL_TURNS - turnNumber} move
-                  {TOTAL_TURNS - turnNumber !== 1 ? "s" : ""} remaining
-                </p>
               </div>
             )}
           </div>

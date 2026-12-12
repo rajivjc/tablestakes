@@ -1,65 +1,86 @@
 "use client";
 
+import { formatDelta, momentumBand, momentumFill } from "@/lib/momentum";
+
 interface MomentumMeterProps {
   score: number; // 0-100, 50 = neutral
-  turnNumber: number;
+  /** Change over the last completed turn; null before the first turn. */
+  delta: number | null;
+  /** Completed moves. */
+  completed: number;
   totalTurns: number;
+  /** Brief red pulse (the curveball turn); styled only when motion is allowed. */
+  pulse?: boolean;
 }
 
-export default function MomentumMeter({
-  score,
-  turnNumber,
-  totalTurns,
-}: MomentumMeterProps) {
-  const label =
-    score < 30
-      ? "They're in control"
-      : score < 45
-        ? "Slight disadvantage"
-        : score < 55
-          ? "Even ground"
-          : score < 70
-            ? "You're ahead"
-            : "You're dominating";
+const TONE_TEXT = {
+  them: "text-red-400",
+  even: "text-muted",
+  you: "text-emerald-400",
+} as const;
+
+export default function MomentumMeter({ score, delta, completed, totalTurns, pulse = false }: MomentumMeterProps) {
+  const band = momentumBand(score);
+  const fill = momentumFill(score);
+  const current = Math.min(completed + 1, totalTurns);
 
   return (
-    <div className="w-full px-1">
-      {/* Turn counter and label */}
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-mono text-muted tracking-wide uppercase">
-          Move {Math.max(turnNumber, 1)} of {totalTurns}
-        </span>
-        <span
-          className="text-xs font-medium transition-colors duration-300"
-          style={{
-            color:
-              score < 40
-                ? "#c44b4b"
-                : score > 60
-                  ? "#4b9c6b"
-                  : "#6b6b78",
-          }}
-        >
-          {label}
-        </span>
+    <div data-testid="momentum-meter" className={`w-full px-1 rounded-md ${pulse ? "momentum-pulse" : ""}`}>
+      {/* Progress dots and label */}
+      <div className="flex items-center justify-between mb-2 gap-3">
+        <div className="flex items-center gap-1.5" data-testid="move-dots">
+          <span className="sr-only">Move {current} of {totalTurns}</span>
+          {Array.from({ length: totalTurns }, (_, i) => {
+            const n = i + 1;
+            const state = n <= completed ? "done" : n === current ? "current" : "todo";
+            return (
+              <span
+                key={n}
+                aria-hidden="true"
+                data-state={state}
+                className={`w-2 h-2 rounded-full ${
+                  state === "done"
+                    ? "bg-gray-400"
+                    : state === "current"
+                      ? "bg-accent"
+                      : "border border-subtle"
+                }`}
+              />
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          {delta !== null && (
+            <span
+              key={completed}
+              data-testid="momentum-delta"
+              className={`text-[11px] font-mono px-1.5 py-0.5 rounded bg-surface-overlay ${
+                delta > 0 ? "text-emerald-400" : delta < 0 ? "text-red-400" : "text-muted"
+              }`}
+            >
+              {formatDelta(delta)}
+            </span>
+          )}
+          <span data-testid="momentum-label" className={`text-xs font-medium transition-colors duration-300 ${TONE_TEXT[band.tone]}`}>
+            {band.label}
+          </span>
+        </div>
       </div>
 
-      {/* Meter track */}
+      {/* Meter track: the fill grows from the centre marker */}
       <div className="relative w-full h-2 bg-surface-overlay rounded-full overflow-hidden">
-        {/* Center marker */}
         <div className="absolute left-1/2 top-0 bottom-0 w-px bg-subtle z-10" />
-
-        {/* Fill bar */}
         <div
-          className="momentum-fill absolute top-0 left-0 h-full rounded-full"
+          data-testid="momentum-fill"
+          data-side={fill.side}
+          className="momentum-fill absolute top-0 h-full"
           style={{
-            width: `${score}%`,
+            left: `${fill.left}%`,
+            width: `${fill.width}%`,
             background:
-              score < 40
-                ? "linear-gradient(90deg, #c44b4b, #d4655a)"
-                : score > 60
-                  ? "linear-gradient(90deg, #4b9c6b, #5ab87a)"
-                  : "linear-gradient(90deg, #6b6b78, #8b8b98)",
+              fill.side === "you"
+                ? "linear-gradient(90deg, #4b9c6b, #5ab87a)"
+                : "linear-gradient(90deg, #d4655a, #c44b4b)",
           }}
         />
       </div>

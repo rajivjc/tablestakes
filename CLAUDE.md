@@ -46,6 +46,8 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/security.ts` — injection detection, PII redaction, input validation
 - `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation
 - `lib/server/*` — server-only prompt data (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria); never import from client code
+- `lib/server/debrief.ts` — debrief model id, `max_tokens` and message shaping, shared by the route and the eval
+- `tests/eval/` — debrief grader reliability eval (`debrief.eval.ts`, synthetic fixtures, README); not run by `npm test`
 - `app/api/negotiate/route.ts` — single POST endpoint (turn, debrief, drill handlers)
 - `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
 - `app/page.tsx` — main SPA (all 7 screens)
@@ -79,6 +81,7 @@ npm run lint   # linting (next lint — deprecated, removed in Next 16); covers 
 npm test       # vitest run — unit + API-contract tests, no network, no API key needed
 npm audit      # dependency advisories; currently clean
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs  # 375px UI regression walk, API stubbed (needs dev server + global Playwright)
+EVAL_MOCK=1 npm run eval:debrief -- --yes  # debrief grader reliability eval, stub client; without EVAL_MOCK it calls the API (needs ANTHROPIC_API_KEY, prints cost estimate, requires --yes); results in git-ignored eval-results/
 ```
 
 ## Coding preferences

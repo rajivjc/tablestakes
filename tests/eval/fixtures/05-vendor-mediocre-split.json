@@ -1,0 +1,60 @@
+{
+  "id": "vendor-mediocre-split",
+  "synthetic": true,
+  "tier": "mediocre",
+  "scenarioId": "vendor",
+  "strategyId": "evasive",
+  "difficulty": "medium",
+  "expectedRank": 5,
+  "rationale": "Pushes back on the increase but never forces a commitment, then splits the difference at 15% without extracting anything in return.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "We got your renewal notice with a 30% increase. That's a lot. Can you explain how you arrived at that number?"
+    },
+    {
+      "role": "assistant",
+      "content": "We're generally aligned on the value here, I think. Pricing reflects a lot of factors. Let's not get bogged down in specifics yet."
+    },
+    {
+      "role": "user",
+      "content": "I need specifics, though. Our finance team won't approve 30%. We're also looking at other tools."
+    },
+    {
+      "role": "assistant",
+      "content": "Of course, and I think we can work something out. There's flexibility there, depending on a few things."
+    },
+    {
+      "role": "user",
+      "content": "What things? What would it take to get the increase down?"
+    },
+    {
+      "role": "assistant",
+      "content": "Hard to say right now. I'd need to check with my team on what's possible for an account your size."
+    },
+    {
+      "role": "user",
+      "content": "Can you at least tell me if 10% is possible?"
+    },
+    {
+      "role": "assistant",
+      "content": "10% would be tough. I could see us moving somewhere, but let's keep talking."
+    },
+    {
+      "role": "user",
+      "content": "How about we meet in the middle at 20%?"
+    },
+    {
+      "role": "assistant",
+      "content": "That's closer. I think if we went a bit further, maybe 15%, I could probably get that approved."
+    },
+    {
+      "role": "user",
+      "content": "Fine, 15% then. Please send over the paperwork."
+    },
+    {
+      "role": "assistant",
+      "content": "Great, I'll check with my team and get something to you soon."
+    }
+  ]
+}

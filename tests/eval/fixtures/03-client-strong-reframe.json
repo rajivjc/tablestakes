@@ -1,0 +1,60 @@
+{
+  "id": "client-strong-reframe",
+  "synthetic": true,
+  "tier": "strong",
+  "scenarioId": "client",
+  "strategyId": "emotional",
+  "difficulty": "medium",
+  "expectedRank": 3,
+  "rationale": "Acknowledges the frustration without accepting all blame, documents the late requirements, and secures payment on a milestone schedule.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "I know the delay has caused real problems on your side, and I want to resolve this today. I'd like us to look at what happened and agree a path that gets you the deliverable and keeps the project on track."
+    },
+    {
+      "role": "assistant",
+      "content": "Honestly, I'm hurt. We trusted you, and you let us down right before our board meeting. I don't see why we should pay the full invoice."
+    },
+    {
+      "role": "user",
+      "content": "I hear that, and the timing was bad for you. Part of the picture is that the final requirements arrived three weeks after the agreed date, and we flagged the schedule impact in writing on the 14th. I'm not raising that to assign blame, only so we fix the right problem."
+    },
+    {
+      "role": "assistant",
+      "content": "So it's our fault now? After everything we've done for you, that feels unfair."
+    },
+    {
+      "role": "user",
+      "content": "It's not about fault. Both sides contributed, and both sides want the project finished. Here's a proposal: we deliver the remaining module in two weeks at no extra cost, and you release 70% of the invoice now with the remaining 30% on delivery."
+    },
+    {
+      "role": "assistant",
+      "content": "Two weeks? You said that last time. Why should I believe you?"
+    },
+    {
+      "role": "user",
+      "content": "Fair question. We'll add a weekly checkpoint with you, and if we miss the two-week date, the final 30% drops by 10%. That puts the risk on us, where it belongs for the remaining work."
+    },
+    {
+      "role": "assistant",
+      "content": "That's more than I expected. But my CFO wants something for the trouble. Can you take 15% off?"
+    },
+    {
+      "role": "user",
+      "content": "A blanket 15% doesn't reflect the shared cause. What I can do is the penalty clause I described plus two days of on-site support during your launch. That's real value tied to your outcome rather than a discount."
+    },
+    {
+      "role": "assistant",
+      "content": "On-site support during launch would help. Okay. If we put this in writing, I can release the 70%."
+    },
+    {
+      "role": "user",
+      "content": "Great. I'll send the revised schedule, the weekly checkpoint dates, the 10% penalty clause, and the on-site support terms today. Once you confirm, please release the 70% this week."
+    },
+    {
+      "role": "assistant",
+      "content": "Send it over. If it matches what we discussed, the payment goes out on Thursday."
+    }
+  ]
+}

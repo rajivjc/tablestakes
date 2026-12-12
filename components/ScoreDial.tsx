@@ -134,7 +134,7 @@ export default function ScoreDial({ score, compact = false, countUp = false, onC
           textAnchor="middle"
           fill="#8b8b98"
           fontSize="9"
-          fontFamily="JetBrains Mono, monospace"
+          className="font-mono"
         >
           / 100
         </text>

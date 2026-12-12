@@ -1,6 +1,8 @@
 /**
  * Server-only: difficulty prompt modifiers. Never import from client components.
  */
+// Build error if a client component imports this module (Next aliases "server-only" itself).
+import "server-only";
 import { getDifficultyById, type DifficultyConfig } from "@/lib/difficulty";
 
 export interface ServerDifficultyConfig extends DifficultyConfig {

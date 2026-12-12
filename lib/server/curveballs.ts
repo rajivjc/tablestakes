@@ -1,6 +1,8 @@
 /**
  * Server-only: curveball prompt instructions. Never import from client components.
  */
+// Build error if a client component imports this module (Next aliases "server-only" itself).
+import "server-only";
 import { CURVEBALLS, type Curveball } from "@/lib/curveballs";
 
 export interface ServerCurveball extends Curveball {

@@ -617,3 +617,87 @@ describe("strategyGuess (GUESS-1)", () => {
     expect(readAccuracy([])).toBeNull();
   });
 });
+
+// ── Read-time validation (HARDEN-2, STATUS §5 #21) ──
+
+describe("getSessions / getDrillResults validate stored data", () => {
+  const full: SessionResult = {
+    id: "full",
+    timestamp: "2026-12-08T10:00:00.000Z",
+    scenario: { title: "Client Pushback", description: "Late deliverable.", isCustom: false },
+    strategy: { id: "emotional", name: "Emotional" },
+    difficulty: "hard",
+    prepPlan: { batna: "Another client", walkAway: "$7.5K", openingStrategy: "Open at $11K" },
+    planAdherence: { score: 68, assessment: "Mostly on plan.", stuckTo: ["Opened at $11K"], deviations: ["Went below floor"] },
+    curveballLabel: "Budget freeze",
+    curveballTurn: 3,
+    score: 74,
+    momentum: [52, 58, 61, 55, 63, 74],
+    turns: Array.from({ length: 6 }, (_, i) => ({ turnNumber: i + 1, userMessage: `Move ${i + 1}`, aiResponse: `Reply ${i + 1}`, momentum: 50 + i })),
+    debrief: {
+      summary: "Held the anchor.",
+      annotations: Array.from({ length: 6 }, (_, i) => ({ turnNumber: i + 1, text: `Turn ${i + 1}: noted.` })),
+      tacticsUsed: ["Anchoring"],
+      missedOpportunities: ["No BATNA"],
+      languageFlags: [{ type: "hedging", label: "Hedging", detail: "Softens the ask.", turnNumber: 2 }],
+      keyTakeaway: "Held the anchor.",
+    },
+    strategyGuess: { guessedId: "emotional", correct: true },
+  } as SessionResult;
+
+  it("returns valid stored sessions and drills unchanged", () => {
+    const sessions = [full, session("plain", 50), sessionAt("custom", "2026-12-01T00:00:00.000Z", 10)];
+    const drills = [drill("d1", 40), drillAt("d2", 5, 100)];
+    storage.setItem(SESSION_KEY, JSON.stringify(sessions));
+    storage.setItem(DRILL_KEY, JSON.stringify(drills));
+    expect(getSessions()).toEqual(sessions);
+    expect(getDrillResults()).toEqual(drills);
+  });
+
+  it("round-trips every fixture through save and read", () => {
+    clearSessions();
+    for (const s of [sessionAt("a", "2026-12-01T00:00:00.000Z"), full]) saveSession(s);
+    expect(getSessions()).toEqual([full, sessionAt("a", "2026-12-01T00:00:00.000Z")]);
+  });
+
+  it("drops invalid stored entries and repairs malformed nested fields", () => {
+    storage.setItem(
+      SESSION_KEY,
+      JSON.stringify([
+        full,
+        { id: "no-score" },
+        null,
+        "junk",
+        { ...full, id: "bad-nested", debrief: { ...full.debrief, annotations: "oops", tacticsUsed: { x: 1 } }, scenario: "x" },
+      ])
+    );
+    const read = getSessions();
+    expect(read.map((s) => s.id)).toEqual(["full", "bad-nested"]);
+    expect(read[1].debrief.annotations).toEqual([]);
+    expect(read[1].debrief.tacticsUsed).toEqual([]);
+    expect(read[1].scenario.title).toBe("Untitled scenario");
+  });
+
+  it("drops invalid stored drills", () => {
+    storage.setItem(DRILL_KEY, JSON.stringify([drill("ok", 50), { ...drill("bad-type", 50), type: "bluffing" }, { id: "x" }, 7]));
+    expect(getDrillResults().map((d) => d.id)).toEqual(["ok"]);
+  });
+
+  it("keeps a session whose optional guess is malformed, minus the guess", () => {
+    storage.setItem(SESSION_KEY, JSON.stringify([{ ...full, strategyGuess: { guessedId: 5, correct: "yes" } }]));
+    const [s] = getSessions();
+    expect(s.id).toBe("full");
+    expect(s.strategyGuess).toBeUndefined();
+  });
+
+  it("stays fast at the storage caps", () => {
+    storage.setItem(SESSION_KEY, JSON.stringify(Array.from({ length: 50 }, (_, i) => ({ ...full, id: `s${i}` }))));
+    storage.setItem(DRILL_KEY, JSON.stringify(Array.from({ length: 100 }, (_, i) => drill(`d${i}`, 50))));
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+      getSessions();
+      getDrillResults();
+    }
+    expect((performance.now() - t0) / 20).toBeLessThan(25);
+  });
+});

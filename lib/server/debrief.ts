@@ -3,6 +3,8 @@
  * offline eval harness (tests/eval) so both send exactly the same request. Never import from
  * client components.
  */
+// Build error if a client component imports this module (Next aliases "server-only" itself).
+import "server-only";
 
 /** Model and token ceiling for the debrief call. Changing these changes production behaviour. */
 export const DEBRIEF_MODEL = "claude-haiku-4-5-20251001";

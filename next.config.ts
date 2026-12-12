@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Dev server only: allow the local smoke scripts and browsers that use 127.0.0.1 to load
+  // /_next/* assets (Next 16 will require this to be explicit). No effect on production.
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
   async headers() {
     return [
       {

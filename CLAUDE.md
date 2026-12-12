@@ -48,7 +48,9 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/patterns.ts` — 8 pattern detection checks for negotiation history; `recommendDrill(sessions, drills)` rule-based next-drill pick with a ≤12-word reason (rules documented at the function)
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/security.ts` — injection detection, PII redaction, input validation
-- `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation
+- `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation. Separate bucket for `/card` share images: 60 renders/hour per IP
+- `lib/shareCard.ts` — strict `/card` query parsing (`parseCardParams`) and its inverse `buildCardUrl(session)`; ids, integers and flags only, never free text
+- `app/card/route.tsx` — `GET /card` share image (1080×1350 PNG, `ShareCard` from `lib/ogCard.tsx`), immutable cache, plain-text 400 on bad input
 - `lib/server/*` — server-only prompt data (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria); never import from client code
 - `lib/server/debrief.ts` — debrief model id, `max_tokens` and message shaping, shared by the route and the eval
 - `tests/eval/` — debrief grader reliability eval (`debrief.eval.ts`, synthetic fixtures, README); not run by `npm test`
@@ -73,7 +75,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - Origin validation on API route
 - Regex injection detection on all user inputs
 - Input wrapping (XML tags in prompts)
-- Rate limiting (IP + global)
+- Rate limiting (IP + global); separate per-IP cap on `/card` share-image renders
 - Request size limit (50KB)
 - PII redaction on AI outputs
 - Error sanitization (no stack traces)

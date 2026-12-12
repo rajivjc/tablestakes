@@ -42,8 +42,11 @@ This file is the current-state record for the project. **Every session should en
 - CSP and related security headers in `next.config.ts`.
 - Strategy, difficulty, drill scenario, curveball, and debrief strategy text are all resolved **server-side** by id. Prompt material (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria) lives in `lib/server/*` and is not shipped in the client bundle; client modules hold only ids, labels and display text.
 
+### Phase 4 — polish (in progress)
+- **`/about` page** (`app/about/page.tsx`): static server component with its own metadata. Explains what the app is, the architecture (one route, 2 parallel Haiku calls per turn, 1 debrief call, 13 per game, 1 per drill), the prompt design choices (strategy as behaviour, difficulty as an independent modifier, curveballs, independent momentum evaluator, JSON with safe fallbacks, word limits, plan adherence, server-side lookup by id), the safety layers and the privacy model. No system prompts or injection patterns are reproduced. Linked from the setup screen's "How this works" section.
+
 ### Not built yet
-Phase 3 and Phase 4 (below). No database, no auth, no cookies. Unit and API-contract tests exist (§4 Tests); UI components are untested.
+Phase 3 and the rest of Phase 4 (below). No database, no auth, no cookies. Unit and API-contract tests exist (§4 Tests); UI components are untested.
 
 ---
 
@@ -59,7 +62,7 @@ Phase 3 and Phase 4 (below). No database, no auth, no cookies. Unit and API-cont
 - PWA with offline support.
 - Accessibility audit.
 - Lighthouse 90+.
-- `/about` page explaining the architecture and prompt design.
+- ~~`/about` page explaining the architecture and prompt design.~~ Done (PR #19): `app/about/page.tsx`, linked from the setup screen.
 
 ---
 
@@ -187,7 +190,7 @@ Listed, not fixed, because each would change app behaviour, UI, or prompts — o
 1. **`next lint` is deprecated and is removed in Next.js 16.** It prints a deprecation notice on every run. Migrating means `npx @next/codemod@canary next-lint-to-eslint-cli .` and switching the script to the ESLint CLI with a flat config. Needs doing before any Next 16 move.
 2. **Next.js 16 is a hard blocker for some advisories.** Several `next` advisories list a fixed version of 16.3.0+; 15.5.29 is the end of the line for 15.x on those. `npm audit` is currently clean, but a future advisory may only be fixable by moving to 16.
 3. **`@anthropic-ai/sdk` is held at 0.137.0, not 1.x.** SDK 1.0.0's breaking change is that it sends `anthropic-version: 2026-10-21`, under which a Messages request carrying `temperature` returns a 400. `app/api/negotiate/route.ts` sends `temperature: 0.3` on the drill-grading call. Removing it would change how drills are graded, so the upgrade was deliberately not taken. Moving to 1.x is a Phase 3+ decision that needs a conscious call on drill grading determinism.
-4. **Emojis in the drill picker.** `lib/drillScenarios.ts` lines 19–22 set `icon: "🎯" / "🛡️" / "🚪" / "🔄"`, rendered by `components/DrillPicker.tsx:40`. CLAUDE.md's Design DNA says "Deadpan copy, no emojis". Either the code or the design rule should change.
+4. ~~**Emojis in the drill picker.**~~ Resolved 2026-12-12 (PR #18): the four emoji icons were replaced with mono numerals `01`–`04` in the accent colour, matching the "no emojis" design rule.
 5. **`resetGame` resets difficulty but not scenario or strategy.** `app/page.tsx:422` sets `difficulty` back to `"medium"` while leaving `scenario`, `selectedPreset`, and `strategyChoice` as they were. After "New game" the user keeps their old scenario and opponent but silently loses their difficulty choice. Inconsistent either way; pick one.
 6. **`sendTurn`'s `useCallback` dependency array is incomplete** (`app/page.tsx:318`, missing `difficulty` and `requestDebrief`). It happens to work because `difficulty` cannot change mid-negotiation, but it is a stale-closure trap for anyone adding mid-game settings later.
 7. **`momentumHistory` is flagged unused** (`app/page.tsx:67`). It is genuinely used, but only inside a `setMomentumHistory` updater; the read path is obscure enough that the linter cannot see it and nor can a reader.

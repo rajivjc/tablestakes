@@ -98,7 +98,6 @@ export default function DrillHistory() {
             className="bg-surface-raised border border-subtle rounded-lg px-3 py-2 flex items-center justify-between"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-sm shrink-0">{ts.icon}</span>
               <span className="text-xs text-gray-300 truncate">{ts.label}</span>
             </div>
             <span className={`text-xs font-mono ${ts.avg !== null ? scoreColor(ts.avg) : "text-subtle"}`}>

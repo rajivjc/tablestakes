@@ -37,7 +37,7 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
             className="w-full text-left px-4 py-4 rounded-lg border border-subtle bg-surface-raised hover:border-muted transition-all group"
           >
             <div className="flex items-center gap-3">
-              <span className="text-2xl shrink-0">{drill.icon}</span>
+              <span className="font-mono text-sm text-accent w-6 shrink-0">{drill.code}</span>
               <div>
                 <p className="text-sm font-medium text-gray-200 group-hover:text-accent transition-colors">
                   {drill.label}

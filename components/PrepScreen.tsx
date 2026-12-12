@@ -29,7 +29,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
         <div className="flex items-center gap-3">
           <button
             onClick={onBack}
-            className="text-muted hover:text-gray-200 transition-colors text-lg"
+            className="-ml-3 min-h-[44px] min-w-[44px] flex items-center justify-center text-muted hover:text-gray-200 transition-colors text-lg"
             aria-label="Back to setup"
           >
             &larr;
@@ -38,7 +38,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
             Your Game Plan
           </h2>
         </div>
-        <p className="text-sm text-muted pl-8">
+        <p className="text-sm text-muted pl-11">
           Define your plan. We&apos;ll grade you against it.
         </p>
       </div>
@@ -48,7 +48,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
         <label className="text-xs font-mono text-muted tracking-wider uppercase block">
           BATNA
         </label>
-        <p className="text-xs text-subtle">
+        <p className="text-xs text-muted">
           Your best alternative if this negotiation fails
         </p>
         <textarea
@@ -57,7 +57,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
           placeholder="e.g., I have another offer at $150K..."
           rows={2}
           maxLength={500}
-          className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-sm text-gray-200 placeholder:text-subtle focus:outline-none focus:border-accent/50 resize-none"
+          className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
         />
       </section>
 
@@ -66,7 +66,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
         <label className="text-xs font-mono text-muted tracking-wider uppercase block">
           Walk-Away Point
         </label>
-        <p className="text-xs text-subtle">
+        <p className="text-xs text-muted">
           The minimum acceptable outcome — below this, you leave
         </p>
         <textarea
@@ -75,7 +75,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
           placeholder="e.g., I won't accept less than $140K base..."
           rows={2}
           maxLength={500}
-          className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-sm text-gray-200 placeholder:text-subtle focus:outline-none focus:border-accent/50 resize-none"
+          className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
         />
       </section>
 
@@ -84,7 +84,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
         <label className="text-xs font-mono text-muted tracking-wider uppercase block">
           Opening Strategy
         </label>
-        <p className="text-xs text-subtle">
+        <p className="text-xs text-muted">
           How will you start? What&apos;s your first move?
         </p>
         <textarea
@@ -93,7 +93,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
           placeholder="e.g., Open with $170K anchored to market data..."
           rows={2}
           maxLength={500}
-          className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-sm text-gray-200 placeholder:text-subtle focus:outline-none focus:border-accent/50 resize-none"
+          className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
         />
       </section>
 
@@ -108,7 +108,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
         <p className="text-center">
           <button
             onClick={onBack}
-            className="text-sm text-muted hover:text-gray-200 transition-colors"
+            className="min-h-[44px] min-w-[44px] px-3 text-sm text-muted hover:text-gray-200 transition-colors"
           >
             Back
           </button>

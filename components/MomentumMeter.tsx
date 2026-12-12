@@ -66,8 +66,8 @@ export default function MomentumMeter({
 
       {/* Axis labels */}
       <div className="flex justify-between mt-1">
-        <span className="text-[10px] text-subtle">Them</span>
-        <span className="text-[10px] text-subtle">You</span>
+        <span className="text-[10px] text-muted">Them</span>
+        <span className="text-[10px] text-muted">You</span>
       </div>
     </div>
   );

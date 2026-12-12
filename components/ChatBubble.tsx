@@ -14,7 +14,7 @@ export default function ChatBubble({ role, content, turnLabel }: ChatBubbleProps
       className={`message-enter flex flex-col ${isUser ? "items-end" : "items-start"} mb-3`}
     >
       {turnLabel && (
-        <span className="text-[10px] font-mono text-subtle mb-1 px-1 tracking-wider uppercase">
+        <span className="text-[10px] font-mono text-muted mb-1 px-1 tracking-wider uppercase">
           {turnLabel}
         </span>
       )}

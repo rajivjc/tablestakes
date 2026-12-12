@@ -15,7 +15,7 @@ import path from 'path';
 const OUT = process.env.SMOKE_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'tablestakes-smoke-'));
 fs.mkdirSync(OUT, { recursive: true });
 
-const log = [], consoleErrors = [], overflows = [], apiCalls = [], failures = [];
+const log = [], consoleErrors = [], overflows = [], apiCalls = [], failures = [], smallTargets = [];
 const rec = s => { console.log(s); log.push(s); };
 const assert = (ok, label) => { rec(`  ${ok ? 'PASS' : 'FAIL'}: ${label}`); if (!ok) failures.push(label); };
 const NEGOTIATION_AI_LINE = "You're negotiating with an AI.";
@@ -102,6 +102,32 @@ async function check(label) {
   const bad = r.s > 375 || r.s > r.c;
   rec(`  [375px] ${label}: scrollW=${r.s} clientW=${r.c} ${bad ? '!! OVERFLOW' : 'ok'}${r.off.length ? ' | off-viewport: ' + r.off.join(' ; ') : ''}`);
   if (bad) overflows.push(label);
+  // Tap targets: every visible button/summary must be >= 44x44 unless marked decorative (aria-hidden).
+  const small = await page.evaluate(() => [...document.querySelectorAll('button, summary, [role="switch"]')]
+    .filter(el => !el.closest('[aria-hidden="true"]'))
+    .map(el => ({ el, b: el.getBoundingClientRect() }))
+    .filter(({ b }) => b.width > 0 && b.height > 0 && (b.width < 43.5 || b.height < 43.5))
+    .map(({ el, b }) => `${(el.getAttribute('aria-label') || el.textContent.trim()).slice(0, 24)} ${Math.round(b.width)}x${Math.round(b.height)}`));
+  if (small.length) { rec(`  [tap] ${label}: ${small.join(' ; ')}`); smallTargets.push(...small.map(x => label + ': ' + x)); }
+}
+// WCAG contrast of an element's text against its composited background.
+async function contrastOf(locator) {
+  return locator.first().evaluate(el => {
+    const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const [r, g, b, a = 1] = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r, g, b, a }; };
+    const over = (top, bot) => ({ r: top.r * top.a + bot.r * (1 - top.a), g: top.g * top.a + bot.g * (1 - top.a), b: top.b * top.a + bot.b * (1 - top.a), a: 1 });
+    const layers = [];
+    for (let n = el; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c && c.a > 0) layers.push(c); }
+    let bg = { r: 10, g: 10, b: 12, a: 1 };
+    for (const l of layers.reverse()) bg = over(l, bg);
+    const fg = over(parse(getComputedStyle(el).color), bg);
+    const lum = ({ r, g, b }) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+    const [L1, L2] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+    return Math.round(((L1 + 0.05) / (L2 + 0.05)) * 100) / 100;
+  });
+}
+async function assertContrast(label, locator) {
+  const c = await contrastOf(locator).catch(e => 'ERR ' + e.message);
+  assert(typeof c === 'number' && c >= 4.5, `A1. contrast >= 4.5:1 for ${label} (${c})`);
 }
 const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png`, fullPage: true });
 const SALARY_BRIEFING = "You're a senior engineer asking for a 20% raise. Your manager values your work but is under budget pressure. You speak first.";
@@ -133,7 +159,11 @@ async function setupOverlaps(p) {
     return out;
   });
 }
-async function reset() { await page.getByRole('button', { name: 'TableStakes' }).click(); await page.waitForTimeout(400); }
+async function reset() {
+  await page.getByRole('button', { name: 'TableStakes' }).click(); await page.waitForTimeout(300);
+  const dlg = page.getByRole('alertdialog');
+  if (await dlg.isVisible().catch(() => false)) { await dlg.getByRole('button', { name: 'Leave' }).click(); await page.waitForTimeout(300); }
+}
 
 async function play6(tag) {
   for (let t = 1; t <= 6; t++) {
@@ -166,6 +196,38 @@ await page.goto(BASE, { waitUntil: 'networkidle' });
 rec('── 0. First run setup (SETUP-1) ──');
 assert(await page.evaluate(() => localStorage.length) === 0, 'first run: localStorage empty');
 await check('first run setup'); await shot('00-first-run');
+{
+  rec('  — A11Y-1 —');
+  // A6: keyboard focus ring on the first 5 focusable elements
+  const rings = [];
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab'); await page.waitForTimeout(80);
+    rings.push(await page.evaluate(() => { const el = document.activeElement; const cs = getComputedStyle(el); return { el: (el.getAttribute('aria-label') || el.textContent.trim()).slice(0, 18), ok: cs.outlineStyle === 'solid' && parseFloat(cs.outlineWidth) >= 2 && el.matches(':focus-visible') }; }));
+  }
+  assert(rings.length === 5 && rings.every(r => r.ok), `A6. visible focus ring on first 5 tab stops ${JSON.stringify(rings)}`);
+  await shot('00f-focus-ring');
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await assertContrast('setup subtitle', page.getByText('Six moves. Then the truth about how you did.'));
+  await page.getByRole('button', { name: 'Hard', exact: true }).click(); await page.waitForTimeout(150);
+  const hardColor = await page.getByRole('button', { name: 'Hard', exact: true }).evaluate(el => getComputedStyle(el).color);
+  assert(hardColor === 'rgb(10, 10, 12)', `A3. selected Hard pill text is rgb(10, 10, 12) (${hardColor})`);
+  await page.getByRole('button', { name: 'Medium', exact: true }).click(); await page.waitForTimeout(150);
+  // A12: compact example card, "Scenario" label and first preset above the sticky bar
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })); await page.waitForTimeout(150);
+  const fold = await page.evaluate(() => {
+    const bar = document.querySelector('[role="switch"]').closest('.sticky').getBoundingClientRect();
+    const label = [...document.querySelectorAll('label')].find(l => l.textContent.trim() === 'Scenario').getBoundingClientRect();
+    const first = [...document.querySelectorAll('button')].find(b => /Salary Negotiation/.test(b.textContent)).getBoundingClientRect();
+    const card = document.querySelector('figure[aria-label="Example debrief"]').getBoundingClientRect();
+    return { barTop: Math.round(bar.top), labelBottom: Math.round(label.bottom), firstBottom: Math.round(first.bottom), cardHeight: Math.round(card.height) };
+  });
+  assert(fold.labelBottom > 0 && fold.labelBottom <= fold.barTop && fold.firstBottom <= fold.barTop, `A12. compact example card; "Scenario" + first preset above the sticky bar ${JSON.stringify(fold)}`);
+  // A8: header stays pinned after a 600px scroll
+  await page.evaluate(() => window.scrollTo({ top: 600, behavior: 'instant' })); await page.waitForTimeout(200);
+  const hdr = await page.evaluate(() => ({ y: Math.round(window.scrollY), top: Math.round(document.querySelector('header').getBoundingClientRect().top) }));
+  assert(hdr.y >= 600 && hdr.top === 0, `A8. header top is 0 after scrolling 600px ${JSON.stringify(hdr)}`);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+}
 {
   const vp = page.viewportSize();
   const b = await startBtn().boundingBox();
@@ -206,6 +268,21 @@ await check('first run setup'); await shot('00-first-run');
   await page.locator('textarea').last().fill('I would like to talk about my compensation.');
   await page.keyboard.press('Enter'); await page.waitForTimeout(900);
   assert(onNeg && lastTurnBody && lastTurnBody.scenario === SALARY_BRIEFING, `2. CTA reaches negotiation with the Salary briefing ${JSON.stringify({ onNeg, scenario: lastTurnBody && lastTurnBody.scenario.slice(0, 40) })}`);
+  await assertContrast('turn label', page.getByText('You · Turn 1'));
+  await assertContrast('Them axis', page.getByText('Them', { exact: true }));
+  await assertContrast('You axis', page.getByText('You', { exact: true }));
+  const composerFont = await page.locator('textarea').last().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  assert(composerFont >= 16, `A7. composer textarea font-size >= 16px (${composerFont})`);
+  await page.locator('textarea').last().fill('The market rate for this role is higher than my current pay.');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+  const bubblesBefore = await page.getByText(/^You · Turn \d$/).count();
+  await page.getByRole('button', { name: 'New game' }).click(); await page.waitForTimeout(250);
+  const dlgVisible = await page.getByRole('alertdialog').isVisible();
+  await check('negotiation / new game confirm'); await shot('00g-new-game-confirm');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(250);
+  const stillNeg = await page.getByText(/^You · Turn \d$/).count();
+  const dlgGone = !(await page.getByRole('alertdialog').isVisible().catch(() => false));
+  assert(bubblesBefore === 2 && dlgVisible && dlgGone && stillNeg === 2, `A10. New game at turn 2 asks first; Cancel keeps the transcript ${JSON.stringify({ bubblesBefore, dlgVisible, dlgGone, stillNeg })}`);
   await reset();
 }
 {
@@ -230,6 +307,10 @@ await check('first run setup'); await shot('00-first-run');
   await setPlanFirst(true);
   await startBtn().click(); await page.waitForTimeout(700);
   const onPrep = await page.getByRole('button', { name: 'Start Negotiation', exact: true }).isVisible();
+  await assertContrast('prep helper text', page.locator('section p.text-xs'));
+  const prepFonts = await page.locator('textarea').evaluateAll(els => els.map(el => parseFloat(getComputedStyle(el).fontSize)));
+  assert(prepFonts.length === 3 && prepFonts.every(f => f >= 16), `A7. prep textareas font-size >= 16px ${JSON.stringify(prepFonts)}`);
+  await check('prep screen (first run)');
   await reset();
   await page.reload({ waitUntil: 'networkidle' });
   const persisted = await planSwitch().getAttribute('aria-checked');
@@ -255,6 +336,20 @@ await check('first run setup'); await shot('00-first-run');
   await p2.screenshot({ path: `${OUT}/00e-setup-1280.png`, fullPage: true });
   await ctx2.close();
 }
+{
+  const ctx3 = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  const p3 = await ctx3.newPage();
+  p3.on('console', m => { if (m.type() === 'error') consoleErrors.push('[reduced] ' + m.text()); });
+  await p3.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await p3.waitForSelector('figure[aria-label="Example debrief"] svg');
+  const r = await p3.evaluate(() => {
+    const svg = document.querySelector('figure[aria-label="Example debrief"] svg');
+    const fill = svg.querySelectorAll('path')[1];
+    return { text: svg.querySelector('text').textContent.trim(), dash: getComputedStyle(fill).strokeDashoffset, attr: fill.getAttribute('stroke-dashoffset'), animations: document.getAnimations().length, smooth: getComputedStyle(document.documentElement).scrollBehavior };
+  });
+  assert(r.text === '74' && Math.abs(parseFloat(r.dash) - parseFloat(r.attr)) < 0.01 && r.animations === 0 && r.smooth !== 'smooth', `A9. reduced motion: dial final immediately, no CSS animations on setup ${JSON.stringify(r)}`);
+  await ctx3.close();
+}
 
 await page.evaluate(([s, d]) => { localStorage.setItem('tablestakes_sessions', s); localStorage.setItem('tablestakes-drills', d); }, [seedSessions, seedDrills]);
 await page.reload({ waitUntil: 'networkidle' });
@@ -269,6 +364,11 @@ await page.getByRole('button', { name: /History/ }).first().click(); await page.
 rec('  negotiations rows: ' + await page.getByText(/Salary Negotiation|Vendor Pricing/).count());
 rec('  score trend chart: ' + await page.locator('svg').count() + ' svg elements');
 await check('history / negotiations'); await shot('02-history-negotiations');
+await assertContrast('history card date', page.locator('.session-card-enter button span.text-\\[10px\\]').last());
+{
+  const back = await page.locator('button', { hasText: '←' }).first().getAttribute('aria-label');
+  assert(!!back, `A5. History back arrow has aria-label (${back})`);
+}
 await page.getByRole('button', { name: 'Negotiations', exact: true }).isVisible();
 await page.getByText('Salary Negotiation').first().click(); await page.waitForTimeout(600);
 await check('history / expanded card'); await shot('02b-history-expanded');
@@ -332,6 +432,11 @@ await page.getByRole('button', { name: 'Start Negotiation' }).click(); await pag
 rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
 await play6('04-prep');
 rec('  plan adherence visible: ' + await page.getByText(/drifted past your walk-away/).isVisible().catch(() => false));
+{
+  const arrow = await page.getByText('↗', { exact: true }).count();
+  const literal = await page.evaluate(() => document.documentElement.outerHTML.includes('&nearr;') || document.body.textContent.includes('&nearr;'));
+  assert(arrow > 0 && !literal, `A2. Plan Adherence shows ↗ and no literal &nearr; ${JSON.stringify({ arrow, literal })}`);
+}
 await check('debrief (with prep plan)'); await shot('04c-debrief-prep');
 await reset();
 
@@ -354,8 +459,10 @@ rec('── 6. Quick Drill ──');
 await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(600);
 rec('  drill picker buttons: ' + JSON.stringify((await page.getByRole('button').allTextContents()).filter(t => t && t !== 'TableStakes')));
 await check('drill picker'); await shot('06-drill-picker');
+assert(!!(await page.locator('button', { hasText: '←' }).first().getAttribute('aria-label')), 'A5. DrillPicker back arrow has aria-label');
 await page.getByRole('button', { name: /Anchoring/i }).first().click(); await page.waitForTimeout(700);
 await check('drill active (prompt)'); await shot('06b-drill-active');
+assert(!!(await page.locator('button', { hasText: '←' }).first().getAttribute('aria-label')), 'A5. DrillActive back arrow has aria-label');
 await page.locator('textarea').last().fill('The number I need is $11,000 a month. That reflects the extra two workstreams you added in October.');
 await page.waitForTimeout(200);
 const submit = page.getByRole('button', { name: /Submit|Grade|Send/i }).first();
@@ -375,6 +482,7 @@ rec('── Console errors (' + consoleErrors.length + ') ──');
 [...new Set(consoleErrors)].slice(0, 20).forEach(e => rec('  ' + e));
 rec('── 375px overflow failures: ' + (overflows.length ? overflows.join('; ') : 'NONE') + ' ──');
 assert(overflows.length === 0, 'no horizontal overflow at 375px (scrollWidth <= 375)');
+assert(smallTargets.length === 0, `A4. every non-decorative button >= 44x44 on every checked screen ${JSON.stringify([...new Set(smallTargets)].slice(0, 15))}`);
 assert(consoleErrors.length === 0, '0 console errors');
 rec('── Assertions: ' + (failures.length ? failures.length + ' FAILED' : 'all passed') + ' ──');
 fs.writeFileSync(OUT + '/run.log', log.join('\n'));

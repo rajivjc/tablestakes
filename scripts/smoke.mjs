@@ -47,15 +47,15 @@ const debriefPayload = {
   tacticsUsed: ['Anchoring high', 'Naming the BATNA', 'Silence after a demand'],
   missedOpportunities: ['Never tested the budget freeze claim', 'Did not trade timing for base'],
   languageFlags: [
-    { type: 'assertive', phrase: 'I need 170 to say yes', note: 'Clear and specific.' },
-    { type: 'hedging', phrase: 'maybe we could possibly consider something around there', note: 'Softens your ask.' },
+    { type: 'assertive', label: 'Clear ask', detail: '"I need 170 to say yes" is clear and specific.', turnNumber: 1 },
+    { type: 'hedging', label: 'Hedging', detail: '"maybe we could possibly consider" softens your ask.', turnNumber: 5 },
   ],
 };
 const debriefWithPrep = { ...debriefPayload, planAdherence: { score: 68, assessment: 'You mostly stuck to the plan but drifted past your walk-away point on turn 5.', stuckTo: ['Opened at 170K as planned', 'Cited the competing offer'], deviations: ['Accepted 148K, below your stated 150K floor'] } };
 const drillPayload = { score: 71, verdict: 'Solid anchor, weak justification.', whatWorked: ['You named a specific number first', 'You tied it to an outside benchmark'], whatToImprove: ['Stop talking after the number', 'Do not pre-negotiate against yourself'] };
 
 const seedSessions = JSON.stringify([
-  { id: 'seed-1', timestamp: '2026-12-01T10:00:00.000Z', scenario: { title: 'Salary Negotiation', description: 'You are negotiating a raise.', isCustom: false }, strategy: { id: 'hardball', name: 'Hardball' }, difficulty: 'medium', score: 68, momentum: [52,58,61,55,63,68], turns: Array.from({length:6},(_,i)=>({turnNumber:i+1,userMessage:`My move ${i+1}`,aiResponse:`Their move ${i+1}`,momentum:50+i*3})), debrief: { summary:'Decent anchoring.', annotations: Array.from({length:6},(_,i)=>({turnNumber:i+1,text:'Reasonable move.'})), tacticsUsed:['Anchoring'], missedOpportunities:['No BATNA named'], languageFlags:[{type:'hedging',phrase:'kind of',note:'Weakens the ask.'}], keyTakeaway:'Decent anchoring.' } },
+  { id: 'seed-1', timestamp: '2026-12-01T10:00:00.000Z', scenario: { title: 'Salary Negotiation', description: 'You are negotiating a raise.', isCustom: false }, strategy: { id: 'hardball', name: 'Hardball' }, difficulty: 'medium', score: 68, momentum: [52,58,61,55,63,68], turns: Array.from({length:6},(_,i)=>({turnNumber:i+1,userMessage:`My move ${i+1}`,aiResponse:`Their move ${i+1}`,momentum:50+i*3})), debrief: { summary:'Decent anchoring.', annotations: Array.from({length:6},(_,i)=>({turnNumber:i+1,text:'Reasonable move.'})), tacticsUsed:['Anchoring'], missedOpportunities:['No BATNA named'], languageFlags:[{type:'hedging',label:'Hedging',detail:'"kind of" weakens the ask.',turnNumber:2}], keyTakeaway:'Decent anchoring.' } },
   { id: 'seed-2', timestamp: '2026-12-05T10:00:00.000Z', scenario: { title: 'Custom Scenario', description: 'A long custom scenario description that should wrap on a narrow mobile viewport without pushing the layout sideways.', isCustom: true }, strategy: { id: 'collaborative', name: 'Collaborative' }, difficulty: 'hard', curveballLabel: 'Budget freeze', curveballTurn: 3, score: 81, momentum: [50,55,48,60,72,81], turns: Array.from({length:6},(_,i)=>({turnNumber:i+1,userMessage:`Move ${i+1}`,aiResponse:`Reply ${i+1}`,momentum:50+i*5})), debrief: { summary:'Strong recovery after the curveball.', annotations: Array.from({length:6},(_,i)=>({turnNumber:i+1,text:'Good adaptation.'})), tacticsUsed:['Reframing','Trading concessions'], missedOpportunities:[], languageFlags:[], keyTakeaway:'Strong recovery after the curveball.' } },
   { id: 'seed-3', timestamp: '2026-12-08T10:00:00.000Z', scenario: { title: 'Vendor Pricing', description: 'Renewal talks.', isCustom: false }, strategy: { id: 'evasive', name: 'Evasive' }, difficulty: 'easy', score: 55, momentum: [50,45,44,50,52,55], turns: Array.from({length:6},(_,i)=>({turnNumber:i+1,userMessage:`M${i+1}`,aiResponse:`R${i+1}`,momentum:50})), debrief: { summary:'Too many concessions.', annotations: Array.from({length:6},(_,i)=>({turnNumber:i+1,text:'Conceded.'})), tacticsUsed:[], missedOpportunities:['Anchor first'], languageFlags:[], keyTakeaway:'Too many concessions.' } },
 ]);
@@ -176,7 +176,7 @@ await play6('03-medium');
 rec('  debrief score 74 visible: ' + await page.getByText('74', { exact: false }).first().isVisible().catch(() => false));
 rec('  key takeaway visible: ' + await page.getByText(/held your anchor/).isVisible().catch(() => false));
 rec('  annotations: ' + await page.getByText(/anchored clearly/).count());
-rec('  language flags: ' + await page.getByText(/Softens your ask/).count());
+rec('  language flags: ' + await page.getByText(/softens your ask/i).count());
 await check('debrief (no prep)'); await shot('03-debrief');
 const dl = page.getByRole('button', { name: /^(Download|Saving\.\.\.)$/ });
 rec('  download button: ' + await dl.isVisible());

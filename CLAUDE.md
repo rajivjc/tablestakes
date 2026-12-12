@@ -40,7 +40,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/scenarios.ts` — 3 preset negotiation scenarios
 - `lib/drillScenarios.ts` — 16 drill scenarios (4 types × 4 each), types, random selection helper
 - `lib/curveballs.ts` — 6 curveball types for Hard difficulty, random selection helpers
-- `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys)
+- `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys); history export/import with per-entry validation (`sanitizeSession`/`sanitizeDrill`)
 - `lib/patterns.ts` — 8 pattern detection checks for negotiation history
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/security.ts` — injection detection, PII redaction, input validation
@@ -79,6 +79,7 @@ npm run lint   # linting (next lint — deprecated, removed in Next 16); covers 
 npm test       # vitest run — unit + API-contract tests, no network, no API key needed
 npm audit      # dependency advisories; currently clean
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs  # 375px UI regression walk, API stubbed (needs dev server + global Playwright)
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-history-transfer.mjs  # history export/import acceptance at 375px, exits 1 on failure (same prerequisites)
 ```
 
 ## Coding preferences

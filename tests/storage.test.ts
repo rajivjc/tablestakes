@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildHistoryExport,
   clearDrillResults,
+  exportFilename,
+  exportHistory,
+  importHistory,
+  IMPORT_NOT_EXPORT_MESSAGE,
+  IMPORT_SAVE_FAILED_MESSAGE,
+  IMPORT_TOO_LARGE_MESSAGE,
+  MAX_IMPORT_BYTES,
+  sanitizeDrill,
+  sanitizeSession,
   clearSessions,
   getDrillResults,
   getSession,
@@ -233,5 +243,316 @@ describe("drill results", () => {
     expect(() => saveDrillResult(drill("a"))).not.toThrow();
     expect(() => clearDrillResults()).not.toThrow();
     expect(getDrillResults()).toEqual([]);
+  });
+});
+
+// ── Export / import ──
+
+function sessionAt(id: string, iso: string, score = 50): SessionResult {
+  return { ...session(id, score), timestamp: iso };
+}
+
+function drillAt(id: string, ts: number, score = 60): DrillResult {
+  return { ...drill(id, score), timestamp: ts };
+}
+
+function exportText(sessions: unknown[], drills: unknown[], extra: Record<string, unknown> = {}) {
+  return JSON.stringify({ version: 1, exportedAt: "2026-12-12T00:00:00.000Z", sessions, drills, ...extra });
+}
+
+function seedThreeAndTwo() {
+  saveSession(sessionAt("s1", "2026-12-01T10:00:00.000Z", 40));
+  saveSession(sessionAt("s2", "2026-12-02T10:00:00.000Z", 60));
+  saveSession(sessionAt("s3", "2026-12-03T10:00:00.000Z", 80));
+  saveDrillResult(drillAt("d1", 1_000));
+  saveDrillResult(drillAt("d2", 2_000));
+}
+
+describe("buildHistoryExport / exportFilename", () => {
+  it("builds a version 1 payload with both arrays", () => {
+    seedThreeAndTwo();
+    const data = buildHistoryExport(new Date("2026-12-12T08:00:00.000Z"));
+    expect(data.version).toBe(1);
+    expect(data.exportedAt).toBe("2026-12-12T08:00:00.000Z");
+    expect(data.sessions.map((s) => s.id)).toEqual(["s3", "s2", "s1"]);
+    expect(data.drills.map((d) => d.id)).toEqual(["d2", "d1"]);
+  });
+
+  it("exports empty arrays when nothing is stored", () => {
+    const data = buildHistoryExport();
+    expect(data.sessions).toEqual([]);
+    expect(data.drills).toEqual([]);
+  });
+
+  it("names the file with the local date", () => {
+    expect(exportFilename(new Date(2026, 0, 5, 23, 59))).toBe("tablestakes-history-2026-01-05.json");
+    expect(exportFilename(new Date(2026, 11, 12))).toBe("tablestakes-history-2026-12-12.json");
+  });
+});
+
+describe("exportHistory", () => {
+  it("does nothing without a document (server side)", () => {
+    expect(() => exportHistory()).not.toThrow();
+  });
+
+  it("downloads a JSON blob with the export filename", async () => {
+    seedThreeAndTwo();
+    const click = vi.fn();
+    const link: Record<string, unknown> = { click, remove: vi.fn() };
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => link),
+      body: { appendChild: vi.fn() },
+    });
+    let blob: Blob | undefined;
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn((b: Blob) => {
+        blob = b;
+        return "blob:x";
+      }),
+      revokeObjectURL: vi.fn(),
+    });
+    exportHistory();
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(link.href).toBe("blob:x");
+    expect(link.download).toMatch(/^tablestakes-history-\d{4}-\d{2}-\d{2}\.json$/);
+    const parsed = JSON.parse(await (blob as Blob).text());
+    expect(parsed.version).toBe(1);
+    expect(parsed.sessions).toHaveLength(3);
+    expect(parsed.drills).toHaveLength(2);
+  });
+});
+
+describe("importHistory", () => {
+  it("round-trips an export after clearing", () => {
+    seedThreeAndTwo();
+    const text = JSON.stringify(buildHistoryExport());
+    clearSessions();
+    clearDrillResults();
+    expect(importHistory(text)).toEqual({ ok: true, sessions: 3, drills: 2, skipped: 0 });
+    expect(getSessions().map((s) => s.id)).toEqual(["s3", "s2", "s1"]);
+    expect(getDrillResults().map((d) => d.id)).toEqual(["d2", "d1"]);
+    expect(getSessions()[0]).toEqual(sessionAt("s3", "2026-12-03T10:00:00.000Z", 80));
+  });
+
+  it("skips every entry when the same file is imported twice", () => {
+    seedThreeAndTwo();
+    const text = JSON.stringify(buildHistoryExport());
+    expect(importHistory(text)).toEqual({ ok: true, sessions: 0, drills: 0, skipped: 5 });
+    expect(getSessions()).toHaveLength(3);
+    expect(getDrillResults()).toHaveLength(2);
+  });
+
+  it.each([
+    ["broken JSON", "{not json"],
+    ["plain text", "hello"],
+    ["an array", "[]"],
+    ["null", "null"],
+    ["the wrong version", exportText([], [], { version: 2 })],
+    ["a string version", exportText([], [], { version: "1" })],
+    ["sessions not an array", JSON.stringify({ version: 1, sessions: {}, drills: [] })],
+    ["drills missing", JSON.stringify({ version: 1, sessions: [] })],
+  ])("rejects %s with the not-an-export message", (_label, text) => {
+    saveSession(session("keep"));
+    expect(importHistory(text)).toEqual({ ok: false, error: IMPORT_NOT_EXPORT_MESSAGE });
+    expect(getSessions().map((s) => s.id)).toEqual(["keep"]);
+  });
+
+  it("rejects text over the size limit", () => {
+    const text = " ".repeat(MAX_IMPORT_BYTES + 1);
+    expect(importHistory(text)).toEqual({ ok: false, error: IMPORT_TOO_LARGE_MESSAGE });
+  });
+
+  it("drops invalid entries and counts them as skipped", () => {
+    const good = sessionAt("ok", "2026-12-01T00:00:00.000Z");
+    const text = exportText(
+      [
+        good,
+        { ...good, id: "" },
+        { ...good, id: 7 },
+        { ...good, id: "bad-score", score: 101 },
+        { ...good, id: "neg-score", score: -1 },
+        { ...good, id: "str-score", score: "80" },
+        { ...good, id: "nan-ts", timestamp: "not a date" },
+        { ...good, id: "num-ts", timestamp: 123 },
+        { ...good, id: "no-turns", turns: undefined },
+        { ...good, id: "obj-turns", turns: {} },
+        null,
+        "string",
+      ],
+      [
+        drillAt("d-ok", 5),
+        { ...drillAt("d-type", 5), type: "bluffing" },
+        { ...drillAt("d-score", 5), score: 100.5 },
+        { ...drillAt("d-ts", 5), timestamp: "yesterday" },
+        { ...drillAt("d-id", 5), id: null },
+        [],
+      ]
+    );
+    expect(importHistory(text)).toEqual({ ok: true, sessions: 1, drills: 1, skipped: 16 });
+    expect(getSessions().map((s) => s.id)).toEqual(["ok"]);
+    expect(getDrillResults().map((d) => d.id)).toEqual(["d-ok"]);
+  });
+
+  it("counts a duplicate id inside the file once", () => {
+    const s = sessionAt("dup", "2026-12-01T00:00:00.000Z");
+    const result = importHistory(exportText([s, { ...s, score: 99 }], []));
+    expect(result).toEqual({ ok: true, sessions: 1, drills: 0, skipped: 1 });
+    expect(getSessions()[0].score).toBe(50);
+  });
+
+  it("keeps the existing entry when ids collide", () => {
+    saveSession(sessionAt("same", "2026-12-01T00:00:00.000Z", 10));
+    importHistory(exportText([sessionAt("same", "2026-12-09T00:00:00.000Z", 90)], []));
+    expect(getSessions()).toHaveLength(1);
+    expect(getSessions()[0].score).toBe(10);
+  });
+
+  it("merges with existing history newest first", () => {
+    saveSession(sessionAt("mid", "2026-12-05T00:00:00.000Z"));
+    saveDrillResult(drillAt("d-mid", 500));
+    importHistory(
+      exportText(
+        [sessionAt("old", "2026-12-01T00:00:00.000Z"), sessionAt("new", "2026-12-09T00:00:00.000Z")],
+        [drillAt("d-old", 100), drillAt("d-new", 900)]
+      )
+    );
+    expect(getSessions().map((s) => s.id)).toEqual(["new", "mid", "old"]);
+    expect(getDrillResults().map((d) => d.id)).toEqual(["d-new", "d-mid", "d-old"]);
+  });
+
+  it("caps sessions at 50 and drills at 100, keeping the newest", () => {
+    const sessions = Array.from({ length: 60 }, (_, i) =>
+      sessionAt(`s${i}`, new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString())
+    );
+    const drills = Array.from({ length: 120 }, (_, i) => drillAt(`d${i}`, i));
+    expect(importHistory(exportText(sessions, drills))).toEqual({
+      ok: true,
+      sessions: 50,
+      drills: 100,
+      skipped: 30,
+    });
+    const stored = getSessions();
+    expect(stored).toHaveLength(50);
+    expect(stored[0].id).toBe("s59");
+    expect(stored[49].id).toBe("s10");
+    expect(getDrillResults()).toHaveLength(100);
+    expect(getDrillResults()[0].id).toBe("d119");
+  });
+
+  it("does not count imported entries pushed out by the cap", () => {
+    for (let i = 0; i < 50; i++) {
+      saveSession(sessionAt(`e${i}`, "2026-12-10T00:00:00.000Z"));
+    }
+    const result = importHistory(exportText([sessionAt("older", "2020-01-01T00:00:00.000Z")], []));
+    expect(result).toEqual({ ok: true, sessions: 0, drills: 0, skipped: 1 });
+    expect(getSessions().some((s) => s.id === "older")).toBe(false);
+  });
+
+  it("reports a save failure and leaves storage as it was", () => {
+    saveSession(session("before"));
+    const original = storage.setItem.bind(storage);
+    // Sessions are written first, then drills; fail the drills write
+    storage.setItem = (key: string, value: string) => {
+      if (key === DRILL_KEY) throw new Error("QuotaExceededError");
+      original(key, value);
+    };
+    const result = importHistory(exportText([sessionAt("new", "2026-12-09T00:00:00.000Z")], [drill("d")]));
+    expect(result).toEqual({ ok: false, error: IMPORT_SAVE_FAILED_MESSAGE });
+    storage.setItem = original;
+    expect(getSessions().map((s) => s.id)).toEqual(["before"]);
+    expect(storage.getItem(DRILL_KEY)).toBeNull();
+  });
+
+  it("reports a save failure when storage is unavailable", () => {
+    vi.stubGlobal("localStorage", undefined);
+    expect(importHistory(exportText([], []))).toEqual({ ok: false, error: IMPORT_SAVE_FAILED_MESSAGE });
+  });
+});
+
+describe("sanitizeSession", () => {
+  const base = sessionAt("x", "2026-12-01T00:00:00.000Z");
+
+  it("returns an equal object for a well-formed session", () => {
+    expect(sanitizeSession(base)).toEqual(base);
+  });
+
+  it("keeps markup-looking text as a plain string", () => {
+    const payload = "<img src=x onerror=alert(1)>";
+    const out = sanitizeSession({ ...base, debrief: { ...base.debrief, keyTakeaway: payload } });
+    expect(out?.debrief.keyTakeaway).toBe(payload);
+  });
+
+  it("repairs malformed nested fields the UI renders", () => {
+    const out = sanitizeSession({
+      ...base,
+      scenario: "Salary",
+      strategy: null,
+      difficulty: "nightmare",
+      momentum: [50, "60", null, 70],
+      turns: [{ turnNumber: "1", userMessage: 5 }, "junk"],
+      planAdherence: { score: "high", assessment: "x" },
+      prepPlan: { batna: 9 },
+      curveballLabel: { text: "x" },
+      curveballTurn: "3",
+      debrief: {
+        annotations: "not an array",
+        tacticsUsed: ["Anchoring", 3, { a: 1 }],
+        missedOpportunities: null,
+        languageFlags: [{ type: "hedging", label: { x: 1 }, detail: "ok", turnNumber: "2" }, 5],
+        keyTakeaway: ["array"],
+      },
+    });
+    expect(out).not.toBeNull();
+    expect(out!.scenario).toEqual({ title: "Untitled scenario", description: "", isCustom: false });
+    expect(out!.strategy).toEqual({ id: "unknown", name: "Unknown" });
+    expect(out!.difficulty).toBeUndefined();
+    expect(out!.momentum).toEqual([50, 70]);
+    expect(out!.turns).toEqual([{ turnNumber: 1, userMessage: "", aiResponse: "", momentum: 50 }]);
+    expect(out!.planAdherence).toBeUndefined();
+    expect(out!.prepPlan).toEqual({ batna: "", walkAway: "", openingStrategy: "" });
+    expect(out!.curveballLabel).toBeUndefined();
+    expect(out!.curveballTurn).toBeUndefined();
+    expect(out!.debrief).toEqual({
+      summary: "",
+      annotations: [],
+      tacticsUsed: ["Anchoring"],
+      missedOpportunities: [],
+      languageFlags: [{ type: "hedging", label: "", detail: "ok", turnNumber: 0 }],
+      keyTakeaway: "",
+    });
+  });
+
+  it("drops annotations without text and unknown keys", () => {
+    const out = sanitizeSession({
+      ...base,
+      extra: "dropped",
+      debrief: { ...base.debrief, annotations: [{ text: "kept" }, { turnNumber: 2 }, { text: 4 }] },
+    }) as unknown as Record<string, unknown> & SessionResult;
+    expect(out.extra).toBeUndefined();
+    expect(out.debrief.annotations).toEqual([{ turnNumber: 1, text: "kept" }]);
+  });
+});
+
+describe("sanitizeDrill", () => {
+  it("returns an equal object for a well-formed drill", () => {
+    const d = drillAt("d", 10);
+    expect(sanitizeDrill(d)).toEqual(d);
+  });
+
+  it("repairs malformed optional fields", () => {
+    expect(
+      sanitizeDrill({ id: "d", type: "reframing", score: 0, timestamp: 1, verdict: 5, whatWorked: "x" })
+    ).toEqual({
+      id: "d",
+      timestamp: 1,
+      type: "reframing",
+      scenarioId: "",
+      scenarioTitle: "",
+      userResponse: "",
+      score: 0,
+      verdict: "",
+      whatWorked: [],
+      whatToImprove: [],
+    });
   });
 });

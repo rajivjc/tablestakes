@@ -37,6 +37,13 @@ describe("buildMomentumPrompt (the stance and momentum evaluator)", () => {
     expect(buildMomentumPrompt("S", "personal")).toContain("100 = the user completely dominates");
   });
 
+  it("client: the opening cue before the client's first line is a stage direction, not the professional's words", () => {
+    expect(buildMomentumPrompt("S", "client")).toContain(
+      'A role "user" message in parentheses before the client\'s first line is a stage direction, not the professional\'s words'
+    );
+    expect(buildMomentumPrompt("S", "personal")).not.toContain("stage direction");
+  });
+
   it("leaves headroom for a fence or a line of prose in the token ceiling", () => {
     expect(MAX_TOKENS.momentum).toBe(180);
   });

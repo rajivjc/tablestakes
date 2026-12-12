@@ -5,7 +5,13 @@
  * does not look exactly like a game in progress is discarded, including a snapshot
  * older than the server's 24-hour session window and any v1 snapshot. A v2 snapshot (from
  * before modes) is read as a Personal game with no pack; v2 and v3 snapshots (from before
- * stance reasons were kept) read with no reasons.
+ * stance reasons were kept) read with no reasons. v2 to v4 snapshots are from before a pack's
+ * client opened the conversation: they read as not opened, except a v4 client-pack game, which
+ * is discarded (the server no longer continues a pack session without its opening).
+ *
+ * v5: a client pack's game is opened. Its messages start with the client's opening line and
+ * its MACs with the opening's (turn 0), exactly as sent to the server, and it is saved as soon
+ * as the opening arrives (0 completed turns), so a reload before the first reply resumes it.
  *
  * The snapshot holds the sealed session (the opaque token and one reply MAC per
  * completed turn) exactly as the server issued it. It never holds a Random game's
@@ -39,10 +45,10 @@ const TOKEN_PATTERN = /^s1\.[A-Za-z0-9_-]{40,1000}$/;
 const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 /** The snapshot version written now. */
-export const IN_PROGRESS_VERSION = 4;
+export const IN_PROGRESS_VERSION = 5;
 
 export interface InProgressGame {
-  v: 4;
+  v: 5;
   /** When the snapshot was written (ms since the epoch). */
   savedAt: number;
   mode: Mode;
@@ -55,7 +61,12 @@ export interface InProgressGame {
   strategyChoice: string;
   difficulty: Difficulty;
   prepPlan: InProgressPrepPlan | null;
-  /** Exactly the conversation already sent to the server. */
+  /**
+   * True for a client pack's game: the client opened the conversation, so `messages` and
+   * `replyMacs` start with the opening line and its MAC. False for every other game.
+   */
+  opened: boolean;
+  /** Exactly the conversation already sent to the server (the opening first, when opened). */
   messages: InProgressMessage[];
   momentumHistory: number[];
   /**
@@ -63,11 +74,11 @@ export interface InProgressGame {
    * none), cleaned with cleanStanceReason. One per completed turn.
    */
   stanceReasons: (string | null)[];
-  /** Completed turns, 1..6. */
+  /** Completed turns, 1..6 (0..6 in an opened game). */
   turnNumber: number;
-  /** The sealed session token from turn 1 (opaque to the browser). */
+  /** The sealed session token from turn 1, or from the opening (opaque to the browser). */
   sessionToken: string;
-  /** One reply MAC per completed turn, in order. */
+  /** One reply MAC per completed turn, in order, after the opening's when opened. */
   replyMacs: string[];
   /** A curveball that has already landed (Hard), else null. */
   curveballId: string | null;
@@ -77,22 +88,26 @@ export interface InProgressGame {
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Validate a snapshot. Only v4 is a valid InProgressGame; loadInProgress also upgrades v2 and v3. */
+/** Validate a snapshot. Only v5 is a valid InProgressGame; loadInProgress also upgrades v2 to v4. */
 export function isValidInProgress(v: unknown, now = Date.now()): v is InProgressGame {
   if (!isObj(v) || v.v !== IN_PROGRESS_VERSION) return false;
   if (!isMode(v.mode)) return false;
   if (v.packId !== null) {
     if (v.mode !== "client" || !getPackById(v.packId) || v.isCustom !== false) return false;
   }
+  // A pack's game is always opened by the client; no other game is
+  if (v.opened !== (v.packId !== null)) return false;
   if (v.mode === "client" && v.strategyChoice !== "random") return false;
   return isValidBody(v, now);
 }
 
 /**
  * Older snapshots, upgraded so a reload can still resume them: v2 (before modes) is a Personal
- * game with no pack, and v2 and v3 (before stance reasons were kept) have no reasons. A v4
- * snapshot's reasons are cleaned again; a reasons list that does not match the turns reads as
- * no reasons rather than discarding the game.
+ * game with no pack, v2 and v3 (before stance reasons were kept) have no reasons, and v2 to v4
+ * (before the client opened a pack's conversation) are not opened. A v4 client-pack game is left
+ * as it is, which fails validation and is discarded: its session has no opening, so the server
+ * would refuse its next turn. A snapshot's reasons are cleaned again; a reasons list that does
+ * not match the turns reads as no reasons rather than discarding the game.
  */
 export function upgradeInProgress(v: unknown): unknown {
   if (!isObj(v)) return v;
@@ -103,7 +118,11 @@ export function upgradeInProgress(v: unknown): unknown {
   }
   if (game.v === 3) {
     if ("stanceReasons" in game) return v;
-    game = { ...game, v: IN_PROGRESS_VERSION, stanceReasons: [] };
+    game = { ...game, v: 4, stanceReasons: [] };
+  }
+  if (game.v === 4) {
+    if ("opened" in game || game.packId !== null) return v;
+    game = { ...game, v: IN_PROGRESS_VERSION, opened: false };
   }
   if (game.v !== IN_PROGRESS_VERSION) return game;
   const turns = typeof game.turnNumber === "number" && Number.isInteger(game.turnNumber) && game.turnNumber > 0 ? game.turnNumber : 0;
@@ -127,19 +146,21 @@ function isValidBody(v: Record<string, unknown>, now: number): boolean {
     if (typeof p.batna !== "string" || typeof p.walkAway !== "string" || typeof p.openingStrategy !== "string") return false;
   }
 
+  // An opened game is saved from its opening on (0 turns); any other game after its first turn
+  const opening = v.opened === true ? 1 : 0;
   const t = v.turnNumber;
-  if (typeof t !== "number" || !Number.isInteger(t) || t < 1 || t > TOTAL_TURNS) return false;
+  if (typeof t !== "number" || !Number.isInteger(t) || t < 1 - opening || t > TOTAL_TURNS) return false;
 
-  if (!Array.isArray(v.messages) || v.messages.length !== t * 2) return false;
+  if (!Array.isArray(v.messages) || v.messages.length !== t * 2 + opening) return false;
   for (let i = 0; i < v.messages.length; i++) {
     const m = v.messages[i];
     if (!isObj(m)) return false;
-    if (m.role !== (i % 2 === 0 ? "user" : "assistant")) return false;
+    if (m.role !== ((i + opening) % 2 === 0 ? "user" : "assistant")) return false;
     if (typeof m.content !== "string" || !m.content.trim()) return false;
   }
 
   if (typeof v.sessionToken !== "string" || !TOKEN_PATTERN.test(v.sessionToken)) return false;
-  if (!Array.isArray(v.replyMacs) || v.replyMacs.length !== t) return false;
+  if (!Array.isArray(v.replyMacs) || v.replyMacs.length !== t + opening) return false;
   if (!v.replyMacs.every((m) => typeof m === "string" && MAC_PATTERN.test(m))) return false;
 
   if (!Array.isArray(v.stanceReasons) || v.stanceReasons.length !== t) return false;

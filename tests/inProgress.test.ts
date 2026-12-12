@@ -27,7 +27,7 @@ const TOKEN = "s1." + "A".repeat(300);
 const MAC = "B".repeat(43);
 
 const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
-  v: 4,
+  v: 5,
   savedAt: Date.now(),
   mode: "personal",
   packId: null,
@@ -36,6 +36,7 @@ const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
   strategyChoice: "random",
   difficulty: "medium",
   prepPlan: null,
+  opened: false,
   messages: [
     { role: "user", content: "I want 20% more." },
     { role: "assistant", content: "That's not in the budget." },
@@ -49,6 +50,26 @@ const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
   curveballTurn: null,
   ...over,
 });
+
+const OPENING = { role: "assistant" as const, content: "I'll get to the point: your proposal is more than double the other quote we have." };
+const OPENING_MAC = "C".repeat(43);
+
+/** A client pack's game: opened by the client, so the opening and its MAC come first. */
+const packGame = (turns = 1, over: Partial<InProgressGame> = {}): InProgressGame =>
+  game({
+    mode: "client",
+    packId: "fee-objection",
+    opened: true,
+    turnNumber: turns,
+    messages: [
+      OPENING,
+      ...Array.from({ length: turns * 2 }, (_, i) => ({ role: i % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `m${i}` })),
+    ],
+    momentumHistory: Array.from({ length: turns + 1 }, (_, i) => 50 + i),
+    stanceReasons: Array.from({ length: turns }, () => null),
+    replyMacs: [OPENING_MAC, ...Array.from({ length: turns }, () => MAC)],
+    ...over,
+  });
 
 let session: MemoryStorage;
 let local: MemoryStorage;
@@ -75,9 +96,36 @@ describe("isValidInProgress", () => {
     expect(isValidInProgress(game({ strategyChoice: "hardball" }))).toBe(true);
   });
 
-  it("accepts client games: a pack, or a custom scenario", () => {
-    expect(isValidInProgress(game({ mode: "client", packId: "fee-objection" }))).toBe(true);
+  it("accepts client games: a pack (opened by the client), or a custom scenario", () => {
+    expect(isValidInProgress(packGame())).toBe(true);
     expect(isValidInProgress(game({ mode: "client", packId: null, isCustom: true }))).toBe(true);
+  });
+
+  it("accepts an opened game from its opening on (0 turns) to the sixth turn", () => {
+    for (let t = 0; t <= 6; t++) expect(isValidInProgress(packGame(t))).toBe(true);
+    expect(isValidInProgress(packGame(4, { curveballId: "budget-cut", curveballTurn: 3, difficulty: "hard" }))).toBe(true);
+  });
+
+  it.each<[string, Partial<InProgressGame> | Record<string, unknown>]>([
+    ["a pack game that is not opened", { opened: false }],
+    ["an opened game that is not a pack's", { packId: null, isCustom: true }],
+    ["an opened Personal game", { mode: "personal", packId: null }],
+    ["a missing opened flag", { opened: undefined }],
+    ["an opened flag that is not a boolean", { opened: "yes" }],
+    ["no opening in front of the turns", { messages: packGame().messages.slice(1), replyMacs: [MAC] }],
+    ["the opening's MAC missing", { replyMacs: [MAC] }],
+    ["an extra MAC", { replyMacs: [OPENING_MAC, MAC, MAC] }],
+    ["an empty opening", { messages: [{ role: "assistant", content: " " }, ...packGame().messages.slice(1)] }],
+    ["two client lines in a row", { messages: [OPENING, OPENING, { role: "user", content: "x" }] }],
+    ["a curveball before any turn", { turnNumber: 0, messages: [OPENING], momentumHistory: [50], stanceReasons: [], replyMacs: [OPENING_MAC], curveballId: "budget-cut", curveballTurn: 1 }],
+  ])("rejects an opened game with %s", (_label, over) => {
+    expect(isValidInProgress({ ...packGame(), ...over })).toBe(false);
+  });
+
+  it("round-trips an opened game at 0 turns (saved as soon as the opening arrives)", () => {
+    const g = packGame(0);
+    saveInProgress(g);
+    expect(loadInProgress()).toEqual(g);
   });
 
   it.each<[string, Partial<InProgressGame> | Record<string, unknown>]>([
@@ -86,7 +134,7 @@ describe("isValidInProgress", () => {
     ["a pack in personal mode", { mode: "personal", packId: "fee-objection" }],
     ["an unknown pack", { mode: "client", packId: "nope" }],
     ["a pack marked custom", { mode: "client", packId: "fee-objection", isCustom: true }],
-    ["a named strategy in client mode", { mode: "client", strategyChoice: "hardball" }],
+    ["a named strategy in client mode", { mode: "client", strategyChoice: "hardball", packId: null, isCustom: true }],
   ])("rejects a client/mode mismatch: %s", (_label, over) => {
     expect(isValidInProgress({ ...game(), ...over })).toBe(false);
   });
@@ -96,17 +144,47 @@ describe("isValidInProgress", () => {
     delete rest.mode;
     delete rest.packId;
     delete rest.stanceReasons;
+    delete rest.opened;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 2 }));
-    expect(loadInProgress()).toMatchObject({ v: 4, mode: "personal", packId: null, scenario: "You're asking for a raise.", stanceReasons: [null] });
+    expect(loadInProgress()).toMatchObject({ v: 5, mode: "personal", packId: null, opened: false, scenario: "You're asking for a raise.", stanceReasons: [null] });
   });
 
   it("reads a v3 snapshot (from before reasons were kept) with no reasons", () => {
-    const rest: Record<string, unknown> = { ...game({ mode: "client", packId: "fee-objection" }) };
+    const rest: Record<string, unknown> = { ...game({ mode: "client", packId: null, isCustom: true }) };
     delete rest.stanceReasons;
+    delete rest.opened;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 3 }));
     const loaded = loadInProgress();
-    expect(loaded).toMatchObject({ v: 4, mode: "client", packId: "fee-objection", stanceReasons: [null] });
+    expect(loaded).toMatchObject({ v: 5, mode: "client", packId: null, opened: false, stanceReasons: [null] });
     expect(loaded?.messages).toEqual(game().messages);
+  });
+
+  it("reads a v4 snapshot (from before the client opened packs) as not opened", () => {
+    for (const over of [{}, { mode: "client" as const, packId: null, isCustom: true }]) {
+      const rest: Record<string, unknown> = { ...game(over) };
+      delete rest.opened;
+      session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 4 }));
+      const loaded = loadInProgress();
+      expect(loaded).toMatchObject({ v: 5, opened: false, turnNumber: 1, stanceReasons: ["Raise asked before any case was made."] });
+      expect(loaded?.messages).toEqual(game().messages);
+      expect(loaded?.replyMacs).toEqual([MAC]);
+    }
+  });
+
+  it("discards a v3 or v4 client-pack snapshot: its session has no opening, so it cannot continue", () => {
+    for (const v of [3, 4]) {
+      const rest: Record<string, unknown> = { ...game({ mode: "client", packId: "fee-objection" }) };
+      delete rest.opened;
+      if (v === 3) delete rest.stanceReasons;
+      session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v }));
+      expect(loadInProgress()).toBeNull();
+      expect(session.getItem(IN_PROGRESS_KEY)).toBeNull();
+    }
+  });
+
+  it("does not upgrade a v4 snapshot that already claims an opening", () => {
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game(), v: 4 }));
+    expect(loadInProgress()).toBeNull();
   });
 
   it("does not upgrade a v3 snapshot that already claims reasons", () => {
@@ -145,7 +223,7 @@ describe("isValidInProgress", () => {
   });
 
   it("does not upgrade a v2 snapshot that already claims a mode", () => {
-    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game({ mode: "client", packId: "fee-objection" }), v: 2 }));
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game({ mode: "client", packId: null, isCustom: true }), v: 2 }));
     expect(loadInProgress()).toBeNull();
   });
 
@@ -166,7 +244,7 @@ describe("isValidInProgress", () => {
     ["a snapshot from the future", game({ savedAt: Date.now() + 10 * 60_000 })],
     ["a curveball on a turn not yet played", game({ curveballId: "budget-cut", curveballTurn: 3, difficulty: "hard" })],
     ["an unknown difficulty", { ...game(), difficulty: "insane" }],
-    ["turn 0", game({ turnNumber: 0, messages: [], momentumHistory: [50] })],
+    ["turn 0 (only an opened game is saved before its first turn)", game({ turnNumber: 0, messages: [], momentumHistory: [50], stanceReasons: [], replyMacs: [] })],
     ["turn 7", game({ turnNumber: 7 })],
     ["a message count that disagrees with the turn", game({ turnNumber: 2 })],
     ["messages out of role order", game({ messages: [{ role: "assistant", content: "a" }, { role: "user", content: "b" }] })],

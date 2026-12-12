@@ -16,7 +16,10 @@ describe("About page (server render)", () => {
   it("explains sealed sessions in plain words", () => {
     expect(text).toContain("Sealed sessions");
     expect(text).toMatch(/sealed token your browser cannot read or change/);
-    expect(text).toMatch(/invented or edited reply is refused before it is scored/);
+    expect(text).toMatch(/invented or edited reply, or a changed opening, is refused before it is scored/);
+    // A client pack's opening line is signed too, and the open request is listed
+    expect(text).toMatch(/signs every reply, including a client pack's opening line/);
+    expect(text).toMatch(/four handlers picked by a type field: open, turn, debrief and drill/);
   });
 
   it("makes no claim the product cannot back", () => {

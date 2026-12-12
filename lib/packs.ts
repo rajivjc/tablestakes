@@ -106,10 +106,10 @@ export function getPackById(id: unknown): ClientPack | undefined {
 /**
  * The pack's brief as one paragraph from the user's side: shown on setup and pinned in the
  * chat, and the scenario text the server builds its prompts from (the server rebuilds it from
- * the id; the browser never sends it for a pack).
+ * the id; the browser never sends it for a pack). In a pack the client opens the conversation.
  */
 export function packBriefing(pack: ClientPack): string {
-  return `You're ${pack.userRole}. ${pack.situation} Your goal: ${pack.goal} You speak first.`;
+  return `You're ${pack.userRole}. ${pack.situation} Your goal: ${pack.goal} ${pack.clientName.split(" ")[0]} speaks first.`;
 }
 
 /** How the client is named on chat bubbles (the monogram takes the name's initials). */

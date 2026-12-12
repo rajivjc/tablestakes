@@ -6,6 +6,7 @@ import {
   SESSION_TTL_MS,
   newSessionClaims,
   openSession,
+  openingMac,
   packScenarioRef,
   replyMac,
   scenarioRef,
@@ -223,9 +224,9 @@ describe("new sessions", () => {
 });
 
 describe("client conversations", () => {
-  it("binds a pack: no strategy, hidden, pack id as the scenario binding", () => {
+  it("binds a pack: no strategy, hidden, opened, pack id as the scenario binding", () => {
     const c = newSessionClaims({ mode: "client", packId: "fee-objection" }, "medium", "ignored") as SessionClaims;
-    expect(c).toMatchObject({ mode: "client", packId: "fee-objection", hidden: true });
+    expect(c).toMatchObject({ mode: "client", packId: "fee-objection", hidden: true, opened: true });
     expect(c.strategyId).toBeUndefined();
     expect(c.scenarioRef).toBe(packScenarioRef("fee-objection"));
     expect(c.scenarioRef).not.toBe(scenarioRef("ignored"));
@@ -238,6 +239,7 @@ describe("client conversations", () => {
       const c = newSessionClaims({ mode: "client" }, "medium", SCENARIO) as SessionClaims;
       expect(c).toMatchObject({ mode: "client", hidden: true, scenarioRef: scenarioRef(SCENARIO) });
       expect(c.packId).toBeUndefined();
+      expect(c.opened).toBeUndefined();
       seen.add(c.strategyId as string);
     }
     expect([...seen].sort()).toEqual(STRATEGIES.map((s) => s.id).sort());
@@ -274,12 +276,20 @@ describe("client conversations", () => {
       { mode: "personal", packId: "fee-objection", strategyId: undefined, hidden: true },
       { mode: "client", packId: "fee-objection", hidden: true },
       { mode: "client", packId: "nope", strategyId: undefined, hidden: true },
-      { mode: "client", packId: "fee-objection", strategyId: undefined, hidden: false },
+      { mode: "client", packId: "fee-objection", strategyId: undefined, hidden: false, opened: true },
+      // A pack session without its opening (a token from before openings), and an opening
+      // claimed by a session that is not a pack's
+      { mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true },
+      { mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true, opened: false as never },
+      { mode: "client", opened: true },
+      { mode: "personal", opened: true },
+      { opened: true },
     ];
     for (const over of bad) {
       expect(openSession(sealSession(claims(over))).ok).toBe(false);
     }
-    expect(openSession(sealSession(claims({ mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true }))).ok).toBe(true);
+    expect(openSession(sealSession(claims({ mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true, opened: true }))).ok).toBe(true);
+    expect(openSession(sealSession(claims({ mode: "client" }))).ok).toBe(true);
   });
 });
 
@@ -357,5 +367,68 @@ describe("reply MACs", () => {
     const c = claims();
     const msgs = transcript(2);
     expect(verifyReplyMacs(c, msgs, mutate(macsFor(c, msgs)))).toBe(false);
+  });
+});
+
+describe("opened sessions (a client pack's opening is turn 0)", () => {
+  const OPENING = "I'll get to the point: your proposal is more than double the other quote we have.";
+  const packClaims = () => claims({ mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true, opened: true });
+
+  /** The opening, then `turns` exchanges (and optionally the next user message). */
+  function openedTranscript(turns: number, next?: string) {
+    const messages: { role: "user" | "assistant"; content: string }[] = [{ role: "assistant", content: OPENING }];
+    messages.push(...transcript(turns));
+    if (next !== undefined) messages.push({ role: "user", content: next });
+    return messages;
+  }
+
+  /** The opening's MAC, then one per completed turn after it. */
+  function openedMacs(c: SessionClaims, messages: { content: string }[]) {
+    return [openingMac(c.sid, messages[0].content) as string, ...macsFor(c, messages.slice(1))];
+  }
+
+  it("MACs the opening as turn 0 with no user message", () => {
+    const c = packClaims();
+    expect(openingMac(c.sid, OPENING)).toBe(replyMac(c.sid, 0, "", OPENING));
+    expect(openingMac(c.sid, OPENING)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it("accepts the opening's MAC first, then one per completed turn", () => {
+    const c = packClaims();
+    for (let turns = 0; turns <= 6; turns++) {
+      const done = openedTranscript(turns);
+      const macs = openedMacs(c, done);
+      expect(macs).toHaveLength(turns + 1);
+      // The debrief (or a snapshot) carries the completed turns; a turn request adds the next user message
+      expect(verifyReplyMacs(c, done, macs)).toBe(true);
+      expect(verifyReplyMacs(c, openedTranscript(turns, "Next"), macs)).toBe(true);
+    }
+  });
+
+  it("rejects a missing, edited or swapped opening", () => {
+    const c = packClaims();
+    const msgs = openedTranscript(2, "Ask 3");
+    const macs = openedMacs(c, msgs);
+    // Without the opening's MAC (as an unopened session would send)
+    expect(verifyReplyMacs(c, msgs, macs.slice(1))).toBe(false);
+    // An edited opening
+    const edited = [{ role: "assistant" as const, content: OPENING + " Really." }, ...msgs.slice(1)];
+    expect(verifyReplyMacs(c, edited, macs)).toBe(false);
+    // The opening's MAC moved to another place
+    expect(verifyReplyMacs(c, msgs, [macs[1], macs[0], macs[2]])).toBe(false);
+    // Another session's opening MAC
+    const other = claims({ ...packClaims(), sid: "BBBBBBBBBBBBBBBBBBBBBB" });
+    expect(verifyReplyMacs(c, msgs, [openingMac(other.sid, OPENING), ...macs.slice(1)])).toBe(false);
+  });
+
+  it("an unopened session never accepts a turn-0 MAC, and an opened one never accepts turn MACs alone", () => {
+    const personal = claims();
+    const msgs = transcript(2);
+    const macs = macsFor(personal, msgs);
+    expect(verifyReplyMacs(personal, msgs, [openingMac(personal.sid, "Hi"), ...macs])).toBe(false);
+    const c = packClaims();
+    // The same exchanges with no opening in front: the MAC count and positions do not line up
+    expect(verifyReplyMacs(c, msgs, macsFor(c, msgs))).toBe(false);
+    expect(verifyReplyMacs(c, [], [])).toBe(false);
   });
 });

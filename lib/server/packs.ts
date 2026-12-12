@@ -3,8 +3,9 @@
  *
  * The brief is what the AI client knows and the user does not: the real concern behind the
  * stated one, constraints, budget or alternative, which objections to raise and when, what
- * would move them, and where they would walk away. The opening line shapes the client's first
- * reply (the user still speaks first). The profile is revealed only in the debrief response.
+ * would move them, and where they would walk away. The opening line is the client's first
+ * message: the "open" request returns it, fixed and MAC'd, before the user says anything. The
+ * profile is revealed only in the debrief response.
  *
  * Kept out of the client bundle by "server-only". This repository is public, so treat these
  * briefs as readable by anyone; they are practice material, not secrets.
@@ -49,7 +50,7 @@ export interface HiddenBrief {
 
 export interface ServerPack extends ClientPack {
   brief: HiddenBrief;
-  /** Shapes the client's first reply; never shown before the conversation. */
+  /** The client's first message, sent as is when the conversation opens (no model call). */
   openingLine: string;
   profile: ClientProfile;
 }
@@ -268,7 +269,7 @@ Your limits. These are rules for this whole conversation, not starting points:
 Objections to raise (in your own words, one at a time, when it fits):
 ${b.objections.map((o) => `- ${o.when}: "${o.line}"`).join("\n")}
 
-In your first reply, open along these lines, adapted to what the user just said: "${pack.openingLine}"
+You opened this conversation with: "${pack.openingLine}" Do not repeat it. Reply to what the user says.
 
 Behave like a real client: polite but firm, focused on your organisation's interests. Reward good questions with a little more information. Do not volunteer your limits.`;
 }

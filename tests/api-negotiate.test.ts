@@ -9,6 +9,8 @@ import { getServerStrategyById } from "@/lib/server/strategies";
 import {
   SESSION_TTL_MS,
   openSession,
+  openingMac,
+  packScenarioRef,
   replyMac,
   scenarioRef,
   sealSession,
@@ -17,7 +19,7 @@ import {
 import { STRATEGIES } from "@/lib/strategies";
 import { MAX_TOKENS } from "@/lib/server/model";
 import { getServerPackById } from "@/lib/server/packs";
-import { packBriefing } from "@/lib/packs";
+import { CLIENT_PACKS, packBriefing } from "@/lib/packs";
 import { STANCE_REASON_MAX_WORDS } from "@/lib/momentum";
 import { buildClientDrillPrompt, clientDrillUserMessage, getDrillSystemPrompt } from "@/lib/prompts";
 import { DRILL_COMPETENCY, competencyInfo } from "@/lib/rubric";
@@ -1904,7 +1906,7 @@ describe("sealed sessions", () => {
     mockAll("Let's keep talking.");
     const game = await play(3);
     saveInProgress({
-      v: 4,
+      v: 5,
       savedAt: Date.now(),
       mode: "personal",
       packId: null,
@@ -1913,6 +1915,7 @@ describe("sealed sessions", () => {
       strategyChoice: "random",
       difficulty: "medium",
       prepPlan: null,
+      opened: false,
       messages: game.messages,
       momentumHistory: [50, 50, 50, 50],
       stanceReasons: [null, null, null],
@@ -1982,42 +1985,73 @@ describe("client conversations (modes and packs)", () => {
     });
   }
 
-  /** Play turns 1..n of a client session (a pack, or a custom scenario when `custom` is given). */
-  async function playClient(n: number, opts: { custom?: string; difficulty?: string; userLines?: string[] } = {}) {
-    const where = opts.custom ? { scenario: opts.custom } : { packId: PACK };
+  /**
+   * Play a client session through the route: a pack is opened first (the client's opening line
+   * and its turn-0 MAC lead the transcript), then turns 1..n; a custom scenario (when `custom`
+   * is given) starts on turn 1 as before.
+   */
+  async function playClient(n: number, opts: { custom?: string; difficulty?: string; userLines?: string[]; packId?: string } = {}) {
+    const where = opts.custom ? { scenario: opts.custom } : { packId: opts.packId ?? PACK };
     const messages: { role: "user" | "assistant"; content: string }[] = [];
     const macs: string[] = [];
     const responses: Record<string, unknown>[] = [];
     let token = "";
+    if (!opts.custom) {
+      const res = await POST(makeRequest({ type: "open", mode: "client", ...where, difficulty: opts.difficulty ?? "medium" }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      token = json.sessionToken;
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
     for (let t = 1; t <= n; t++) {
       messages.push({ role: "user", content: opts.userLines?.[t - 1] ?? `Ask ${t}` });
       const body =
-        t === 1
+        t === 1 && opts.custom
           ? { type: "turn", mode: "client", ...where, difficulty: opts.difficulty ?? "medium", turnNumber: 1, messages }
           : { type: "turn", ...where, turnNumber: t, messages, sessionToken: token, replyMacs: macs };
       const res = await POST(makeRequest(body));
       expect(res.status).toBe(200);
       const json = await res.json();
       responses.push(json);
-      if (t === 1) token = json.sessionToken;
+      if (t === 1 && opts.custom) token = json.sessionToken;
       messages.push({ role: "assistant", content: json.message });
       macs.push(json.replyMac);
     }
     return { where, messages: [...messages], macs: [...macs], token, responses };
   }
 
-  it("turn 1 with a pack: the server builds the scenario and the hidden brief from the id", async () => {
+  /** A pack's turn 1 (after its opening), with `line` as the user's first message. */
+  async function packTurn1(line = "I'd like a 20% raise, which puts me at $180K.") {
+    const game = await playClient(0);
+    return POST(
+      makeRequest({
+        type: "turn",
+        packId: PACK,
+        turnNumber: 1,
+        messages: [...game.messages, { role: "user", content: line }],
+        sessionToken: game.token,
+        replyMacs: game.macs,
+      })
+    );
+  }
+
+  it("a pack's turn 1 (after the opening): the server builds the scenario and the hidden brief from the id", async () => {
     mockAll();
-    const res = await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, difficulty: "medium", turnNumber: 1, messages: history(1) }));
+    const game = await playClient(0);
+    const opened = openSession(game.token);
+    expect(opened.ok && opened.claims).toMatchObject({ mode: "client", packId: PACK, hidden: true, opened: true });
+    expect(opened.ok && opened.claims.strategyId).toBeUndefined();
+    const res = await packTurn1();
     expect(res.status).toBe(200);
     const json = await res.json();
-    const opened = openSession(json.sessionToken);
-    expect(opened.ok && opened.claims).toMatchObject({ mode: "client", packId: PACK, hidden: true });
-    expect(opened.ok && opened.claims.strategyId).toBeUndefined();
+    // An opened session's turn 1 is not a new session: no new token
+    expect(json).not.toHaveProperty("sessionToken");
     const system = negotiatorArgs().system;
     expect(system).toContain(packBriefing(pack));
     expect(system).toContain(pack.brief.realConcern);
-    expect(system).toContain(pack.openingLine);
+    expect(system).toContain(`You opened this conversation with: "${pack.openingLine}" Do not repeat it.`);
+    expect(system).not.toContain("In your first reply, open along these lines");
     expect(system).toContain("You are the client in a practice conversation");
     expect(momentumArgs().system).toContain("the client's current stance");
     expect(momentumArgs().system).toContain(packBriefing(pack));
@@ -2030,7 +2064,7 @@ describe("client conversations (modes and packs)", () => {
 
   it("asks the evaluator for at most 10 words, under the display cap of 12, in both modes", async () => {
     mockAll();
-    await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }));
+    await packTurn1();
     expect(momentumArgs().system).toContain('"reason": at most 10 words');
     expect(momentumArgs().system).toContain("Always include it.");
     expect(STANCE_REASON_MAX_WORDS).toBe(12);
@@ -2041,7 +2075,7 @@ describe("client conversations (modes and packs)", () => {
 
   it("returns the evaluator's reason, cleaned, with the score", async () => {
     mockAll();
-    const json = await (await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }))).json();
+    const json = await (await packTurn1()).json();
     expect(json).toMatchObject({ momentum: 58, reason: "Client softened after you named the switching cost." });
   });
 
@@ -2058,7 +2092,7 @@ describe("client conversations (modes and packs)", () => {
     ['{"score":61,"reason":"Call me on 415-555-0199 to discuss."}', "Call me on [PHONE_REDACTED] to discuss."],
   ])("cleans the reason %s", async (momentum, expected) => {
     mockAll(momentum);
-    const json = await (await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }))).json();
+    const json = await (await packTurn1()).json();
     if (expected === undefined) expect(json).not.toHaveProperty("reason");
     else expect(json.reason).toBe(expected);
   });
@@ -2092,7 +2126,9 @@ describe("client conversations (modes and packs)", () => {
     ["a pack and scenario text together", { mode: "client", packId: PACK, scenario: "Anything" }, "Invalid scenario"],
     ["a pack in personal mode", { mode: "personal", packId: PACK, strategyId: "random" }, "Invalid scenario"],
     ["a pack with no mode (personal)", { packId: PACK, strategyId: "random" }, "Invalid scenario"],
-    ["a strategy in client mode", { mode: "client", packId: PACK, strategyId: "hardball" }, "Invalid strategy"],
+    ["a strategy in client mode", { mode: "client", scenario: "A client wants a discount.", strategyId: "hardball" }, "Invalid strategy"],
+    ["a pack's turn 1 without its opening", { mode: "client", packId: PACK }, "This conversation starts with the client's opening. Reload the page and start again."],
+    ["a pack's turn 1 without its opening, with a strategy", { mode: "client", packId: PACK, strategyId: "hardball" }, "This conversation starts with the client's opening. Reload the page and start again."],
     ["Random in client mode", { mode: "client", scenario: "A client wants a discount.", strategyId: "random" }, "Invalid strategy"],
     ["an unknown mode", { mode: "game", scenario: "A client wants a discount.", strategyId: "random" }, "Invalid mode"],
   ])("turn 1 refuses %s with 400 and no model call", async (_label, start, error) => {
@@ -2160,7 +2196,11 @@ describe("client conversations (modes and packs)", () => {
     expect(args.system).toMatch(/Never "the opponent", "the counterpart" or "the other party"/);
     expect(args.system).not.toContain("Opponent");
     const transcript = args.messages[0].content;
-    expect(transcript).toContain("User (Turn 1): Ask 1\n\nClient (Turn 1): ");
+    // The judge sees the opening as the client's first message, before the user's turn 1
+    expect(transcript).toMatch(new RegExp(`^<conversation_transcript>\nClient \\(Opening\\): ${pack.openingLine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n\nUser \\(Turn 1\\): Ask 1\n\nClient \\(Turn 1\\): `));
+    // Evidence still comes only from the user's lines
+    expect(transcript).toContain("<user_lines>\nTurn 1: Ask 1\nTurn 2: Ask 2");
+    expect(transcript.split("<user_lines>")[1]).not.toContain(pack.openingLine);
     expect(transcript).toContain("</conversation_transcript>");
     expect(transcript).not.toMatch(/Opponent|negotiation_transcript/);
   });
@@ -2221,5 +2261,357 @@ describe("client conversations (modes and packs)", () => {
     expect([3, 4]).toContain(opened.claims.curveballTurn);
     const landed = game.responses.findIndex((r) => typeof r.curveball === "string");
     expect(landed + 1).toBe(opened.claims.curveballTurn);
+  });
+});
+
+describe("the client opens a pack's conversation (open)", () => {
+  const PACK = "fee-objection";
+  const NOT_OPENED = { error: "This conversation starts with the client's opening. Reload the page and start again." };
+
+  function mockAll() {
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":55,"reason":"Heard the value."}');
+      if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
+      return text(JSON.stringify({ message: "Go on." }));
+    });
+  }
+
+  const openBody = (over: Record<string, unknown> = {}) => ({ type: "open", mode: "client", packId: PACK, difficulty: "medium", ...over });
+
+  type Msg = { role: "user" | "assistant"; content: string };
+
+  /** Open a pack, then play turns 1..n; returns the transcript as sent (the opening first). */
+  async function playOpened(n: number, opts: { packId?: string; difficulty?: string; ip?: string } = {}) {
+    const packId = opts.packId ?? PACK;
+    const res = await POST(makeRequest(openBody({ packId, difficulty: opts.difficulty ?? "medium" }), { ip: opts.ip }));
+    expect(res.status).toBe(200);
+    const opened = await res.json();
+    const messages: Msg[] = [{ role: "assistant", content: opened.message }];
+    const macs: string[] = [opened.replyMac];
+    const responses: Record<string, unknown>[] = [];
+    for (let t = 1; t <= n; t++) {
+      messages.push({ role: "user", content: `Ask ${t}` });
+      const r = await POST(
+        makeRequest({ type: "turn", packId, turnNumber: t, messages, sessionToken: opened.sessionToken, replyMacs: macs }, { ip: opts.ip })
+      );
+      expect(r.status).toBe(200);
+      const json = await r.json();
+      responses.push(json);
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    return { packId, token: opened.sessionToken as string, opening: opened, messages, macs, responses };
+  }
+
+  it.each(CLIENT_PACKS.map((p) => p.id))("open %s: the pack's fixed opening line, MAC'd as turn 0, in a sealed session; no model call", async (packId) => {
+    const pack = getServerPackById(packId)!;
+    const res = await POST(makeRequest(openBody({ packId })));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(Object.keys(json).sort()).toEqual(["message", "replyMac", "sessionToken"]);
+    expect(json.message).toBe(pack.openingLine);
+    const opened = openSession(json.sessionToken);
+    if (!opened.ok) throw new Error("token did not open");
+    expect(opened.claims).toMatchObject({ mode: "client", packId, hidden: true, opened: true, difficulty: "medium" });
+    expect(opened.claims.strategyId).toBeUndefined();
+    expect(json.replyMac).toBe(openingMac(opened.claims.sid, pack.openingLine));
+    // No momentum, no reason: the stance meter starts at 50 with nothing under it
+    expect(json).not.toHaveProperty("momentum");
+    expect(json).not.toHaveProperty("reason");
+    // Nothing hidden comes back
+    const raw = JSON.stringify(json);
+    expect(raw).not.toContain(pack.profile.label);
+    expect(raw).not.toContain(pack.brief.realConcern);
+    for (const w of STRATEGY_WORDS) expect(raw).not.toContain(w);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  // The opening line comes back on every later request, so it must pass the same message
+  // validation as any other line (injection patterns, length cap) or the pack could not be played
+  it.each(CLIENT_PACKS.map((p) => p.id))("%s: the opening passes validation on all six turns and in the debrief", async (packId) => {
+    mockAll();
+    const game = await playOpened(6, { packId });
+    expect(game.messages[0].content).toBe(getServerPackById(packId)!.openingLine);
+    const res = await POST(
+      makeRequest({ type: "debrief", packId, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ mode: "client", packId, overallScore: DEBRIEF_OVERALL });
+  });
+
+  it("open on Hard seals the curveball for turn 3 or 4; difficulty defaults to medium", async () => {
+    const hard = await (await POST(makeRequest(openBody({ difficulty: "hard" })))).json();
+    const claims = openSession(hard.sessionToken);
+    expect(claims.ok && [3, 4]).toContain(claims.ok && claims.claims.curveballTurn);
+    const plain = await (await POST(makeRequest(openBody({ difficulty: undefined })))).json();
+    const plainClaims = openSession(plain.sessionToken);
+    expect(plainClaims.ok && plainClaims.claims).toMatchObject({ difficulty: "medium" });
+    expect(plainClaims.ok && plainClaims.claims.curveballId).toBeUndefined();
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["an unknown pack", { packId: "nope" }, "Invalid scenario"],
+    ["a pack id that is not a string", { packId: 3 }, "Invalid scenario"],
+    ["no pack", { packId: undefined }, "Invalid scenario"],
+    ["a custom scenario", { packId: undefined, scenario: "You're the account lead. Your client wants a discount." }, "Invalid scenario"],
+    ["a pack and scenario text together", { scenario: "Anything" }, "Invalid scenario"],
+    ["personal mode", { mode: "personal" }, "Invalid mode"],
+    ["an unknown mode", { mode: "game" }, "Invalid mode"],
+  ])("open refuses %s with 400: no model call, no session counted", async (_label, over, error) => {
+    const ip = "198.51.100.120";
+    const res = await POST(makeRequest(openBody(over), { ip }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error });
+    expect(mockCreate).not.toHaveBeenCalled();
+    // The refused request used none of the IP's 15 sessions
+    for (let i = 0; i < 15; i++) expect((await POST(makeRequest(openBody(), { ip }))).status).toBe(200);
+  });
+
+  it("the MAC chain starts at turn 0: six turns and the debrief verify, and the judge sees the opening first", async () => {
+    mockAll();
+    const game = await playOpened(6);
+    const pack = getServerPackById(PACK)!;
+    expect(game.messages).toHaveLength(13);
+    expect(game.macs).toHaveLength(7);
+    // The user still has six turns: a seventh is refused
+    const seventh = await POST(
+      makeRequest({ type: "turn", packId: PACK, turnNumber: 7, messages: [...game.messages, { role: "user", content: "Ask 7" }], sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(seventh.status).toBe(400);
+    mockCreate.mockClear();
+    const res = await POST(
+      makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    // Quotes are checked against the user's turns only ("Ask N" is turn N): all verified
+    expect(json).toMatchObject({ mode: "client", packId: PACK, overallScore: DEBRIEF_OVERALL, scorecard: DEBRIEF_SCORECARD });
+    const transcript = callArgs()[0].messages[0].content;
+    expect(transcript.startsWith(`<conversation_transcript>\nClient (Opening): ${pack.openingLine}\n\nUser (Turn 1): Ask 1\n\n`)).toBe(true);
+    expect(transcript).toContain("Client (Turn 6): Go on.");
+    expect(transcript).toContain("<user_lines>\nTurn 1: Ask 1\nTurn 2: Ask 2\nTurn 3: Ask 3\nTurn 4: Ask 4\nTurn 5: Ask 5\nTurn 6: Ask 6\n</user_lines>");
+  });
+
+  it("a quote of the client's opening line is never evidence", async () => {
+    const pack = getServerPackById(PACK)!;
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":50}');
+      if (args.max_tokens === 3000) {
+        return text(
+          JSON.stringify({
+            ...DEBRIEF_JSON,
+            competencies: [{ id: "value", level: 3, evidence: [{ turn: 1, quote: pack.openingLine }], why: "Quoted the client." }, ...DEBRIEF_JSON.competencies],
+          })
+        );
+      }
+      return text(JSON.stringify({ message: "Go on." }));
+    });
+    const game = await playOpened(6);
+    const json = await (
+      await POST(makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs }))
+    ).json();
+    const value = json.scorecard.competencies.find((c: { id: string }) => c.id === "value");
+    expect(value).toMatchObject({ level: 0, evidence: [] });
+  });
+
+  it("each turn's model calls get the opening after a fixed cue, so the user is not first in the transcript sent", async () => {
+    mockAll();
+    const game = await playOpened(1);
+    const pack = getServerPackById(PACK)!;
+    for (const args of [negotiatorArgs(), momentumArgs()]) {
+      expect(args.messages[0]).toEqual({ role: "user", content: "(The conversation starts. The client speaks first.)" });
+      expect(args.messages[1]).toEqual({ role: "assistant", content: pack.openingLine });
+      expect(args.messages[2]).toEqual({ role: "user", content: "<user_message>Ask 1</user_message>" });
+    }
+    expect(game.responses[0]).not.toHaveProperty("sessionToken");
+  });
+
+  it.each<[string, (g: { messages: Msg[]; macs: string[] }) => { messages: Msg[]; macs: string[] }]>([
+    ["an edited opening", (g) => ({ messages: [{ role: "assistant", content: g.messages[0].content + " Really." }, ...g.messages.slice(1)], macs: g.macs })],
+    ["the opening removed (MAC kept)", (g) => ({ messages: g.messages.slice(1), macs: g.macs })],
+    ["the opening and its MAC removed", (g) => ({ messages: g.messages.slice(1), macs: g.macs.slice(1) })],
+    ["the opening's MAC removed", (g) => ({ messages: g.messages, macs: g.macs.slice(1) })],
+    ["the opening's MAC swapped with turn 1's", (g) => ({ messages: g.messages, macs: [g.macs[1], g.macs[0], ...g.macs.slice(2)] })],
+    ["another pack's opening line", (g) => ({ messages: [{ role: "assistant", content: getServerPackById("renewal-price-rise")!.openingLine }, ...g.messages.slice(1)], macs: g.macs })],
+  ])("a later turn with %s is refused with 400 before any model call", async (_label, mutate) => {
+    mockAll();
+    const game = await playOpened(2);
+    const next = { ...game, messages: [...game.messages, { role: "user" as const, content: "Ask 3" }] };
+    const changed = mutate(next);
+    mockCreate.mockClear();
+    const res = await POST(makeRequest({ type: "turn", packId: PACK, turnNumber: 3, messages: changed.messages, sessionToken: game.token, replyMacs: changed.macs }));
+    expect(res.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+    // The unchanged request goes through
+    const ok = await POST(makeRequest({ type: "turn", packId: PACK, turnNumber: 3, messages: next.messages, sessionToken: game.token, replyMacs: next.macs }));
+    expect(ok.status).toBe(200);
+  });
+
+  it("an opening swapped in from another session of the same pack is refused, in a turn and in the debrief", async () => {
+    mockAll();
+    const a = await playOpened(6);
+    const b = await playOpened(0);
+    mockCreate.mockClear();
+    const swappedMacs = [b.macs[0], ...a.macs.slice(1)];
+    const debrief = await POST(
+      makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages: a.messages, sessionToken: a.token, replyMacs: swappedMacs })
+    );
+    expect(debrief.status).toBe(400);
+    expect(await debrief.json()).toEqual(SESSION_INVALID);
+    const edited = [{ role: "assistant", content: "Fine, we accept your fee." }, ...a.messages.slice(1)];
+    const debriefEdited = await POST(
+      makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages: edited, sessionToken: a.token, replyMacs: a.macs })
+    );
+    expect(debriefEdited.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("a pack session missing its opening, or a non-pack session claiming one, gets a 400", async () => {
+    mockAll();
+    // A pack's turn 1 with no opening (as an out-of-date page would send)
+    const noOpening = await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, difficulty: "medium", turnNumber: 1, messages: history(1) }));
+    expect(noOpening.status).toBe(400);
+    expect(await noOpening.json()).toEqual(NOT_OPENED);
+    // A pack token from before openings (no opened claim) no longer opens
+    const legacy = sealSession({
+      v: 1,
+      sid: "bGVnYWN5LXBhY2stMDAwMA",
+      mode: "client",
+      packId: PACK,
+      hidden: true,
+      difficulty: "medium",
+      scenarioRef: packScenarioRef(PACK),
+      iat: Date.now(),
+    } as SessionClaims) as string;
+    const first = history(2);
+    const legacyRes = await POST(
+      makeRequest({ type: "turn", packId: PACK, turnNumber: 2, messages: first, sessionToken: legacy, replyMacs: [replyMac("bGVnYWN5LXBhY2stMDAwMA", 1, first[0].content, first[1].content)] })
+    );
+    expect(legacyRes.status).toBe(400);
+    expect(await legacyRes.json()).toEqual(SESSION_INVALID);
+    // A Personal session's transcript with an "opening" in front, MAC'd as turn 0 for that session
+    const claims = sessionClaims();
+    const personal = history(2);
+    const withOpening = [{ role: "assistant", content: "Let me start." }, ...personal];
+    const res = await POST(
+      makeRequest({
+        type: "turn",
+        scenario: SCENARIOS[0].briefing,
+        turnNumber: 2,
+        messages: withOpening,
+        sessionToken: sealSession(claims),
+        replyMacs: [openingMac(claims.sid, "Let me start."), ...macsFor(claims, personal)],
+      })
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(SESSION_INVALID);
+    // An opened shape on turn 1 with no session at all
+    const bare = await POST(makeRequest({ type: "turn", mode: "personal", scenario: SCENARIOS[0].briefing, strategyId: "hardball", turnNumber: 1, messages: [{ role: "assistant", content: "Hi." }, ...history(1)] }));
+    expect(bare.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("counts the opening as the new session, once: turn 1 of an opened session does not count again", async () => {
+    mockAll();
+    const ip = "198.51.100.121";
+    // 15 sessions per IP per day: 15 packs opened and played to turn 1 all go through
+    for (let i = 0; i < 15; i++) await playOpened(1, { ip });
+    // The 16th opening is the 16th session
+    const res = await POST(makeRequest(openBody(), { ip }));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: "Daily session limit reached. Come back tomorrow." });
+  });
+
+  it("with the shared store: the opening counts a new session; turn 1 counts a request only", async () => {
+    vi.stubEnv("SUPABASE_URL", "https://example-ref.supabase.co");
+    vi.stubEnv("SUPABASE_SECRET_KEY", "sb_secret_test_only");
+    const storeFetch = vi.fn(async () => new Response(JSON.stringify("ok"), { status: 200 }));
+    vi.stubGlobal("fetch", storeFetch);
+    try {
+      mockAll();
+      await playOpened(1);
+      const sent = storeFetch.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string).p_new_session);
+      expect(sent).toEqual([true, false]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("an opened session resumes from a snapshot: saved at 0 and at 2 turns, then played to the debrief", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    try {
+      const { saveInProgress, loadInProgress } = await import("@/lib/inProgress");
+      const { splitOpening, wireMessages, wireMacs } = await import("@/lib/opening");
+      mockAll();
+      for (const played of [0, 2]) {
+        const game = await playOpened(played);
+        saveInProgress({
+          v: 5,
+          savedAt: Date.now(),
+          mode: "client",
+          packId: PACK,
+          scenario: packBriefing(CLIENT_PACKS.find((p) => p.id === PACK)!),
+          isCustom: false,
+          strategyChoice: "random",
+          difficulty: "medium",
+          prepPlan: null,
+          opened: true,
+          messages: game.messages,
+          momentumHistory: Array.from({ length: played + 1 }, () => 50),
+          stanceReasons: Array.from({ length: played }, () => null),
+          turnNumber: played,
+          sessionToken: game.token,
+          replyMacs: game.macs,
+          curveballId: null,
+          curveballTurn: null,
+        });
+        const restored = loadInProgress();
+        if (!restored) throw new Error("snapshot did not load");
+        // The page keeps the opening apart from the turns, and puts it back on every request
+        const split = splitOpening(restored.opened, restored.messages, restored.replyMacs);
+        if (!split?.opening) throw new Error("no opening");
+        expect(split.opening.content).toBe(getServerPackById(PACK)!.openingLine);
+        const turns = [...split.messages];
+        const macs = [...split.macs];
+        for (let t = played + 1; t <= 6; t++) {
+          turns.push({ role: "user", content: `Resumed ${t}` });
+          const res = await POST(
+            makeRequest({ type: "turn", packId: PACK, turnNumber: t, messages: wireMessages(split.opening, turns), sessionToken: restored.sessionToken, replyMacs: wireMacs(split.opening, macs) })
+          );
+          expect(res.status).toBe(200);
+          const json = await res.json();
+          turns.push({ role: "assistant", content: json.message });
+          macs.push(json.replyMac);
+        }
+        const debrief = await POST(
+          makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages: wireMessages(split.opening, turns), sessionToken: restored.sessionToken, replyMacs: wireMacs(split.opening, macs) })
+        );
+        expect(debrief.status).toBe(200);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("Personal is unchanged: the user speaks first, turn 1 starts the session, and no cue reaches the models", async () => {
+    mockAll();
+    const res = await POST(makeRequest(turnBody({ mode: "personal" })));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const claims = openSession(json.sessionToken);
+    expect(claims.ok && claims.claims.opened).toBeUndefined();
+    expect(negotiatorArgs().messages[0]).toEqual({ role: "user", content: `<user_message>${history(1)[0].content}</user_message>` });
+    expect(momentumArgs().messages).toHaveLength(1);
+    mockCreate.mockClear();
+    await POST(makeRequest(debriefBody()));
+    expect(callArgs()[0].messages[0].content.startsWith("<negotiation_transcript>\nUser (Turn 1): Ask 1\n\nOpponent (Turn 1): Reply 1")).toBe(true);
+    // A custom client scenario also has the user first, and cannot be opened
+    const custom = await POST(makeRequest(openBody({ packId: undefined, scenario: "You're the account lead. Your client wants a discount." })));
+    expect(custom.status).toBe(400);
   });
 });

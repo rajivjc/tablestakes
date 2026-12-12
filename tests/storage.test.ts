@@ -578,6 +578,40 @@ describe("modes and client packs", () => {
     else expect(out).not.toHaveProperty("mode");
   });
 
+  it("keeps a pack session's opening line and round-trips it through export and import", () => {
+    const opened = {
+      ...base,
+      mode: "client" as const,
+      packId: "fee-objection",
+      opening: "I'll get to the point: your proposal is more than double the other quote we have.",
+      strategy: { id: "fee-objection", name: "Risk-averse" },
+    };
+    expect(sanitizeSession(opened)).toEqual(opened);
+    saveSession(opened);
+    expect(getSessions()[0]).toEqual(opened);
+    const exported = JSON.stringify(buildHistoryExport());
+    storage.clear();
+    expect(importHistory(exported)).toMatchObject({ ok: true, sessions: 1 });
+    expect(getSessions()[0]).toEqual(opened);
+    // A pack session saved before the client opened the conversation reads as before
+    const older = { ...opened } as Record<string, unknown>;
+    delete older.opening;
+    expect(sanitizeSession(older)).toEqual(older);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["on a personal session", { mode: "personal", packId: undefined }],
+    ["on a custom client scenario (no pack)", { mode: "client", packId: undefined }],
+    ["with an unknown pack", { mode: "client", packId: "nope" }],
+    ["that is not text", { mode: "client", packId: "fee-objection", opening: { text: "Hi" } }],
+    ["that is blank", { mode: "client", packId: "fee-objection", opening: "   " }],
+    ["that is far too long", { mode: "client", packId: "fee-objection", opening: "x".repeat(501) }],
+  ])("drops an opening %s", (_label, over) => {
+    const out = sanitizeSession({ ...base, opening: "Hello there.", ...over }) as SessionResult;
+    expect(out).not.toBeNull();
+    expect(out).not.toHaveProperty("opening");
+  });
+
   it("drops a strategy guess on a client session", () => {
     const out = sanitizeSession({ ...base, mode: "client", strategyGuess: { guessedId: "hardball", correct: true } });
     expect(out).not.toHaveProperty("strategyGuess");

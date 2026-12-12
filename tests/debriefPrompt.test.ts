@@ -190,6 +190,12 @@ describe("debrief wording by mode", () => {
     expect(lines.endsWith("</user_lines>")).toBe(true);
     expect(lines.split("\n").filter((l) => l.startsWith("Turn "))).toHaveLength(MESSAGES.filter((m) => m.role === "user").length);
     for (const m of MESSAGES.filter((x) => x.role === "assistant")) expect(lines).not.toContain(m.content);
+    // A client pack's opening comes before the user's first turn; turns stay numbered by the user's messages
+    const opened = formatDebriefTranscript([{ role: "assistant", content: "Before we start: the budget is fixed." }, ...MESSAGES], "client");
+    expect(opened).toMatch(/^Client \(Opening\): Before we start: the budget is fixed\.\n\nUser \(Turn 1\): .+\n\nClient \(Turn 1\): /);
+    expect(opened).toContain(`User (Turn ${USER_TURNS.length}): `);
+    expect(opened.split("<user_lines>\n")[1]).not.toContain("Before we start");
+    expect(opened.split("<user_lines>\n")[1]).toBe(formatDebriefTranscript(MESSAGES, "client").split("<user_lines>\n")[1]);
     const clientText = formatDebriefTranscript(MESSAGES, "client");
     expect(clientText).toMatch(/^User \(Turn 1\): .+\n\nClient \(Turn 1\): /);
     expect(clientText).not.toContain("Opponent");

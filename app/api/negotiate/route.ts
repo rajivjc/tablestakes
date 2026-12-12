@@ -15,6 +15,12 @@ import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
+import {
+  DEBRIEF_MODEL,
+  DEBRIEF_MAX_TOKENS,
+  formatDebriefTranscript,
+  buildDebriefUserMessage,
+} from "@/lib/server/debrief";
 
 const client = new Anthropic();
 
@@ -421,16 +427,11 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
   const hasPrepContent = prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim());
 
   // Build conversation for debrief
-  const conversationText = body.messages
-    .map(
-      (m, i) =>
-        `${m.role === "user" ? "User" : "Opponent"} (Turn ${Math.floor(i / 2) + 1}): ${m.content}`
-    )
-    .join("\n\n");
+  const conversationText = formatDebriefTranscript(body.messages);
 
   const debriefResult = await client.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 1000,
+    model: DEBRIEF_MODEL,
+    max_tokens: DEBRIEF_MAX_TOKENS,
     system: buildDebriefPrompt(
       body.scenario,
       strategy.label,
@@ -443,7 +444,7 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     messages: [
       {
         role: "user",
-        content: `<negotiation_transcript>\n${conversationText}\n</negotiation_transcript>\n\nProvide your analysis as a JSON object.`,
+        content: buildDebriefUserMessage(conversationText),
       },
     ],
   });

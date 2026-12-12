@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint --dir app --dir components --dir lib --dir tests --file vitest.config.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:debrief": "node --import ./tests/eval/register.mjs tests/eval/debrief.eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.137.0",

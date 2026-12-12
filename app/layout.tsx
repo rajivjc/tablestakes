@@ -1,31 +1,39 @@
 import type { Metadata, Viewport } from "next";
-import { Instrument_Serif, DM_Sans, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-// Self-hosted at build time by next/font: no request to Google from the browser
-const instrumentSerif = Instrument_Serif({
-  weight: "400",
-  style: ["normal", "italic"],
-  subsets: ["latin"],
+// Fonts are vendored in app/fonts (OFL; see app/fonts/OFL.txt): the latin subsets Google Fonts
+// serves, byte-identical to what next/font/google used to download at build time. Bundling them
+// means a build never depends on reaching Google. No request to Google from the browser either.
+const instrumentSerif = localFont({
+  src: [
+    { path: "./fonts/instrumentserif-latin.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/instrumentserif-italic-latin.woff2", weight: "400", style: "italic" },
+  ],
   display: "swap",
   variable: "--font-instrument-serif",
+  adjustFontFallback: "Times New Roman",
 });
 
-// Normal style only: nothing renders DM Sans italic (italic text uses Instrument Serif), and each
-// style is a separate preloaded file (~40 KB) competing with the first paint.
-const dmSans = DM_Sans({
-  weight: ["300", "400", "500", "600", "700"],
-  style: ["normal"],
-  subsets: ["latin"],
+// Variable font, weights 300-700, normal style only: nothing renders DM Sans italic (italic text
+// uses Instrument Serif).
+const dmSans = localFont({
+  src: "./fonts/dmsans-latin.woff2",
+  weight: "300 700",
+  style: "normal",
   display: "swap",
   variable: "--font-dm-sans",
+  adjustFontFallback: "Arial",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  weight: ["400", "500"],
-  subsets: ["latin"],
+// Variable font, weights 400-500.
+const jetbrainsMono = localFont({
+  src: "./fonts/jetbrainsmono-latin.woff2",
+  weight: "400 500",
+  style: "normal",
   display: "swap",
   variable: "--font-jetbrains-mono",
+  adjustFontFallback: "Arial",
 });
 
 const SITE_URL = "https://tablestakes-sage.vercel.app";

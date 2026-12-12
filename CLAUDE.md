@@ -36,7 +36,7 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - `app/page.tsx` — the SPA (all screens, game state, share button, return strip)
 - `app/api/negotiate/route.ts` — the AI route (turn, debrief, drill handlers, validation, rate limits)
 - `app/card/route.tsx` — `GET /card` share image; plain-text 400 on bad input, immutable cache
-- `app/layout.tsx` — fonts via `next/font/google` (CSS variables used by Tailwind `fontFamily`), metadata, viewport, `appleWebApp`, WebApplication JSON-LD
+- `app/layout.tsx` — fonts via `next/font/local` from `app/fonts/` (vendored latin woff2, OFL; CSS variables used by Tailwind `fontFamily`), metadata, viewport, `appleWebApp`, WebApplication JSON-LD
 - `app/manifest.ts`, `app/icons/*/route.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`, `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/sitemap.ts` — PWA manifest and images
 - `app/about/page.tsx` — architecture, prompt design, safety and privacy explained
 - `lib/prompts.ts` — all system prompts (negotiator, momentum, debrief, drill)
@@ -63,7 +63,7 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 
 ## Design DNA
 - Dark surface (#0a0a0c), amber/gold accent (#d4a843); `muted` #8b8b98 for secondary text, `subtle` #3a3a44 for borders and decoration only
-- Instrument Serif (display), DM Sans (body), JetBrains Mono (labels), loaded via `next/font` (no Google requests from the browser)
+- Instrument Serif (display), DM Sans (body), JetBrains Mono (labels), vendored in `app/fonts` and loaded via `next/font/local` (no Google requests at build or in the browser)
 - Mobile-first, iOS PWA test environment; 44px tap targets, visible focus ring, reduced motion respected
 - Noise texture overlay, animated transitions
 - Deadpan copy, no emojis, no sycophancy

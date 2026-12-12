@@ -89,6 +89,54 @@ describe("client packs (server half)", () => {
     expect(packScenario(p)).toBe(packBriefing(p));
   });
 
+  /** Money and percentage figures in a text ("$15,000", "4%", "10 to 15%" gives 10% and 15%). */
+  const figures = (text: string) => {
+    const out = new Set<string>();
+    for (const m of text.matchAll(/\$\d[\d,]*/g)) out.add(m[0]);
+    for (const m of text.matchAll(/(\d+)(?: to (\d+))?%/g)) {
+      out.add(`${m[1]}%`);
+      if (m[2]) out.add(`${m[2]}%`);
+    }
+    return [...out];
+  };
+
+  it("every pack's brief names its limit, with a figure, and at least two levers", () => {
+    for (const p of SERVER_PACKS) {
+      const b = p.brief;
+      expect(b.limit, p.id).toMatch(/^Without a lever, /);
+      expect(b.limit, p.id).toMatch(/With (?:a|any one) lever/);
+      expect(figures(b.limit).length, p.id).toBeGreaterThan(0);
+      expect(b.levers.length, p.id).toBeGreaterThanOrEqual(2);
+      for (const lever of b.levers) expect(lever.trim().length, p.id).toBeGreaterThan(10);
+      expect(new Set(b.levers).size, p.id).toBe(b.levers.length);
+    }
+  });
+
+  it("the limit and the revealed profile name only figures the brief and the briefing already hold", () => {
+    for (const p of SERVER_PACKS) {
+      const b = p.brief;
+      const source = new Set(figures([p.situation, b.realConcern, b.constraints, b.room, b.walkAway].join(" ")));
+      for (const f of figures(b.limit)) expect(source.has(f), `${p.id} limit ${f}`).toBe(true);
+      // The profile shown after the review states the same limits the client played to
+      for (const f of figures(p.profile.summary)) expect(source.has(f) || figures(b.limit).includes(f), `${p.id} profile ${f}`).toBe(true);
+    }
+    // The figure the production check found out of step: the renewal profile and limit agree on 4%
+    const renewal = getServerPackById("renewal-price-rise")!;
+    expect(renewal.brief.limit).toContain("4%");
+    expect(renewal.profile.summary).toContain("4%");
+  });
+
+  it("the client prompt restates the limit and the levers as rules", () => {
+    for (const p of SERVER_PACKS) {
+      const fragment = packPromptFragment(p);
+      expect(fragment, p.id).toContain("Your limits. These are rules for this whole conversation, not starting points:");
+      expect(fragment, p.id).toContain(`- ${p.brief.limit}`);
+      expect(fragment, p.id).toContain(`the only things that let you move past that line: ${p.brief.levers.join("; ")}.`);
+      expect(fragment, p.id).toContain("A lever counts only when the user offers it in this conversation.");
+      expect(fragment, p.id).toContain("Never agree to terms past your limit, even in the final exchange.");
+    }
+  });
+
   it("keeps the hidden brief out of the client-safe module", () => {
     const visible = readFileSync(join(__dirname, "..", "lib", "packs.ts"), "utf8");
     for (const p of SERVER_PACKS) {

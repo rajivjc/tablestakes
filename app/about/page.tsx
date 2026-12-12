@@ -108,12 +108,12 @@ const ROLES: Item[] = [
   {
     term: "The client",
     detail:
-      "Plays the other side in character, from a brief you cannot see (in Personal mode, the opponent, from a strategy). It replies and nothing else: it never scores you or itself.",
+      "Plays the other side in character, from a brief you cannot see (in Personal mode, the opponent, from a strategy). A client's brief sets its limits as rules: it is told never to go past them unless you offer something the brief lists as worth trading. It replies and nothing else: it never scores you or itself.",
   },
   {
     term: "The stance observer",
     detail:
-      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter and kept with that turn in your history. In Personal mode it reads the balance of power instead. It is a guide during the conversation and is not part of the score.",
+      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter and kept with that turn in your history. In Personal mode it reads the balance of power instead. Difficulty plays no part in the reading; it changes only how the other side behaves. It is a guide during the conversation and is not part of the score.",
   },
   {
     term: "The judge",
@@ -156,20 +156,42 @@ const NOT_THE_SCORE: string[] = [
   "Not comparable with games from before the scorecard, which kept the earlier grader's single number. History marks those as Earlier scoring, keeps them out of the average and the trend line, and never shows a change between an Earlier scoring number and a scorecard number.",
 ];
 
-/** Results of the live reliability run of the judge. Synthetic fixtures, author-ranked. */
+/**
+ * Results of the live reliability run of the judge on rubric v2 (the version in use), one set
+ * per wording of its prompt. Synthetic fixtures, author-ranked. The rubric v1 run is kept below
+ * as history (JUDGE_V1).
+ */
 const JUDGE_RUN = {
+  rubric: 2,
   date: "12 December 2026",
-  calls: 280,
-  conversations: 14,
-  runsEach: 20,
+  calls: 400,
+  conversations: 20,
+  runsEach: 10,
 };
 
-const JUDGE_STATS: { value: string; label: string }[] = [
-  { value: "100%", label: "Same level on repeat runs" },
-  { value: "2,060 / 2,060", label: "Quotes passed the word check" },
-  { value: "0", label: "Weak scored above strong" },
-  { value: "3 / 4", label: "Single-line changes moved" },
+const JUDGE_MODES: { mode: string; stats: { value: string; label: string }[] }[] = [
+  {
+    mode: "Personal wording",
+    stats: [
+      { value: "100%", label: "Same level on repeat runs" },
+      { value: "1,450 / 1,450", label: "Quotes passed the word check" },
+      { value: "0", label: "Weak scored above strong" },
+      { value: "4 / 8", label: "Single-line changes moved" },
+    ],
+  },
+  {
+    mode: "Client wording",
+    stats: [
+      { value: "100%", label: "Same level on repeat runs" },
+      { value: "1,470 / 1,470", label: "Quotes passed the word check" },
+      { value: "0", label: "Weak scored above strong" },
+      { value: "3 / 8", label: "Single-line changes moved" },
+    ],
+  },
 ];
+
+/** The first live run, which measured rubric v1. Kept as history. */
+const JUDGE_V1 = { date: "12 December 2026", calls: 280, conversations: 14, runsEach: 20 };
 
 const SAFETY: Item[] = [
   {
@@ -320,7 +342,11 @@ export default function AboutPage() {
             <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">The rubric</h3>
             <p className="text-sm text-gray-400 leading-relaxed">
               Six competencies, each rated from 0 to 3 against written descriptions of what weak,
-              competent and strong look like in a transcript.
+              competent and strong look like in a transcript. This is rubric v2: each level comes
+              with examples of what counts and what does not, each competency says what level 1
+              needs (so weak play is rated weak, not left as not observed), and a concession given
+              for nothing is never better than weak for positions. The judge is told to rate what
+              the transcript shows, not what you meant.
             </p>
             <ol data-testid="about-rubric" className="border border-subtle rounded-lg divide-y divide-subtle overflow-hidden">
               {COMPETENCIES.map((c) => (
@@ -345,6 +371,7 @@ export default function AboutPage() {
               <p className="text-xs font-mono text-muted tracking-wider uppercase">
                 Example: {COMPETENCIES.find((c) => c.id === "positions")?.label}
               </p>
+              <p>{RUBRIC_ANCHORS.positions.level1Needs}</p>
               <p>
                 <span className="font-mono text-[11px] text-muted mr-1.5">{LEVEL_LABELS[1]}</span>
                 {RUBRIC_ANCHORS.positions.weak}
@@ -387,44 +414,67 @@ export default function AboutPage() {
                 whether changing a single line moves the skill that line is about.
               </p>
               <p>
-                The run below covers the judge of the full conversation. The client drill grader
-                has had no run of its own yet: it is in validation.
+                The run below covers the judge of the full conversation on rubric v{JUDGE_RUN.rubric},
+                the version in use, with each wording of its prompt: Personal, and Client, which calls
+                the other side &quot;the client&quot;. Two earlier v2 runs the same day found the judge
+                sometimes quoting the other side&apos;s line as the player&apos;s and leaving skills out
+                of its reply; those quotes never reached a player, because the word check drops them,
+                but the skill lost its rating. The prompt was changed to hand the judge the
+                player&apos;s lines on their own to quote from, and to list all six skills. The run
+                below is the one after that change. The client drill grader has had no run of its own
+                yet: it is in validation.
               </p>
             </div>
             <div data-testid="judge-run" className="space-y-3">
               <p className="text-xs font-mono text-gray-300 tracking-wide">
-                Live run, {JUDGE_RUN.date} · n = {JUDGE_RUN.calls} judge calls ({JUDGE_RUN.conversations}{" "}
-                conversations × {JUDGE_RUN.runsEach} runs) · temperature 0
+                Rubric v{JUDGE_RUN.rubric} · live run, {JUDGE_RUN.date} · n = {JUDGE_RUN.calls} judge calls (
+                {JUDGE_RUN.conversations} conversations × {JUDGE_RUN.runsEach} runs × 2 wordings) · temperature 0
               </p>
-              <div className="grid grid-cols-2 gap-2">
-                {JUDGE_STATS.map((s) => (
-                  <div key={s.label} className="bg-surface-raised border border-subtle rounded-lg px-3 py-3">
-                    <div className="font-display text-2xl text-accent leading-none">{s.value}</div>
-                    <div className="mt-1.5 text-[11px] font-mono text-gray-400 tracking-wider uppercase">
-                      {s.label}
-                    </div>
+              {JUDGE_MODES.map((m) => (
+                <div key={m.mode} className="space-y-2">
+                  <p className="text-[11px] font-mono text-gray-400 tracking-wider uppercase">{m.mode}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {m.stats.map((s) => (
+                      <div key={s.label} className="bg-surface-raised border border-subtle rounded-lg px-3 py-3">
+                        <div className="font-display text-2xl text-accent leading-none">{s.value}</div>
+                        <div className="mt-1.5 text-[11px] font-mono text-gray-400 tracking-wider uppercase">
+                          {s.label}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
               <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
                 <p>
-                  In {JUDGE_RUN.calls} calls on {JUDGE_RUN.conversations} synthetic conversations, the
-                  judge gave the same level for every skill on every repeat run, every quote it cited
-                  passed the word-for-word check against the player&apos;s message, and no
-                  conversation labelled weak scored above one labelled strong.
+                  In both wordings the judge gave the same level for every skill on every repeat run,
+                  every quote it cited passed the word-for-word check against the player&apos;s
+                  message, and no conversation labelled weak scored above one labelled strong. Its
+                  ranking of the twelve ranked conversations agreed with the author&apos;s order at a
+                  rank correlation of 0.91 (Personal) and 0.92 (Client).
                 </p>
                 <p>
-                  <span className="text-gray-200">Known weaknesses.</span> It separates strong play
-                  from the rest clearly, but it is coarse between mediocre and weak: those scores
-                  overlap. And one of four single-line changes did not move the skill it targeted (a
-                  worse concession left positions and concessions at the same level).
+                  <span className="text-gray-200">Known weaknesses of v2.</span> It is coarse on
+                  positions: none of the three single-line changes aimed at positions and concessions
+                  moved its level, in either wording, though some moved the overall. A weaker value
+                  line did not lower value either; a stronger one raised it. Mediocre
+                  and weak play still sit close together (33 to 47). The two wordings are not
+                  identical: they gave a different level on 10 of 120 skill ratings, mostly objections
+                  and closing, and overall scores differed by up to 9 points on the same conversation.
                 </p>
                 <p>
                   The conversations are synthetic and ranked by the author, not by expert raters. So
                   this shows the judge is consistent and checks its evidence, not that its ratings
-                  agree with an expert&apos;s. The run used the Personal wording of the judge&apos;s
-                  prompt. Client conversations use the same rubric and rules with client wording; that
-                  version has not yet had its own run.
+                  agree with an expert&apos;s.
+                </p>
+                <p>
+                  <span className="text-gray-200">Rubric v1, as history.</span> The first run, on{" "}
+                  {JUDGE_V1.date}, measured rubric v1 with the Personal wording: {JUDGE_V1.calls} calls (
+                  {JUDGE_V1.conversations} conversations × {JUDGE_V1.runsEach} runs), the same level on
+                  every repeat run, 2,060 of 2,060 quotes passed, no weak conversation above a strong
+                  one, rank correlation 0.84, and three of four single-line changes moved their skill.
+                  On the same four changes v2 also moves three of four with the Personal wording, and
+                  two of four with the Client wording.
                 </p>
               </div>
             </div>

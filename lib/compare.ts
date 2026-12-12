@@ -38,6 +38,13 @@ export interface SessionComparison {
    * session and the other a legacy one (Earlier scoring). Different methods get no score delta.
    */
   methods: "same" | "different";
+  /**
+   * The rubric version of each side's scorecard (null for a legacy session). `differ` is true
+   * when both are scorecard sessions graded against different rubric versions (v1 and v2): the
+   * levels and the overall maths are the same, so the delta stands, and the view labels the
+   * older version ("Rubric v1").
+   */
+  rubrics: { older: number | null; newer: number | null; differ: boolean };
   score: Delta;
   planAdherence: Delta | null;
   finalMomentum: Delta;
@@ -164,6 +171,18 @@ export function compareSessions(a: SessionResult, b: SessionResult): SessionComp
       ? delta(finite(o.score), finite(n.score))
       : { older: finite(o.score), newer: finite(n.score), delta: null, text: null, words: null };
 
+  const rubricOf = (s: Partial<SessionResult>) => {
+    const v = isObj(s.scorecard) ? s.scorecard.rubricVersion : null;
+    return typeof v === "number" ? v : null;
+  };
+  const rubricOlder = rubricOf(o);
+  const rubricNewer = rubricOf(n);
+  const rubrics = {
+    older: rubricOlder,
+    newer: rubricNewer,
+    differ: rubricOlder !== null && rubricNewer !== null && rubricOlder !== rubricNewer,
+  };
+
   const planOlder = isObj(o.planAdherence) ? finite(o.planAdherence.score) : null;
   const planNewer = isObj(n.planAdherence) ? finite(n.planAdherence.score) : null;
   const planAdherence = planOlder !== null && planNewer !== null ? delta(planOlder, planNewer) : null;
@@ -214,6 +233,7 @@ export function compareSessions(a: SessionResult, b: SessionResult): SessionComp
     older,
     newer,
     methods,
+    rubrics,
     score,
     planAdherence,
     finalMomentum,

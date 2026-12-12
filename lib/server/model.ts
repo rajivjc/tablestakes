@@ -20,11 +20,13 @@ export const MAX_TOKENS = {
   /** Opponent reply on a curveball turn, which may run to 80 words. */
   negotiatorCurveball: 200,
   /**
-   * Momentum or stance score and a reason of at most 12 words: {"score": n, "reason": "..."}.
-   * About 30 tokens when the reason keeps to its limit; the headroom covers a code fence or a
-   * reason that runs long. A reply cut off here scores 50 with no reason (logged).
+   * Momentum or stance score and a reason of at most 10 words: {"score": n, "reason": "..."}.
+   * About 30 tokens when the reason keeps to its limit; the headroom covers a code fence, a
+   * reason that runs long, or a sentence of prose before or after the object. A reply cut off
+   * here is never parsed: it scores 50 with no reason (logged). Raised from 120 to 180 in row 55, as a
+   * cut-off reply was one way a valid reading could lose its reason.
    */
-  momentum: 120,
+  momentum: 180,
   /**
    * Full debrief JSON: six competency ratings with quotes, up to 3 rewrites, the next-time line,
    * language flags, 6 annotations and plan adherence. A realistic full reply is about 900

@@ -49,7 +49,7 @@ function stubDebrief(messages) {
   const users = messages.filter(m => m.role === 'user').map(m => m.content);
   const q = (t) => firstSentence(users[Math.min(t, users.length) - 1] || '');
   return {
-    scorecard: { rubricVersion: 1, competencies: [
+    scorecard: { rubricVersion: 2, competencies: [
       { id: 'discovery', level: 0, evidence: [], why: 'No questions about their constraints.' },
       { id: 'listening', level: 0, evidence: [], why: 'Not observed in this conversation.' },
       { id: 'value', level: 2, evidence: [{ turn: 1, quote: q(1) }], why: 'Tied the number to market data.' },
@@ -1663,9 +1663,10 @@ for (const width of [375, 1280]) {
     return { assess: sec('assessment'), judge: sec('judge-testing'), sw: document.documentElement.scrollWidth, vw: innerWidth };
   });
   const ok = a.assess && a.judge && /The stance observer/.test(a.assess.text) && /What the score is not/.test(a.assess.text) &&
-    /n = 280 judge calls/.test(a.judge.text) && /coarse between mediocre and weak/.test(a.judge.text) && a.judge.top >= 0 && a.judge.top < 200 && a.sw <= a.vw &&
+    /Rubric v2 · live run, 12 December 2026 · n = 400 judge calls/.test(a.judge.text) && /Personal wording/.test(a.judge.text) && /Client wording/.test(a.judge.text) &&
+    /Known weaknesses of v2\./.test(a.judge.text) && /Rubric v1, as history\..*280 calls/.test(a.judge.text) && /This is rubric v2/.test(a.assess.text) && a.judge.top >= 0 && a.judge.top < 200 && a.sw <= a.vw &&
     !/\b(accurate|validated|certified|readiness|compliance review)\b/i.test(a.assess.text + a.judge.text);
-  assert(ok, `AB1. /about at ${width}px: assessment and judge sections present, #judge-testing lands under the header, no overflow, no over-claim ${JSON.stringify({ judgeTop: a.judge && a.judge.top, sw: a.sw })}`);
+  assert(ok, `AB1. /about at ${width}px: assessment (rubric v2) and judge sections present, the v2 run per wording with its weaknesses and the v1 run as history, #judge-testing lands under the header, no overflow, no over-claim ${JSON.stringify({ judgeTop: a.judge && a.judge.top, sw: a.sw })}`);
   await pa.screenshot({ path: `${OUT}/14-about-${width}.png`, fullPage: true });
   await ctxA.close();
 }

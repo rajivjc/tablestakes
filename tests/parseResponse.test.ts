@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseDebriefResponse,
   parseDrillResponse,
+  parseEvaluatorReply,
   parseResponse,
 } from "@/lib/parseResponse";
 import { USER_TURNS, graderReply } from "./helpers/debrief";
@@ -83,6 +84,74 @@ describe("parseResponse", () => {
   });
 });
 
+/**
+ * The stance reason that went missing: in two production games on the renewal pack, turn 2
+ * ("So the budget is tighter this year and you need to show savings. Did I get that right?")
+ * came back with no reason. A check-back question invites the evaluator to quote it, and a
+ * quote left unescaped inside the JSON string made the whole reply unparseable (score 50, no
+ * reason). These cases cover that and every other way a valid reading could lose its reason.
+ */
+describe("parseEvaluatorReply", () => {
+  const REASON = "You checked your read of their budget pressure.";
+
+  it("reads a clean reply", () => {
+    expect(parseEvaluatorReply(`{"score": 62, "reason": "${REASON}"}`)).toEqual({ score: 62, reason: REASON });
+  });
+
+  it.each([
+    ["a json fence", "```json\n{\"score\": 62, \"reason\": \"" + REASON + "\"}\n```"],
+    ["a bare fence", "```\n{\"score\": 62, \"reason\": \"" + REASON + "\"}\n```"],
+    ["prose before the object", "Here is my reading:\n{\"score\": 62, \"reason\": \"" + REASON + "\"}"],
+    ["prose after the object", "{\"score\": 62, \"reason\": \"" + REASON + "\"}\nThe user paraphrased well."],
+    ["the reason first", "{\"reason\": \"" + REASON + "\", \"score\": 62}"],
+    ["a numeric string score", "{\"score\": \"62\", \"reason\": \"" + REASON + "\"}"],
+    ["pretty-printed", "{\n  \"score\": 62,\n  \"reason\": \"" + REASON + "\"\n}"],
+  ])("keeps the reason with %s", (_label, raw) => {
+    expect(parseEvaluatorReply(raw)).toEqual({ score: 62, reason: REASON });
+  });
+
+  it.each(["rationale", "explanation", "why", "Reason", "REASON"])("reads a reason under the key %s", (key) => {
+    expect(parseEvaluatorReply(`{"score": 62, "${key}": "${REASON}"}`)).toEqual({ score: 62, reason: REASON });
+  });
+
+  it("reads a reason that quotes the check-back question with unescaped double quotes", () => {
+    const raw = '{"score": 64, "reason": "Asking "Did I get that right?" showed you listened."}';
+    expect(() => JSON.parse(raw)).toThrow();
+    expect(parseEvaluatorReply(raw)).toEqual({ score: 64, reason: 'Asking "Did I get that right?" showed you listened.' });
+  });
+
+  it("reads unescaped quotes in a fenced reply, with the reason before the score", () => {
+    const raw = '```json\n{"reason": "Summed up "budget is tighter" back to them.", "score": 61}\n```';
+    expect(parseEvaluatorReply(raw)).toEqual({ score: 61, reason: 'Summed up "budget is tighter" back to them.' });
+  });
+
+  it("keeps escaped quotes and an arrow in a valid reply", () => {
+    expect(parseEvaluatorReply('{"score": 60, "reason": "Paraphrase \\"budget\\" -> client felt heard."}')).toEqual({
+      score: 60,
+      reason: 'Paraphrase "budget" -> client felt heard.',
+    });
+  });
+
+  it("clamps the score and still cleans the reason", () => {
+    expect(parseEvaluatorReply('{"score": 140, "reason": "- Client agreed to the plan."}')).toEqual({ score: 100, reason: "Client agreed to the plan." });
+    expect(parseEvaluatorReply('{"score": -5, "reason": "Client walked."}')).toEqual({ score: 0, reason: "Client walked." });
+  });
+
+  it("gives no reason without a finite score, and no score from nothing", () => {
+    expect(parseEvaluatorReply('{"score": "high", "reason": "Client softened."}')).toEqual({ score: null, reason: null });
+    expect(parseEvaluatorReply('{"reason": "Client softened."}')).toEqual({ score: null, reason: null });
+    expect(parseEvaluatorReply("")).toEqual({ score: null, reason: null });
+    expect(parseEvaluatorReply("I cannot rate this.")).toEqual({ score: null, reason: null });
+  });
+
+  it("a score with no reason, or one cleaned to nothing, keeps the score", () => {
+    expect(parseEvaluatorReply('{"score": 55}')).toEqual({ score: 55, reason: null });
+    expect(parseEvaluatorReply('{"score": 55, "reason": "-"}')).toEqual({ score: 55, reason: null });
+    expect(parseEvaluatorReply('{"score": 55, "reason": "<b>Moved</b>"}')).toEqual({ score: 55, reason: null });
+    expect(parseEvaluatorReply('{"score": 55, "reason": 7}')).toEqual({ score: 55, reason: null });
+  });
+});
+
 describe("parseDrillResponse", () => {
   const full = {
     score: 72,
@@ -138,7 +207,7 @@ describe("parseDebriefResponse", () => {
   it("parses and verifies a complete reply, and computes the overall score from the levels", () => {
     const parsed = parseDebriefResponse(JSON.stringify(reply), USER_TURNS);
     expect(parsed).not.toBeNull();
-    expect(parsed!.scorecard.rubricVersion).toBe(1);
+    expect(parsed!.scorecard.rubricVersion).toBe(2);
     expect(parsed!.scorecard.competencies.map((c) => [c.id, c.level])).toEqual([
       ["discovery", 2],
       ["listening", 3],

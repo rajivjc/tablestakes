@@ -8,7 +8,7 @@ import {
   buildClientDrillPrompt,
   clientDrillUserMessage,
 } from "@/lib/prompts";
-import { parseResponse, parseDebriefResponse, parseDrillResponse } from "@/lib/parseResponse";
+import { parseResponse, parseDebriefResponse, parseDrillResponse, parseEvaluatorReply } from "@/lib/parseResponse";
 import { checkRateLimit, checkRequestRateLimit } from "@/lib/rateLimit";
 import { takeUsage } from "@/lib/server/sharedRateLimit";
 import { validateInput, redactPII } from "@/lib/security";
@@ -17,7 +17,6 @@ import { getStrategyById } from "@/lib/strategies";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerPackById, packPromptFragment, packScenario, type ClientProfile } from "@/lib/server/packs";
 import { isMode, type Mode } from "@/lib/modes";
-import { cleanStanceReason } from "@/lib/momentum";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
@@ -494,7 +493,7 @@ async function handleTurn(body: TurnRequest, ip: string) {
     client.messages.create({
       model: MODEL_ID,
       max_tokens: MAX_TOKENS.momentum,
-      system: buildMomentumPrompt(scenario.text, difficulty.label, mode),
+      system: buildMomentumPrompt(scenario.text, mode),
       messages: wrappedMessages,
     }, requestOptions),
   ]);
@@ -504,27 +503,16 @@ async function handleTurn(body: TurnRequest, ip: string) {
   if (negotiator.incomplete) console.error("API error: opponent reply incomplete");
   const aiMessage = redactPII(opponentReply(negotiator.text));
 
-  // Parse momentum response; anything that is not a finite number (including a truncated
-  // response) falls back to 50
+  // Parse momentum response. A reply with no finite score (including a truncated one, which
+  // reads as "") falls back to 50 with no reason. A reply with a score keeps its reason, cleaned
+  // (one line with a letter or digit, no leading dash, at most 12 words, never JSON or markup)
+  // and redacted like every model text; parseEvaluatorReply also reads a reason under a near
+  // synonym key or with unescaped quotes inside it.
   const momentum = readModelText(momentumResult);
   if (momentum.incomplete) console.error("API error: momentum reply incomplete");
-  const momentumText = momentum.text;
-  const momentumParsed = parseResponse<{ score: unknown; reason?: unknown }>(momentumText);
-  const rawScore = momentumParsed?.score;
-  const numericScore =
-    typeof rawScore === "number"
-      ? rawScore
-      : typeof rawScore === "string" && rawScore.trim() !== ""
-        ? Number(rawScore)
-        : NaN;
-  const score = Number.isFinite(numericScore)
-    ? Math.max(0, Math.min(100, numericScore))
-    : 50;
-  // The evaluator's short reason, shown under the meter: kept only with a real score, cleaned
-  // (one line with a letter or digit, no leading dash, at most 12 words, never JSON or markup)
-  // and redacted like every model text
-  const cleanedReason = Number.isFinite(numericScore) ? cleanStanceReason(momentumParsed?.reason) : null;
-  const reason = cleanedReason ? redactPII(cleanedReason) : null;
+  const evaluator = parseEvaluatorReply(momentum.text);
+  const score = evaluator.score ?? 50;
+  const reason = evaluator.reason ? redactPII(evaluator.reason) : null;
 
   // The reply comes back as an assistant turn on every later request, where it must pass the
   // same validation as user input. A reply that would not (empty, or tripping the injection

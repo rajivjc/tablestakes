@@ -5,7 +5,7 @@
 
 import { type Difficulty } from "@/lib/difficulty";
 import { STRATEGIES } from "@/lib/strategies";
-import { RUBRIC_VERSION, overallFromLevels } from "@/lib/rubric";
+import { isKnownRubricVersion, overallFromLevels } from "@/lib/rubric";
 import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
 import { isMode, type Mode } from "@/lib/modes";
 import { getPackById } from "@/lib/packs";
@@ -387,12 +387,13 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
       ...(stanceReason ? { stanceReason } : {}),
     };
   });
-  // TODO(rubric v2): a scorecard from another rubric version is ignored here, so its session
-  // falls back to the stored legacy score, or is dropped when that score is null. Before a new
-  // rubric version ships, keep older scorecards readable (docs/STATUS.md §5).
+  // A scorecard is re-verified against the rubric version it names (v1 and v2 are both read,
+  // with the same checks and the same overall maths). An unknown version is ignored: the
+  // session falls back to its stored legacy score, or is dropped when that score is null.
   const scorecard =
-    isObj(raw.scorecard) && raw.scorecard.rubricVersion === RUBRIC_VERSION
-      ? verifyScorecard(raw.scorecard, turnRecords.map((t) => t.userMessage))?.scorecard ?? null
+    isObj(raw.scorecard) && isKnownRubricVersion(raw.scorecard.rubricVersion)
+      ? verifyScorecard(raw.scorecard, turnRecords.map((t) => t.userMessage), raw.scorecard.rubricVersion)
+          ?.scorecard ?? null
       : null;
   if (!scorecard && !isScore(score)) return null;
 

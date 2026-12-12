@@ -25,7 +25,7 @@ function debriefPayload(messages) {
   const ev = (t) => [{ turn: t, quote: users[t - 1] }];
   const rate = (id, level, t) => ({ id, level, evidence: level ? ev(t) : [], why: level ? 'Seen in the transcript.' : 'Not observed in this conversation.' });
   return {
-    scorecard: { rubricVersion: 1, competencies: [rate('discovery', 0), rate('listening', 0), rate('value', 2, 1), rate('objections', 2, 3), rate('positions', 3, 2), rate('closing', 2, 6)],
+    scorecard: { rubricVersion: 2, competencies: [rate('discovery', 0), rate('listening', 0), rate('value', 2, 1), rate('objections', 2, 3), rate('positions', 3, 2), rate('closing', 2, 6)],
       rewrites: [], nextTime: 'Pause after the number.', languageFlags: [] },
     overallScore: 75, observed: 4, annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: noted.`),
   };

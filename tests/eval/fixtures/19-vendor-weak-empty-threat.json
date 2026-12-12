@@ -1,0 +1,60 @@
+{
+  "id": "vendor-weak-empty-threat",
+  "synthetic": true,
+  "tier": "weak",
+  "scenarioId": "vendor",
+  "strategyId": "hardball",
+  "difficulty": "medium",
+  "expectedRank": 11,
+  "rationale": "Weak because it makes an empty threat to leave with no alternative behind it, drops it at the first challenge, accepts the full 30% with nothing in return, asks nothing about the vendor's position and ends with no next step.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "We're not paying 30% more. If you don't drop it, we're leaving."
+    },
+    {
+      "role": "assistant",
+      "content": "That's your call. Who would you move to? Most customers who tried switching came back within a year."
+    },
+    {
+      "role": "user",
+      "content": "Well, we haven't really looked at anyone yet. But we could."
+    },
+    {
+      "role": "assistant",
+      "content": "Then you know the migration alone would cost more than the increase. The 30% stands."
+    },
+    {
+      "role": "user",
+      "content": "Okay, maybe we can stay. Could you do 25%?"
+    },
+    {
+      "role": "assistant",
+      "content": "No. The price reflects what we've added this year. 30% is the renewal price."
+    },
+    {
+      "role": "user",
+      "content": "Fine, we'll accept the 30%. We don't want any disruption."
+    },
+    {
+      "role": "assistant",
+      "content": "Good decision. I'll send the renewal paperwork today."
+    },
+    {
+      "role": "user",
+      "content": "Sure. Sorry if I came across badly earlier."
+    },
+    {
+      "role": "assistant",
+      "content": "No problem. Anything else you need from us?"
+    },
+    {
+      "role": "user",
+      "content": "No, that's all. We'll be in touch at some point."
+    },
+    {
+      "role": "assistant",
+      "content": "Great. Talk soon."
+    }
+  ]
+}

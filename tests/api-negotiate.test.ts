@@ -245,7 +245,7 @@ const DEBRIEF_OVERALL = 67;
 const NOT_OBSERVED = (id: string) => ({ id, level: 0, evidence: [], why: "Not observed in this conversation." });
 /** The scorecard the route returns for DEBRIEF_JSON: all six competencies, rubric order. */
 const DEBRIEF_SCORECARD = {
-  rubricVersion: 1,
+  rubricVersion: 2,
   competencies: [
     DEBRIEF_JSON.competencies[0],
     NOT_OBSERVED("listening"),
@@ -445,7 +445,8 @@ describe("turn", () => {
     await POST(makeRequest(turnBody({ difficulty: "hard" })));
     const hard = getServerDifficultyById("hard")!;
     expect(negotiatorArgs().system).toContain(hard.promptModifier);
-    expect(momentumArgs().system).toContain("Hard");
+    // Difficulty changes only how the other side behaves: the evaluator is never told it
+    expect(momentumArgs().system).not.toMatch(/\bhard\b|difficulty/i);
   });
 
   it("falls back to medium (no difficulty block) for an unknown difficulty", async () => {
@@ -699,7 +700,7 @@ describe("debrief", () => {
     expect(body.overallScore).toBe(DEBRIEF_OVERALL);
   });
 
-  it("drops a quote that is not in the user's message for that turn and sets the rating to not observed", async () => {
+  it("drops a quote that is in no user message, sets the rating to not observed, and corrects a wrong turn", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const competencies = [
       DEBRIEF_JSON.competencies[0],
@@ -711,14 +712,15 @@ describe("debrief", () => {
     const body = await (await POST(makeRequest(debriefBody()))).json();
     const byId = Object.fromEntries(body.scorecard.competencies.map((c: { id: string }) => [c.id, c]));
     expect(byId.positions).toEqual({ id: "positions", level: 0, evidence: [], why: "Evidence could not be verified." });
-    expect(byId.closing).toEqual({ id: "closing", level: 0, evidence: [], why: "Evidence could not be verified." });
+    // "Ask 6" cited at turn 5 is verbatim in exactly one other user message: the turn is corrected.
+    expect(byId.closing).toMatchObject({ id: "closing", level: 1, evidence: [{ turn: 6, quote: "Ask 6" }] });
     expect(body.scorecard.rewrites).toEqual([]);
-    // One competency left observed: no overall score
-    expect(body.overallScore).toBeNull();
-    expect(body.observed).toBe(1);
+    // Two competencies left observed: an overall score from those two
+    expect(body.observed).toBe(2);
+    expect(body.overallScore).not.toBeNull();
     // The log line carries counts only, never the quotes
     const logged = errors.mock.calls.map((c) => String(c[0])).join("\n");
-    expect(logged).toContain("dropped 2 quotes, 1 rewrites, 0 flags; 2 ratings set to not observed");
+    expect(logged).toContain("dropped 1 quotes, 1 rewrites, 0 flags; 1 ratings set to not observed");
     expect(logged).not.toContain("Reply 2");
   });
 
@@ -751,7 +753,8 @@ describe("debrief", () => {
     expect(args.messages[0].role).toBe("user");
     expect(args.messages[0].content).toMatch(/^<negotiation_transcript>\n/);
     expect(args.messages[0].content).toContain("User (Turn 1): Ask 1\n\nOpponent (Turn 1): Reply 1");
-    expect(args.messages[0].content).toContain("Opponent (Turn 6): Reply 6\n</negotiation_transcript>");
+    expect(args.messages[0].content).toContain("Opponent (Turn 6): Reply 6\n\n<user_lines>\nTurn 1: Ask 1\n");
+    expect(args.messages[0].content).toContain("Turn 6: Ask 6\n</user_lines>\n</negotiation_transcript>");
     expect(args.system).not.toContain("<user_prep_plan>");
   });
 
@@ -2031,6 +2034,19 @@ describe("client conversations (modes and packs)", () => {
     const json = await (await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }))).json();
     if (expected === undefined) expect(json).not.toHaveProperty("reason");
     else expect(json.reason).toBe(expected);
+  });
+
+  it.each([
+    ["unescaped quotes around the check-back", '{"score": 63, "reason": "Asking "Did I get that right?" showed you listened."}', 63, 'Asking "Did I get that right?" showed you listened.'],
+    ["a fenced reply with prose after it", '```json\n{"score": 63, "reason": "You summed up their budget pressure."}\n```\nThe user paraphrased.', 63, "You summed up their budget pressure."],
+    ["a near-synonym key", '{"score": 63, "rationale": "You summed up their budget pressure."}', 63, "You summed up their budget pressure."],
+    ["an arrow in the reason", '{"score": 63, "reason": "Paraphrase -> client felt heard."}', 63, "Paraphrase -> client felt heard."],
+  ])("turn 2 check-back (renewal pack): keeps the score and the reason with %s", async (_label, momentum, score, reason) => {
+    mockAll(momentum);
+    const checkBack = "So the budget is tighter this year and you need to show savings. Did I get that right?";
+    const { responses } = await playClient(2, { userLines: ["Thanks for making time. What matters most in this renewal?", checkBack] });
+    const res = { json: async () => responses[1] };
+    expect(await res.json()).toMatchObject({ momentum: score, reason });
   });
 
   it("a personal turn also gets a reason and the personal prompts", async () => {

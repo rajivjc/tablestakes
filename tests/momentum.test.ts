@@ -135,6 +135,19 @@ describe("cleanStanceReason", () => {
     );
   });
 
+  it("keeps a plain arrow or comparison, which is text, not markup", () => {
+    expect(cleanStanceReason("Paraphrase -> client felt heard.")).toBe("Paraphrase -> client felt heard.");
+    expect(cleanStanceReason("Stance > 50 after the check-back.")).toBe("Stance > 50 after the check-back.");
+    expect(cleanStanceReason("Price <-> value trade landed.")).toBe("Price <-> value trade landed.");
+  });
+
+  it.each([["<i>", "Client <i>softened</i>."], ["a closing tag", "Client softened</p>"], ["a comment", "Client <!-- x --> softened"], ["a script tag", "< script>x"], ["a \"<\" before a letter", "Budget < cost now."]])(
+    "still returns null for %s",
+    (_label, raw) => {
+      expect(cleanStanceReason(raw)).toBeNull();
+    }
+  );
+
   it("caps a very long single run of text", () => {
     expect(cleanStanceReason("x".repeat(500))!.length).toBeLessThanOrEqual(120);
   });

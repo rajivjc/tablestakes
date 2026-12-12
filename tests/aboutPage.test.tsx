@@ -39,6 +39,8 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/The stance observer .*not part of the score/);
     expect(text).toMatch(/The judge One call after the sixth exchange, at temperature 0/);
     expect(text).toContain("It is not told the difficulty, and it gives no overall number.");
+    expect(text).toContain("Difficulty plays no part in the reading; it changes only how the other side behaves.");
+    expect(text).not.toContain("same reading at any setting");
   });
 
   it("lists the rubric: six competencies with their observable descriptions and the four levels", () => {
@@ -48,6 +50,8 @@ describe("About page (server render)", () => {
     }
     for (const level of ["0 Not observed", "1 Weak", "2 Competent", "3 Strong"]) expect(text).toContain(level);
     expect(text).toContain(RUBRIC_ANCHORS.positions.strong);
+    expect(text).toContain(RUBRIC_ANCHORS.positions.level1Needs);
+    expect(text).toMatch(/This is rubric v2: each level comes with examples of what counts and what does not/);
   });
 
   it("explains verbatim evidence checking, the computed overall and the seal", () => {
@@ -64,14 +68,28 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/no expert has rated these conversations/);
   });
 
-  it("publishes the live judge run with its date, n and known weaknesses", () => {
-    expect(text).toContain("Live run, 12 December 2026 · n = 280 judge calls (14 conversations × 20 runs) · temperature 0");
+  it("publishes the rubric v2 live run per wording, with its date, n and known weaknesses, and keeps v1 as history", () => {
+    expect(text).toContain("Rubric v2 · live run, 12 December 2026 · n = 400 judge calls (20 conversations × 10 runs × 2 wordings) · temperature 0");
+    expect(text).toMatch(/Personal wording/);
+    expect(text).toMatch(/Client wording/);
+    expect(text).toContain("1,450 / 1,450");
+    expect(text).toContain("1,470 / 1,470");
+    expect(text).toMatch(/4 \/ 8/);
+    expect(text).toMatch(/3 \/ 8/);
     expect(text).toMatch(/same level for every skill on every repeat run/);
     expect(text).toMatch(/no conversation labelled weak scored above one labelled strong/);
-    expect(text).toMatch(/coarse between mediocre and weak/);
-    expect(text).toMatch(/one of four single-line changes did not move the skill it targeted/);
+    expect(text).toMatch(/rank correlation of 0\.91 \(Personal\) and 0\.92 \(Client\)/);
+    // The earlier v2 runs and what they found are said plainly
+    expect(text).toMatch(/Two earlier v2 runs the same day found the judge sometimes quoting the other side/);
+    expect(text).toMatch(/Known weaknesses of v2\./);
+    expect(text).toMatch(/none of the three single-line changes aimed at positions and concessions moved its level/);
+    expect(text).toMatch(/different level on 10 of 120 skill ratings/);
     expect(text).toMatch(/synthetic and ranked by the author, not by expert raters/);
-    expect(text).not.toMatch(/In validation/);
+    // v1 kept as history, with its own numbers
+    expect(text).toMatch(/Rubric v1, as history\./);
+    expect(text).toMatch(/280 calls \(14 conversations × 20 runs\)/);
+    expect(text).toMatch(/2,060 of 2,060 quotes passed/);
+    expect(text).not.toMatch(/no v2 numbers are published/);
   });
 
   it("describes the drills: 21 client drills over seven moments, graded per competency; Personal keeps 16", () => {

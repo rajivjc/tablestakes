@@ -4,6 +4,7 @@ import { buildDebriefPrompt } from "@/lib/prompts";
 import { MAX_TOKENS } from "@/lib/server/model";
 import { debriefRequestBody, formatDebriefTranscript, userMessagesOf } from "@/lib/server/debrief";
 import { COMPETENCY_IDS } from "@/lib/rubric";
+import { rubricPromptBlock } from "@/lib/server/rubric";
 import {
   BETTER_MAX_WORDS,
   ISSUE_MAX_WORDS,
@@ -117,19 +118,46 @@ describe("debrief wording by mode", () => {
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
   const plan = { batna: "B", walkAway: "W", openingStrategy: "" };
 
-  it("Personal mode is unchanged since the live eval's follow-up (row 50)", () => {
-    // The 12 December live run measured the Personal prompt as it stood after row 49. It differs
-    // from this pin only by approach -> profile in the context-only line (row 50). Any further
-    // change to the Personal prompt moves away from the measured wording: re-run the eval first.
+  it("Personal mode is pinned to the rubric v2 prompt (re-pinned on purpose in row 55)", () => {
+    // Re-pinned on purpose: rubric v2 rewrote the anchors (examples and a "level 1 needs" line
+    // per competency) and added the <calibration> block. The published 12 December live run
+    // measured the rubric v1 prompt, so that run will be redone on this wording before any v2
+    // results are published. Any further change to the Personal prompt moves away from the
+    // measured wording again: re-run the eval first. Re-pinned once more in row 55 after the first
+    // live v2 run: the output skeleton lists all six competencies (the grader had returned only
+    // one on a transcript) and the evidence rules send it to <user_lines> for every quote.
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false))).toBe(
-      "40b4aec073676d7fbf46757b6f5d580f23ccc0c97c1330ea0c30fdf8980e859d"
+      "5b5cdd335b4c28b3853de0f9283d1d59fcb4d359a2802aecd9be808d4d06005c"
     );
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", true, plan, "Budget Cut", "personal"))).toBe(
-      "af900516bf3b2d2607b76b0d0e167ea7ba77e0a0d3bb8c52f9f986697aa3765b"
+      "be471093985b195a68366b6343879d62f8cc9f1994b6504ecac0130e3fcb116c"
     );
     expect(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, "personal")).toBe(
       buildDebriefPrompt("Scn", "Hardball", "Pushes.", false)
     );
+  });
+
+  it("carries the rubric v2 block and the calibration paragraph in both modes, with the length limits kept", () => {
+    for (const mode of ["personal", "client"] as const) {
+      const p = buildDebriefPrompt("Scn", "X", "Y", false, undefined, undefined, mode);
+      expect(p).toContain(rubricPromptBlock());
+      const calibration = p.slice(p.indexOf("<calibration>"), p.indexOf("</calibration>"));
+      expect(calibration).toContain("Rate what the user's words in the transcript show, not what they meant");
+      expect(calibration).toContain("a concession given without anything back is never better than level 1");
+      expect(calibration).toContain('"Level 1 needs" line');
+      expect(calibration).toContain('"Does not count" examples');
+      // Calibration sits after the rubric and before the evidence rules
+      expect(p.indexOf("</rubric>")).toBeLessThan(p.indexOf("<calibration>"));
+      expect(p.indexOf("</calibration>")).toBeLessThan(p.indexOf("<evidence_rules>"));
+      // Unchanged: temperature 0 is in the request body; verbatim quotes and the length caps are in the prompt
+      expect(p).toContain("copy the user's exact words from that turn, character for character");
+      expect(p).toContain('"why" is under 20 words');
+      expect(p).toContain('"better" is under 40 words');
+      expect(p).toContain("one sentence, under 25 words");
+      // Difficulty is still never given to the judge
+      expect(p).not.toMatch(/\bhard\b|difficulty/i);
+    }
+    expect(debriefRequestBody("s", "t").temperature).toBe(0);
   });
 
   it("Client conversations call the other side the client everywhere the grader writes", () => {
@@ -157,6 +185,11 @@ describe("debrief wording by mode", () => {
   it("the transcript and the request wrapper follow the mode", () => {
     expect(formatDebriefTranscript(MESSAGES)).toMatch(/^User \(Turn 1\): .+\n\nOpponent \(Turn 1\): /);
     expect(formatDebriefTranscript(MESSAGES, "personal")).toBe(formatDebriefTranscript(MESSAGES));
+    // The user's lines repeated, alone, as the place quotes are copied from; never the other side's.
+    const lines = formatDebriefTranscript(MESSAGES).split("<user_lines>\n")[1];
+    expect(lines.endsWith("</user_lines>")).toBe(true);
+    expect(lines.split("\n").filter((l) => l.startsWith("Turn "))).toHaveLength(MESSAGES.filter((m) => m.role === "user").length);
+    for (const m of MESSAGES.filter((x) => x.role === "assistant")) expect(lines).not.toContain(m.content);
     const clientText = formatDebriefTranscript(MESSAGES, "client");
     expect(clientText).toMatch(/^User \(Turn 1\): .+\n\nClient \(Turn 1\): /);
     expect(clientText).not.toContain("Opponent");

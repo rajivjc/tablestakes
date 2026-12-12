@@ -139,9 +139,20 @@ describe("verifyScorecard: quotes", () => {
     expect(rating(withCompetency("closing", { evidence: undefined }), "closing")).toMatchObject({ level: 0, why: UNVERIFIED_WHY });
   });
 
-  it("drops a quote that cites the wrong turn, even though it is verbatim elsewhere", () => {
+  it("corrects the turn of a quote that is verbatim in exactly one other user message", () => {
     const c = rating(withCompetency("value", { evidence: [{ turn: 2, quote: "Our fee is $48,000 a year." }] }), "value");
-    expect(c).toMatchObject({ level: 0, why: UNVERIFIED_WHY });
+    expect(c.level).toBe(3);
+    expect(c.evidence).toEqual([{ turn: 3, quote: "Our fee is $48,000 a year." }]);
+  });
+
+  it("drops a wrong-turn quote that is verbatim in more than one other user message", () => {
+    const repeated = "Can we agree on that today?";
+    const msgs = [`${repeated} Thanks.`, "Something else entirely here.", `Again: ${repeated}`];
+    const { scorecard } = verifyScorecard(
+      { competencies: [{ id: "closing", level: 2, evidence: [{ turn: 2, quote: repeated }], why: "Asked." }] },
+      msgs
+    )!;
+    expect(scorecard.competencies.find((x) => x.id === "closing")).toMatchObject({ level: 0, why: UNVERIFIED_WHY });
   });
 
   it("drops a quote taken from the opponent's message", () => {

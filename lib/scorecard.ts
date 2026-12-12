@@ -4,9 +4,10 @@
  * lib/storage runs it again on every stored or imported session.
  *
  * Checks (verifyScorecard):
- * - Every quote must be a verbatim substring of the user message of the turn it cites, after
- *   whitespace normalisation only (runs of whitespace become one space; nothing else changes,
- *   not case, not punctuation). It must not start or end mid-word, and it must be at least two
+ * - Every quote must be a verbatim substring of the user message of the turn it cites (or, when
+ *   the cited turn is wrong, of exactly one other user message, whose turn is then cited), after
+ *   whitespace normalisation (runs of whitespace become one space) and folding curly quotes and
+ *   dashes to ASCII (foldPunctuation); case and other punctuation must match. It must not start or end mid-word, and it must be at least two
  *   words or eight characters unless it is the whole message (isVerbatim). Others are dropped.
  * - A level of 1 or more with no surviving quote becomes 0, with why = UNVERIFIED_WHY.
  * - A rewrite whose `original` is not verbatim in its turn is dropped.
@@ -166,22 +167,36 @@ function levelOf(value: unknown): CompetencyLevel | null {
   return Math.max(0, Math.min(3, Math.round(value))) as CompetencyLevel;
 }
 
-/** A quote that cites a valid turn and appears verbatim in it, normalised; otherwise null. */
+/**
+ * A quote that cites a valid turn and appears verbatim in it, normalised; otherwise null.
+ * When the cited turn is wrong but the words are verbatim in exactly one other user message,
+ * the turn is corrected: the words are still the user's own, only the number was off. A quote
+ * found in no user message (for example the other side's line) or in several stays dropped.
+ */
 function verifiedQuote(turnRaw: unknown, quoteRaw: unknown, userMessages: string[]): Evidence | null {
   const turn = turnOf(turnRaw, userMessages.length);
   if (turn === null || typeof quoteRaw !== "string") return null;
   const quote = normalizeWhitespace(quoteRaw);
   if (!quote || quote.length > MAX_QUOTE_CHARS) return null;
-  return isVerbatim(quote, userMessages[turn - 1]) ? { turn, quote } : null;
+  if (isVerbatim(quote, userMessages[turn - 1])) return { turn, quote };
+  const elsewhere: number[] = [];
+  userMessages.forEach((m, i) => {
+    if (i !== turn - 1 && isVerbatim(quote, m)) elsewhere.push(i + 1);
+  });
+  return elsewhere.length === 1 ? { turn: elsewhere[0], quote } : null;
 }
 
 /**
  * Build a verified scorecard from untrusted input (the grader's JSON, or a stored scorecard)
  * and the user's messages in turn order. Returns null only when there is no competency list.
+ * `rubricVersion` is the version the result is labelled with: the current one for a fresh
+ * grade, or the version a stored scorecard names (any of KNOWN_RUBRIC_VERSIONS; the checks
+ * and the levels are the same in every version).
  */
 export function verifyScorecard(
   raw: unknown,
-  userMessages: readonly unknown[]
+  userMessages: readonly unknown[],
+  rubricVersion: number = RUBRIC_VERSION
 ): { scorecard: Scorecard; stats: VerificationStats } | null {
   if (!isObj(raw) || !Array.isArray(raw.competencies)) return null;
   const messages = userMessages.map((m) => (typeof m === "string" ? m : ""));
@@ -252,7 +267,7 @@ export function verifyScorecard(
 
   return {
     scorecard: {
-      rubricVersion: RUBRIC_VERSION,
+      rubricVersion,
       competencies,
       rewrites,
       nextTime: text(raw.nextTime, NEXT_TIME_MAX_WORDS),

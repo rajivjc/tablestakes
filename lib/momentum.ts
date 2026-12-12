@@ -50,8 +50,10 @@ export const STANCE_REASON_MAX_WORDS = 12;
 
 /**
  * The evaluator's short reason, cleaned for display: a single line, at most
- * STANCE_REASON_MAX_WORDS words (longer ones are cut with an ellipsis), no braces or angle
- * brackets (never raw JSON or markup). Leading dashes and bullets, and wrapping double quotes, are
+ * STANCE_REASON_MAX_WORDS words (longer ones are cut with an ellipsis), no braces and nothing
+ * that could start a tag ("<b", "</", "<!", also "< b" with spaces), so never raw JSON or markup.
+ * An arrow or a ">" comparison ("->", "<->", "> 50") is plain text and is kept; a "<" before a
+ * letter ("a < b") is refused with the tags, which only drops that reason. Leading dashes and bullets, and wrapping double quotes, are
  * dropped, and a reason with no letter or digit left (a lone "-", "—" or "...") is no reason:
  * null, so the meter renders nothing rather than a stray mark.
  */
@@ -63,7 +65,7 @@ export function cleanStanceReason(raw: unknown): string | null {
     .replace(/^[-\u2010-\u2015\u2022*\s]+/, "")
     .replace(/^["\u201C]([^"\u201C\u201D]*)["\u201D]$/, "$1")
     .trim();
-  if (!line || !/[\p{L}\p{N}]/u.test(line) || /[{}<>]/.test(line)) return null;
+  if (!line || !/[\p{L}\p{N}]/u.test(line) || /[{}]|<\s*[/!?a-z]/i.test(line)) return null;
   const words = line.split(" ");
   if (words.length <= STANCE_REASON_MAX_WORDS) return line.slice(0, 120);
   return words.slice(0, STANCE_REASON_MAX_WORDS).join(" ").replace(/[,;:.!?-]+$/, "").slice(0, 118) + "\u2026";

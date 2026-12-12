@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+// Next needs eval() only in development (React Refresh, source maps). Production omits it.
+const isDev = process.env.NODE_ENV !== "production";
+
 const nextConfig: NextConfig = {
   // Dev server only: allow the local smoke scripts and browsers that use 127.0.0.1 to load
   // /_next/* assets (Next 16 will require this to be explicit). No effect on production.
@@ -13,7 +16,7 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+              `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
               "style-src 'self' 'unsafe-inline'",
               "font-src 'self'",
               "img-src 'self' data: blob:",

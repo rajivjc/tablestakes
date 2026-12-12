@@ -1,6 +1,6 @@
 # TableStakes — Project Status
 
-Last updated: 2026-12-12 (coordinator: ESLint CLI migration, §5 #1 closed)
+Last updated: 2026-12-12 (coordinator: production Lighthouse, CSP drops 'unsafe-eval' in production)
 
 This file is the current-state record for the project. **Every session should end by updating it.**
 
@@ -70,7 +70,7 @@ One description of the app as it is now (lane A DISC-1 → WIRE-1 and lane B's i
 - Hardened request validation: the turn number, every message in a turn or debrief conversation (shape, role order, content), and prep plan fields are all checked server-side.
 - PII redaction on all AI text returned to the client (negotiator reply, debrief, drill grade), limited to formatted SSN/phone shapes so plain money amounts are untouched.
 - Error sanitisation — every failure, including a failed Claude call, returns the route's generic JSON message; never a stack trace.
-- CSP and related security headers in `next.config.ts`.
+- CSP and related security headers in `next.config.ts`. `script-src` carries `'unsafe-eval'` only in development (Next needs it for React Refresh); production omits it.
 - Strategy, difficulty, drill scenario, curveball, and debrief strategy text are all resolved **server-side** by id. Prompt material (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria) lives in `lib/server/*` and is not shipped in the client bundle; client modules hold only ids, labels and display text. Each `lib/server/*` module imports `server-only`, so a client import fails the build (HARDEN-2).
 - Stored history is validated on every read and every import (`sanitizeSession` / `sanitizeDrill`): invalid entries dropped, nested fields repaired (EXPORT-1, HARDEN-2). The in-progress game in sessionStorage is shape-checked on read (FAIL-1).
 - The `/card` share image renders only ids, integers and flags; labels are resolved server-side (SHARE-1).
@@ -95,8 +95,6 @@ The rest of Phase 3 and Phase 4 (§2). No database, no auth, no cookies. Unit an
 **Next**
 - A live reliability run of the debrief grader, then expert-labelled fixtures for it.
 - Testing on real iOS Safari devices (the automated walks run in Chromium).
-- A Lighthouse run against production.
-- Moving linting to the ESLint CLI ahead of Next.js 16.
 - Some platform and infrastructure changes are pending owner decisions.
 
 **Deliberately not built**
@@ -278,6 +276,8 @@ GUESS-1 (`ui-guess-1`), production build via `next start`, 375 × 812: `scripts/
 | `/` | 91 | 100 | 100 | 100 | FCP 0.8 s, LCP 3.0 s, TBT 220 ms, CLS 0, SI 0.8 s; opportunities: render-blocking ~120 ms, unused JS 20 KiB, legacy JS 11 KiB |
 | `/about` | 93 | 100 | 100 | 100 | |
 
+**Production (2026-12-12, Lighthouse 12 against tablestakes-sage.vercel.app, row 37):** `/` mobile 96/100/100/100 (LCP 2.2 s, CLS 0, TBT 200 ms), desktop 100/100/100/100 (LCP 0.5 s); `/about` mobile 98/100/100/100 (LCP 2.1 s, TBT 120 ms), desktop 100/100/100/100. Production beats the localhost run above, which had no CDN or compression in front.
+
 There are no "before" scores: Lighthouse was first run after PWA-1. **LCP follow-up (measured without Lighthouse**, Playwright at 412 px, CPU ×4, 1.6 Mbps / 150 ms RTT, 3 runs each): the LCP element on `/` is the pre-filled scenario textarea (≈ 22,000 px²; Chrome reports form-control text with no element). The wordmark h1 is only the first candidate. Fonts are not on the LCP path: with `display: swap` the textarea paints in the fallback font before the web fonts finish (≈ 1.2 s), and `adjustFontFallback` is already on by default. Dropping the unused DM Sans italic cut preloaded fonts from 5 files / 138 KB to 4 / 99 KB but left LCP flat (≈ 1.10 s vs 1.12 s). What does move it is the setup screen's `.screen-enter` fade-up (opacity 0 → 1 over 0.4 s): with reduced motion emulated, LCP equals FCP (≈ 0.76 s vs ≈ 1.1 s). The fix (skip `screen-enter` on the setup screen's first paint) shipped in CHAT-1; see §5 #23. Lighthouse has not been re-run since. All six smoke scripts passed on the same build.
 
 **SHARE-1 checks** (production build, `next start`): the valid example → 200 `image/png`, 1080 × 1350, `cache-control: public, max-age=86400, immutable`. `st=evil`, `s=150`, 5-value `m` and `s=074` → 400 `text/plain` "Invalid card parameters."; POST → 405; `&t=hello` → a byte-identical PNG. The build lists `ƒ /card` and keeps `○` for `/opengraph-image`, `/twitter-image`, `/icon`, `/apple-icon`, `/icons/*`, `/manifest.webmanifest` and `/sitemap.xml`; the OG PNG is byte-identical to before the `Dial` extraction. Under the existing CSP, the page can `fetch('/card?…')` (connect-src 'self') and show it in an `<img>` and via a blob URL (img-src 'self' blob:): 1080 × 1350, with 0 console or CSP errors.
@@ -371,3 +371,4 @@ Reconstructed from git history; one line per session.
 | 34 | 2026-12-12 | `docs-1` (on `ui-wire-1`) | DOCS-1, docs only: CLAUDE.md refreshed to match the code (screens, routes, `lib/` and `lib/server/` files, security list, every smoke script and env var, eval harness); STATUS made consistent end to end (§1 "not wired yet" notes that WIRE-1/SHARE-1/GUESS-1 had closed, REVEAL-1 html2canvas note, test totals 18 files / 763 with the missing `momentum.test.ts` row, lint status, eval session number, §3 cross-reference, old "Current state" snapshots relabelled, §5 leftovers trimmed and open list stated, row 8 branch name); "Public roadmap" added to §2; README updated for current features and commands. No code change. Tests 763, lint clean, build passes, audit 0; all six smoke scripts pass on `next start`. |
 | 35 | 2026-12-12 | `sprint-1` (rebased onto main after #20) | Coordinator merge: #20 (tests + security hardening) squash-merged; rows 9–34 rebased onto it unchanged (final tree identical to `docs-1`) and merged as one PR, keeping per-item commits. Owner checked the full-build Vercel preview before merge. Not yet verified: iOS Safari on device, real-key eval run, Lighthouse on production. |
 | 36 | 2026-12-12 | `claude/affectionate-maxwell-l2l9rr` | Tooling only, no app change: ESLint CLI migration (§5 #1). `eslint.config.mjs` flat config via `FlatCompat`, `@eslint/eslintrc` declared, `.eslintrc.json` removed, `lint` script moved off `next lint`. Tests 763, lint clean, build passes, audit 0. Production errors (Vercel, 24h): only a Node `url.parse()` deprecation warning from a dependency on `/api/negotiate`, no app errors. Lighthouse on production not run: the production host is outside this session's network allowlist. |
+| 37 | 2026-12-12 | `claude/csp-no-eval-1797062388` | Production checks and one header fix. Lighthouse against production (see §4: `/` mobile 96/100/100/100, `/about` mobile 98/100/100/100, both 100 across the board on desktop). Production GETs: `/`, `/about`, manifest, sitemap, icon and OG image 200; `/card` with bad params 400; HSTS, nosniff, DENY, referrer and permissions policies present. Found `script-src 'unsafe-eval'` in the production CSP; it is now development-only (`next.config.ts`). On a production build: header confirmed without it, all six smoke scripts pass, and a Playwright listener on `/`, `/about`, History and the drill picker saw no CSP violations or console errors; dev still sends it and loads clean. Tests 763, lint clean, build passes, audit 0. |

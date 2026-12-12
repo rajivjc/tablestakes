@@ -17,7 +17,7 @@ import { type DrillType } from "@/lib/drillScenarios";
 import { getRandomCurveball, getCurveballTurn, type Curveball } from "@/lib/curveballs";
 import MomentumMeter from "@/components/MomentumMeter";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
-import ScoreDial from "@/components/ScoreDial";
+import ScoreDial, { prefersReducedMotion } from "@/components/ScoreDial";
 import TurnTimeline from "@/components/TurnTimeline";
 import HistoryScreen from "@/components/HistoryScreen";
 import DrillPicker from "@/components/DrillPicker";
@@ -25,6 +25,40 @@ import DrillActive from "@/components/DrillActive";
 import PrepScreen, { type PrepPlan } from "@/components/PrepScreen";
 
 const TOTAL_TURNS = 6;
+const ANALYZING_MIN_MS = 800;
+const ANALYZING_LINE_MS = 2500;
+const REVEAL_STEP_MS = 400;
+const ANALYZING_LINES = [
+  "Reviewing your six moves.",
+  "Checking what they were playing.",
+  "Counting concessions.",
+];
+
+// Full-column overlay while the debrief is requested. Only the main line is announced;
+// the rotating line is decorative and hidden from assistive tech.
+function AnalyzingOverlay() {
+  const [line, setLine] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setLine((i) => (i + 1) % ANALYZING_LINES.length), ANALYZING_LINE_MS);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <div
+      data-testid="analyzing-overlay"
+      className="fixed inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-40 bg-surface/95 flex items-center justify-center px-6"
+    >
+      <div className="text-center space-y-3">
+        <div className="w-8 h-8 mx-auto border-2 border-accent/30 border-t-accent rounded-full motion-safe:animate-spin" aria-hidden="true" />
+        <p role="status" aria-live="polite" className="text-sm text-gray-200">
+          Analyzing your negotiation.
+        </p>
+        <p data-testid="analyzing-line" aria-hidden="true" className="text-xs font-mono text-muted">
+          {ANALYZING_LINES[line]}
+        </p>
+      </div>
+    </div>
+  );
+}
 const DEFAULT_PRESET = SCENARIOS.find((s) => s.id === "salary") ?? SCENARIOS[0];
 const PREFS_KEY = "tablestakes-prefs";
 
@@ -85,6 +119,9 @@ export default function Home() {
   // Debrief state
   const [debrief, setDebrief] = useState<DebriefData | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  // Staged reveal: 0 = dial counting, 1 = strategy line shown, 2 = key takeaway shown
+  const [revealStage, setRevealStage] = useState(0);
+  const revealTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   // Drill state
   const [activeDrillType, setActiveDrillType] = useState<DrillType | null>(null);
@@ -365,6 +402,10 @@ export default function Home() {
   const requestDebrief = async (finalMessages: Message[]) => {
     if (!activeStrategy) return;
     setIsAnalyzing(true);
+    const analyzingSince = Date.now();
+    // Keep the overlay up for at least ANALYZING_MIN_MS so it never just flickers.
+    const holdOverlay = () =>
+      new Promise((r) => setTimeout(r, Math.max(0, ANALYZING_MIN_MS - (Date.now() - analyzingSince))));
 
     try {
       const res = await fetch("/api/negotiate", {
@@ -387,6 +428,9 @@ export default function Home() {
       if (!res.ok) throw new Error("Analysis failed");
 
       const data: DebriefData = await res.json();
+      await holdOverlay();
+      clearRevealTimers();
+      setRevealStage(0);
       setDebrief(data);
       setScreen("debrief");
 
@@ -397,11 +441,35 @@ export default function Home() {
         return prev;
       });
     } catch {
+      await holdOverlay();
       setError("Failed to analyze your negotiation. Refresh and try again.");
     } finally {
       setIsAnalyzing(false);
     }
   };
+
+  const clearRevealTimers = () => {
+    revealTimers.current.forEach(clearTimeout);
+    revealTimers.current = [];
+  };
+
+  // Called by the debrief ScoreDial when its count-up ends (or immediately with reduced motion)
+  const handleCountEnd = () => {
+    clearRevealTimers();
+    if (prefersReducedMotion()) {
+      setRevealStage(2);
+      return;
+    }
+    revealTimers.current = [
+      setTimeout(() => setRevealStage(1), REVEAL_STEP_MS),
+      setTimeout(() => setRevealStage(2), REVEAL_STEP_MS * 2),
+    ];
+  };
+
+  useEffect(() => {
+    const timers = revealTimers;
+    return () => timers.current.forEach(clearTimeout);
+  }, []);
 
   // Share
   const [copied, setCopied] = useState(false);
@@ -436,6 +504,23 @@ export default function Home() {
         useCORS: true,
         allowTaint: true,
         scale: 2,
+        // Always capture the final state, even mid-reveal: final dial number,
+        // no arc animation, every staged block fully visible.
+        onclone: (doc) => {
+          doc.querySelectorAll<SVGTextElement>("[data-final-score]").forEach((el) => {
+            el.textContent = el.getAttribute("data-final-score");
+          });
+          // html2canvas copies live computed styles onto the clone, so restore the arc's final offset too
+          doc.querySelectorAll<SVGPathElement>(".dial-animate").forEach((el) => {
+            el.style.animation = "none";
+            const finalOffset = el.getAttribute("stroke-dashoffset");
+            if (finalOffset) el.style.strokeDashoffset = finalOffset;
+          });
+          doc.querySelectorAll<HTMLElement>("[data-reveal]").forEach((el) => {
+            el.style.transition = "none";
+            el.style.opacity = "1";
+          });
+        },
       });
       canvas.toBlob((blob) => {
         if (!blob) return;
@@ -466,6 +551,8 @@ export default function Home() {
   // Reset
   const resetGame = () => {
     setConfirmNewGame(false);
+    clearRevealTimers();
+    setRevealStage(0);
     setScreen("setup");
     setMessages([]);
     setTurnNumber(0);
@@ -578,6 +665,9 @@ export default function Home() {
           </div>
         )}
       </header>
+
+      {/* Outside the screen containers: .screen-enter keeps a transform, which would trap position:fixed */}
+      {isAnalyzing && <AnalyzingOverlay />}
 
       <div className="flex-1 max-w-lg mx-auto w-full">
         {/* ── SCREEN 1: SETUP ── */}
@@ -947,13 +1037,11 @@ export default function Home() {
 
               {isLoading && <TypingIndicator />}
 
-              {isAnalyzing && (
-                <div className="text-center py-8 space-y-3">
-                  <div className="w-8 h-8 mx-auto border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
-                  <p className="text-sm text-muted">
-                    Analyzing your negotiation...
-                  </p>
-                </div>
+              {/* Debrief request failed after the last turn: the composer is gone, so show the error here */}
+              {!isAnalyzing && turnNumber >= TOTAL_TURNS && error && (
+                <p data-testid="debrief-error" className="text-xs text-red-400 text-center py-6">
+                  {error}
+                </p>
               )}
 
               <div ref={chatEndRef} />
@@ -1003,15 +1091,19 @@ export default function Home() {
             {/* Capturable area */}
             <div ref={debriefRef} className="space-y-8">
               {/* Score dial */}
-              <div className="pt-4">
-                <ScoreDial score={debrief.overallScore} />
+              <div className="pt-4" data-testid="debrief-dial">
+                <ScoreDial score={debrief.overallScore} countUp onCountEnd={handleCountEnd} />
                 <p className="text-[11px] font-mono text-muted text-center mt-2">
                   AI assessment. Not professional advice.
                 </p>
               </div>
 
-              {/* Strategy reveal */}
-              <div className="text-center space-y-1">
+              {/* Strategy reveal (fades in after the count) */}
+              <div
+                data-testid="strategy-reveal"
+                data-reveal
+                className={`text-center space-y-1 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}
+              >
                 {strategyChoice === "random" ? (
                   <>
                     <p className="text-xs font-mono text-muted tracking-wider uppercase">
@@ -1062,7 +1154,11 @@ export default function Home() {
               </section>
 
               {/* Key takeaway */}
-              <section className="bg-surface-raised border border-accent/20 rounded-lg p-4">
+              <section
+                data-testid="key-takeaway"
+                data-reveal
+                className={`bg-surface-raised border border-accent/20 rounded-lg p-4 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 2 ? "opacity-100" : "opacity-0"}`}
+              >
                 <p className="text-xs font-mono text-accent tracking-wider uppercase mb-2">
                   Key Takeaway
                 </p>

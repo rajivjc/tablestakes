@@ -67,10 +67,11 @@ const seedDrills = JSON.stringify([
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
-page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+// The deliberate 500 in the debrief-failure flow is the browser's own resource log, not an app error.
+page.on('console', m => { if (m.type() === 'error' && !(failDebrief && /status of 500/.test(m.text()))) consoleErrors.push(m.text()); });
 page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 
-let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null;
+let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500, failDebrief = false;
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
   if (b.type === 'turn') {
@@ -80,7 +81,9 @@ await page.route('**/api/negotiate', async route => {
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: 40 + b.turnNumber * 6 }) });
   }
   if (b.type === 'debrief') {
-    apiCalls.push(`debrief diff=${b.difficulty} prepPlan=${b.prepPlan ? 'YES' : '-'} curveballLabel=${b.curveballLabel || '-'}`);
+    apiCalls.push(`debrief diff=${b.difficulty} prepPlan=${b.prepPlan ? 'YES' : '-'} curveballLabel=${b.curveballLabel || '-'} delay=${debriefDelay}${failDebrief ? ' FAIL' : ''}`);
+    await new Promise(r => setTimeout(r, debriefDelay));
+    if (failDebrief) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(usePrepDebrief ? debriefWithPrep : debriefPayload) });
   }
   if (b.type === 'drill') {
@@ -165,11 +168,47 @@ async function reset() {
   if (await dlg.isVisible().catch(() => false)) { await dlg.getByRole('button', { name: 'Leave' }).click(); await page.waitForTimeout(300); }
 }
 
-async function play6(tag) {
+// In-page watcher started right after the 6th move: records the analysing overlay, its
+// rotating lines, the dial count and the staged reveal, timed from the dial's first render.
+const watchReveal = () => page.evaluate(() => new Promise(resolve => {
+  const q = sel => document.querySelector(sel);
+  const out = { lines: [], overlay: null, overlayGoneAt: null, error: null };
+  const start = performance.now();
+  const done = () => { clearInterval(iv); resolve(out); };
+  const iv = setInterval(() => {
+    const o = q('[data-testid="analyzing-overlay"]');
+    if (o) {
+      if (!out.overlay) { const b = o.getBoundingClientRect(); out.overlay = { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), vw: innerWidth, vh: innerHeight, status: !!o.querySelector('[role="status"]'), lineHidden: o.querySelector('[data-testid="analyzing-line"]').getAttribute('aria-hidden') }; }
+      const l = q('[data-testid="analyzing-line"]');
+      if (l && !out.lines.includes(l.textContent)) out.lines.push(l.textContent);
+    } else if (out.overlay && out.overlayGoneAt === null) out.overlayGoneAt = Math.round(performance.now() - start);
+    const err = q('[data-testid="debrief-error"]');
+    if (err && !out.error) out.error = err.textContent;
+    const dialText = () => q('[data-testid="debrief-dial"] svg text');
+    if (dialText() && out.t0 === undefined) {
+      out.t0 = performance.now(); out.first = dialText().textContent;
+      out.strategyOpacityAtFirst = getComputedStyle(q('[data-testid="strategy-reveal"]')).opacity;
+      setTimeout(() => { out.at300 = dialText() && dialText().textContent; }, 300);
+      setTimeout(() => { out.at1400 = dialText() && dialText().textContent; }, 1400);
+    }
+    if (out.t0 !== undefined) {
+      const sr = q('[data-testid="strategy-reveal"]'), kt = q('[data-testid="key-takeaway"]');
+      if (sr && getComputedStyle(sr).opacity === '1' && out.strategyAt === undefined) out.strategyAt = Math.round(performance.now() - out.t0);
+      if (kt && getComputedStyle(kt).opacity === '1' && out.takeawayAt === undefined) out.takeawayAt = Math.round(performance.now() - out.t0);
+      if (out.at1400 !== undefined && out.strategyAt !== undefined && out.takeawayAt !== undefined) done();
+    }
+    if (out.error && out.overlayGoneAt !== null) done();
+  }, 40);
+  setTimeout(done, 15000);
+}));
+
+async function play6(tag, opts = {}) {
+  let watcher = null;
   for (let t = 1; t <= 6; t++) {
     const ta = page.locator('textarea');
     await ta.last().fill(`Turn ${t}: I need 170K base. Market data for this scope puts it between 165 and 185, and I have a competing offer at 160.`);
     await page.keyboard.press('Enter');
+    if (t === 6 && opts.watch) watcher = watchReveal();
     await page.waitForTimeout(850);
     if (t === 1) {
       await check(`${tag} / negotiation turn 1`); await shot(`${tag}-negotiation-t1`);
@@ -184,8 +223,11 @@ async function play6(tag) {
       assert(r.found && r.textOk && r.first && r.aboveFirstBubble, `${tag}: AI line at top of transcript after first reply ${JSON.stringify(r)}`);
     }
     if (t === 4) { await check(`${tag} / negotiation turn 4`); await shot(`${tag}-negotiation-t4`); }
+    if (t === 6 && opts.overlayShot) { await check(`${tag} / analysing overlay`); await shot(`${tag}-analysing`); }
   }
-  await page.waitForTimeout(2200);
+  // Debrief stub (1.5s) + 1.2s count + two 400ms reveal steps + 300ms fade
+  await page.waitForTimeout(opts.wait ?? 3400);
+  return watcher ? await watcher : null;
 }
 
 // ── Setup ──
@@ -390,7 +432,19 @@ rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisib
   assert(r.ok, `turn 0: "${NEGOTIATION_AI_LINE}" visible without scrolling ${JSON.stringify(r)}`);
   await check('negotiation turn 0'); await shot('03-medium-negotiation-t0');
 }
-await play6('03-medium');
+debriefDelay = 3000;
+{
+  const w = await play6('03-medium', { watch: true, overlayShot: true, wait: 1000 });
+  rec('  reveal watcher: ' + JSON.stringify(w));
+  const ov = w.overlay;
+  assert(ov && ov.x <= 0 && ov.y <= 0 && ov.w >= ov.vw && ov.h >= ov.vh && ov.status && ov.lineHidden === 'true' && w.lines.length >= 2,
+    `R1. analysing overlay covers the viewport, announces only the main line, rotating line changed ${JSON.stringify({ ov, lines: w.lines })}`);
+  const a = Number(w.at300), b = Number(w.at1400);
+  assert(Number(w.first) >= 0 && Number(w.first) < 74 && a > 0 && a < 74 && b === 74, `R2. dial counts up: first frame ${w.first}, ~300ms reads ${w.at300} (0 < n < 74), 1.4s reads ${w.at1400} (74)`);
+  assert(w.strategyOpacityAtFirst !== '1' && w.strategyAt >= 1200 && w.takeawayAt > w.strategyAt,
+    `R3. strategy line reaches opacity 1 after the count (${w.strategyAt}ms), takeaway after it (${w.takeawayAt}ms)`);
+}
+debriefDelay = 1500;
 {
   const r = await inFirstViewport(DEBRIEF_AI_LINE);
   const below = await page.evaluate((t) => {
@@ -430,7 +484,34 @@ await tas.nth(2).fill('Open at $11K anchored to the extra scope they added.');
 await check('prep screen filled'); await shot('04b-prep-filled');
 await page.getByRole('button', { name: 'Start Negotiation' }).click(); await page.waitForTimeout(700);
 rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
-await play6('04-prep');
+await play6('04-prep', { wait: 0 });
+{
+  // R6. A download taken mid-reveal must capture the final state: same PNG as one taken afterwards.
+  await page.waitForSelector('[data-testid="debrief-dial"] svg text', { timeout: 6000 });
+  const midText = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
+  const grab = async () => {
+    const p = page.waitForEvent('download', { timeout: 20000 });
+    await page.getByRole('button', { name: 'Download', exact: true }).click();
+    const d = await p; const f = `${OUT}/capture-${Date.now()}.png`; await d.saveAs(f); return fs.readFileSync(f);
+  };
+  const mid = await grab();
+  await page.waitForTimeout(3000);
+  const fin = await grab();
+  // Pixel compare in a scratch page: allow only rasteriser noise (channel delta <= 8 on < 0.1% of pixels).
+  const scratch = await ctx.newPage();
+  const diff = await scratch.evaluate(async ([a, b]) => {
+    const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; });
+    const [ia, ib] = await Promise.all([a, b].map(load));
+    if (ia.width !== ib.width || ia.height !== ib.height) return { sizeMismatch: true };
+    const px = i => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, i.width, i.height).data; };
+    const A = px(ia), B = px(ib); let n = 0, maxd = 0;
+    for (let k = 0; k < A.length; k += 4) { const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); if (d > 0) { n++; maxd = Math.max(maxd, d); } }
+    return { n, maxd, ratio: n / (A.length / 4) };
+  }, [mid, fin].map(buf => 'data:image/png;base64,' + buf.toString('base64')));
+  await scratch.close();
+  assert(Number(midText) < 74 && !diff.sizeMismatch && diff.maxd <= 8 && diff.ratio < 0.001,
+    `R6. download mid-reveal (dial read ${midText}) matches the final capture ${JSON.stringify(diff)}`);
+}
 rec('  plan adherence visible: ' + await page.getByText(/drifted past your walk-away/).isVisible().catch(() => false));
 {
   const arrow = await page.getByText('↗', { exact: true }).count();
@@ -448,10 +529,32 @@ await page.getByRole('button', { name: 'Hard', exact: true }).click(); await pag
 rec('  hard description: ' + await page.getByText(/Expect one surprise\./).isVisible());
 await setPlanFirst(false);
 await startBtn().click(); await page.waitForTimeout(700);
-await play6('05-hard');
+await page.emulateMedia({ reducedMotion: 'reduce' });
+{
+  const w = await play6('05-hard', { watch: true });
+  assert(w.first === '74' && w.strategyOpacityAtFirst === '1' && w.takeawayAt === 0,
+    `R4. reduced motion: dial shows 74 and the reveal is complete on first render ${JSON.stringify({ first: w.first, strategy: w.strategyOpacityAtFirst, takeawayAt: w.takeawayAt })}`);
+}
+await page.emulateMedia({ reducedMotion: 'no-preference' });
 const cb = await page.getByText(/Curveball:/).count();
 rec('  curveball badge rendered: ' + (cb > 0));
 await check('debrief (hard + curveball)'); await shot('05-debrief-hard');
+await reset();
+
+// ── Debrief failure ──
+rec('── 5b. Debrief failure does not leave the overlay stuck ──');
+failDebrief = true; turnIdx = 0;
+await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(250);
+await startBtn().click(); await page.waitForTimeout(700);
+{
+  const w = await play6('05b-fail', { watch: true });
+  const overlayNow = await page.locator('[data-testid="analyzing-overlay"]').count();
+  const errVisible = await page.getByTestId('debrief-error').isVisible().catch(() => false);
+  assert(w.overlay && w.overlayGoneAt !== null && overlayNow === 0 && errVisible,
+    `R5. failed debrief: overlay closes (${w.overlayGoneAt}ms) and the error shows (${JSON.stringify(w.error)})`);
+  await check('debrief failure'); await shot('05b-debrief-failure');
+}
+failDebrief = false;
 await reset();
 
 // ── Drill ──

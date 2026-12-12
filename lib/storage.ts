@@ -174,3 +174,278 @@ export function clearDrillResults(): void {
     // Fail silently
   }
 }
+
+// ── Export / Import ──
+//
+// Export writes both histories to a JSON file. Import validates every entry, rebuilds it from
+// known fields only (wrong-typed nested fields fall back to safe defaults, unknown keys are
+// dropped), merges by id with what is already stored, and enforces the same caps as saving.
+// Imported data stays in localStorage and is only ever rendered as React text.
+
+export const HISTORY_EXPORT_VERSION = 1;
+export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+export const IMPORT_NOT_EXPORT_MESSAGE = "That file isn't a TableStakes export.";
+export const IMPORT_TOO_LARGE_MESSAGE = "That file is too large to import. The limit is 2MB.";
+export const IMPORT_SAVE_FAILED_MESSAGE = "Couldn't save the import. Storage is full or unavailable.";
+
+export interface HistoryExport {
+  version: typeof HISTORY_EXPORT_VERSION;
+  exportedAt: string;
+  sessions: SessionResult[];
+  drills: DrillResult[];
+}
+
+export type ImportResult =
+  | { ok: true; sessions: number; drills: number; skipped: number }
+  | { ok: false; error: string };
+
+const DIFFICULTY_VALUES: readonly Difficulty[] = ["easy", "medium", "hard"];
+const DRILL_TYPE_VALUES: readonly DrillResult["type"][] = [
+  "anchoring",
+  "countering",
+  "walking-away",
+  "reframing",
+];
+
+type Obj = Record<string, unknown>;
+
+function isObj(value: unknown): value is Obj {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function str(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function isScore(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function strArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+function objArray(value: unknown): Obj[] {
+  return Array.isArray(value) ? value.filter(isObj) : [];
+}
+
+/** Rebuild a session from untrusted input, or null if a required field is missing or invalid. */
+export function sanitizeSession(raw: unknown): SessionResult | null {
+  if (!isObj(raw)) return null;
+  const { id, timestamp, score, turns } = raw;
+  if (typeof id !== "string" || !id) return null;
+  if (typeof timestamp !== "string" || Number.isNaN(Date.parse(timestamp))) return null;
+  if (!isScore(score)) return null;
+  if (!Array.isArray(turns)) return null;
+
+  const scenario = isObj(raw.scenario) ? raw.scenario : {};
+  const strategy = isObj(raw.strategy) ? raw.strategy : {};
+  const debrief = isObj(raw.debrief) ? raw.debrief : {};
+
+  const result: SessionResult = {
+    id,
+    timestamp,
+    scenario: {
+      title: str(scenario.title, "Untitled scenario"),
+      description: str(scenario.description),
+      isCustom: scenario.isCustom === true,
+    },
+    strategy: {
+      id: str(strategy.id, "unknown"),
+      name: str(strategy.name, "Unknown"),
+    },
+    score,
+    momentum: Array.isArray(raw.momentum)
+      ? raw.momentum.filter((m): m is number => typeof m === "number" && Number.isFinite(m))
+      : [],
+    turns: objArray(turns).map((t, i) => ({
+      turnNumber: num(t.turnNumber, i + 1),
+      userMessage: str(t.userMessage),
+      aiResponse: str(t.aiResponse),
+      momentum: num(t.momentum, 50),
+    })),
+    debrief: {
+      summary: str(debrief.summary),
+      annotations: objArray(debrief.annotations)
+        .filter((a) => typeof a.text === "string")
+        .map((a, i) => ({ turnNumber: num(a.turnNumber, i + 1), text: a.text as string })),
+      tacticsUsed: strArray(debrief.tacticsUsed),
+      missedOpportunities: strArray(debrief.missedOpportunities),
+      languageFlags: objArray(debrief.languageFlags).map((f) => ({
+        type: str(f.type) as LanguageFlag["type"],
+        label: str(f.label),
+        detail: str(f.detail),
+        turnNumber: num(f.turnNumber),
+      })),
+      keyTakeaway: str(debrief.keyTakeaway),
+    },
+  };
+
+  if (DIFFICULTY_VALUES.includes(raw.difficulty as Difficulty)) {
+    result.difficulty = raw.difficulty as Difficulty;
+  }
+  if (isObj(raw.prepPlan)) {
+    result.prepPlan = {
+      batna: str(raw.prepPlan.batna),
+      walkAway: str(raw.prepPlan.walkAway),
+      openingStrategy: str(raw.prepPlan.openingStrategy),
+    };
+  }
+  if (isObj(raw.planAdherence) && isScore(raw.planAdherence.score)) {
+    result.planAdherence = {
+      score: raw.planAdherence.score,
+      assessment: str(raw.planAdherence.assessment),
+      stuckTo: strArray(raw.planAdherence.stuckTo),
+      deviations: strArray(raw.planAdherence.deviations),
+    };
+  }
+  if (typeof raw.curveballLabel === "string" && raw.curveballLabel) {
+    result.curveballLabel = raw.curveballLabel;
+  }
+  if (typeof raw.curveballTurn === "number" && Number.isFinite(raw.curveballTurn)) {
+    result.curveballTurn = raw.curveballTurn;
+  }
+  return result;
+}
+
+/** Rebuild a drill result from untrusted input, or null if a required field is missing or invalid. */
+export function sanitizeDrill(raw: unknown): DrillResult | null {
+  if (!isObj(raw)) return null;
+  const { id, type, score, timestamp } = raw;
+  if (typeof id !== "string" || !id) return null;
+  if (!DRILL_TYPE_VALUES.includes(type as DrillResult["type"])) return null;
+  if (!isScore(score)) return null;
+  // Needed to sort and to render the relative date
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return null;
+  return {
+    id,
+    timestamp,
+    type: type as DrillResult["type"],
+    scenarioId: str(raw.scenarioId),
+    scenarioTitle: str(raw.scenarioTitle),
+    userResponse: str(raw.userResponse),
+    score,
+    verdict: str(raw.verdict),
+    whatWorked: strArray(raw.whatWorked),
+    whatToImprove: strArray(raw.whatToImprove),
+  };
+}
+
+export function buildHistoryExport(now: Date = new Date()): HistoryExport {
+  return {
+    version: HISTORY_EXPORT_VERSION,
+    exportedAt: now.toISOString(),
+    sessions: getSessions(),
+    drills: getDrillResults(),
+  };
+}
+
+/** tablestakes-history-YYYY-MM-DD.json, using the local date. */
+export function exportFilename(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `tablestakes-history-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.json`;
+}
+
+/** Download both histories as a JSON file. Browser only. */
+export function exportHistory(): void {
+  if (typeof document === "undefined") return;
+  const now = new Date();
+  const blob = new Blob([JSON.stringify(buildHistoryExport(now), null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = exportFilename(now);
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function sessionTime(s: SessionResult): number {
+  const t = Date.parse(s?.timestamp);
+  return Number.isNaN(t) ? -Infinity : t;
+}
+
+function drillTime(d: DrillResult): number {
+  return typeof d?.timestamp === "number" && Number.isFinite(d.timestamp) ? d.timestamp : -Infinity;
+}
+
+/**
+ * Merge new valid entries into existing ones: existing ids win, duplicates within the file
+ * count once, newest first, capped. Returns the merged list and how many new entries survived.
+ */
+function mergeById<T extends { id: string }>(
+  existing: T[],
+  incoming: unknown[],
+  sanitize: (raw: unknown) => T | null,
+  time: (item: T) => number,
+  cap: number
+): { merged: T[]; added: number } {
+  const seen = new Set(existing.map((item) => item?.id));
+  const fresh: T[] = [];
+  for (const raw of incoming) {
+    const item = sanitize(raw);
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    fresh.push(item);
+  }
+  const merged = [...existing, ...fresh].sort((a, b) => time(b) - time(a)).slice(0, cap);
+  const kept = new Set(merged);
+  return { merged, added: fresh.filter((item) => kept.has(item)).length };
+}
+
+/** Validate and merge an export file's text into stored history. */
+export function importHistory(text: string): ImportResult {
+  if (text.length > MAX_IMPORT_BYTES) return { ok: false, error: IMPORT_TOO_LARGE_MESSAGE };
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { ok: false, error: IMPORT_NOT_EXPORT_MESSAGE };
+  }
+  if (
+    !isObj(data) ||
+    data.version !== HISTORY_EXPORT_VERSION ||
+    !Array.isArray(data.sessions) ||
+    !Array.isArray(data.drills)
+  ) {
+    return { ok: false, error: IMPORT_NOT_EXPORT_MESSAGE };
+  }
+  if (!isStorageAvailable()) return { ok: false, error: IMPORT_SAVE_FAILED_MESSAGE };
+
+  const sessions = mergeById(getSessions(), data.sessions, sanitizeSession, sessionTime, MAX_SESSIONS);
+  const drills = mergeById(getDrillResults(), data.drills, sanitizeDrill, drillTime, MAX_DRILLS);
+
+  // Write both or neither
+  const previousSessions = localStorage.getItem(STORAGE_KEY);
+  const previousDrills = localStorage.getItem(DRILL_STORAGE_KEY);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.merged));
+    localStorage.setItem(DRILL_STORAGE_KEY, JSON.stringify(drills.merged));
+  } catch {
+    try {
+      if (previousSessions === null) localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, previousSessions);
+      if (previousDrills === null) localStorage.removeItem(DRILL_STORAGE_KEY);
+      else localStorage.setItem(DRILL_STORAGE_KEY, previousDrills);
+    } catch {
+      // Nothing more to do
+    }
+    return { ok: false, error: IMPORT_SAVE_FAILED_MESSAGE };
+  }
+
+  const total = data.sessions.length + data.drills.length;
+  return {
+    ok: true,
+    sessions: sessions.added,
+    drills: drills.added,
+    skipped: total - sessions.added - drills.added,
+  };
+}

@@ -4,7 +4,11 @@
  * NEGOTIATOR — plays the opponent in the negotiation
  * MOMENTUM  — independent evaluator, scores each exchange
  * DEBRIEF   — post-game analyst, scores and annotates the full negotiation
+ *
+ * Server-only: prompt text never reaches the client bundle.
  */
+// Build error if a client component imports this module (Next aliases "server-only" itself).
+import "server-only";
 
 export function buildNegotiatorPrompt(
   scenario: string,

@@ -19,6 +19,7 @@
 import { DIFFICULTIES, type Difficulty } from "./difficulty";
 import { SCENARIOS } from "./scenarios";
 import { STRATEGIES } from "./strategies";
+import { TOTAL_TURNS } from "./config";
 
 export interface CardData {
   score: number;
@@ -39,7 +40,7 @@ export const CARD_KEYS = ["s", "st", "d", "sc", "m", "cb", "g"] as const;
 const REQUIRED_KEYS = ["s", "st", "d", "sc", "m", "cb"] as const;
 /** Longest legitimate value is m = "100,100,100,100,100,100" (23 chars). */
 export const CARD_MAX_VALUE_LENGTH = 32;
-export const CARD_MOMENTUM_POINTS = 6;
+export const CARD_MOMENTUM_POINTS = TOTAL_TURNS;
 
 const STRATEGY_IDS = STRATEGIES.map((s) => s.id);
 const DIFFICULTY_IDS = DIFFICULTIES.map((d) => d.id);

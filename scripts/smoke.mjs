@@ -75,13 +75,18 @@ page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500;
 // Stubbed failures: queues of HTTP statuses consumed per request (debrief, or turn N). Empty = 200.
 let debriefStatuses = [], turnStatuses = {}, expectStubFailures = false, sentByTurn = {}, momentumByTurn = {}, turnBodies = [];
+// Every request body the page sent, to check that no dropped field (totalTurns, strategyLabel, strategyDescription) comes back
+const allApiBodies = [];
+// The real route resolves the label from strategyId; the client no longer sends it
+const STRATEGY_LABELS = { hardball: 'Hardball', collaborative: 'Collaborative', evasive: 'Evasive', emotional: 'Emotional' };
 const LIMIT_TEXT = 'Daily session limit reached. Try again tomorrow.';
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
+  allApiBodies.push(b);
   if (b.type === 'turn') {
     lastTurnBody = b;
     const forced = (turnStatuses[b.turnNumber] || []).shift();
-    apiCalls.push(`turn ${b.turnNumber}/${b.totalTurns} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballId || '-'}${forced ? ' -> ' + forced : ''}`);
+    apiCalls.push(`turn ${b.turnNumber} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballId || '-'}${forced ? ' -> ' + forced : ''}`);
     if (forced === 429) return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: LIMIT_TEXT }) });
     if (forced) return route.fulfill({ status: forced, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     const i = Math.min(turnIdx++, turnReplies.length - 1);
@@ -96,7 +101,7 @@ await page.route('**/api/negotiate', async route => {
     await new Promise(r => setTimeout(r, debriefDelay));
     if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     // Echo the strategy actually played, as the real route does
-    const payload = { ...(usePrepDebrief ? debriefWithPrep : debriefPayload), strategy: b.strategyId, strategyLabel: b.strategyLabel };
+    const payload = { ...(usePrepDebrief ? debriefWithPrep : debriefPayload), strategy: b.strategyId, strategyLabel: STRATEGY_LABELS[b.strategyId] ?? b.strategyId };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
   }
   if (b.type === 'drill') {
@@ -782,7 +787,6 @@ rec('  drills saved: ' + await page.evaluate(() => JSON.parse(localStorage.getIt
 // ── GUESS-1: guess the opponent's strategy before the reveal ──
 rec('── 9. Guess the strategy (GUESS-1) ──');
 await reset();
-const STRATEGY_LABELS = { hardball: 'Hardball', collaborative: 'Collaborative', evasive: 'Evasive', emotional: 'Emotional' };
 await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
 await page.getByRole('button', { name: /^Random/ }).click(); await page.waitForTimeout(150);
 await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(150);
@@ -976,9 +980,9 @@ await setPlanFirst(false);
   await sendText(6); await page.waitForTimeout(3500);
   const payloadOk = turnBodies.length === 6 && turnBodies.every(b => {
     const keys = Object.keys(b).sort().join(',');
-    return (keys === 'difficulty,messages,scenario,strategyId,totalTurns,turnNumber,type' || keys === 'curveballId,difficulty,messages,scenario,strategyId,totalTurns,turnNumber,type') && !JSON.stringify(b).includes('Engineering manager');
+    return (keys === 'difficulty,messages,scenario,strategyId,turnNumber,type' || keys === 'curveballId,difficulty,messages,scenario,strategyId,turnNumber,type') && !JSON.stringify(b).includes('Engineering manager');
   });
-  assert(payloadOk, `C9. turn payloads unchanged: same keys as before, no counterpart role ${JSON.stringify(Object.keys(turnBodies[0] || {}))}`);
+  assert(payloadOk, `C9. turn payloads carry only the fields the route reads (no totalTurns), no counterpart role ${JSON.stringify(Object.keys(turnBodies[0] || {}))}`);
   assert(await page.locator('[data-testid="debrief-dial"]').count() === 1, 'C10. the game still reaches the debrief');
   momentumByTurn = {};
   await reset();
@@ -1201,6 +1205,11 @@ rec('── 375px overflow failures: ' + (overflows.length ? overflows.join('; '
 assert(overflows.length === 0, 'no horizontal overflow at 375px (scrollWidth <= 375)');
 assert(smallTargets.length === 0, `A4. every non-decorative button >= 44x44 on every checked screen ${JSON.stringify([...new Set(smallTargets)].slice(0, 15))}`);
 assert(consoleErrors.length === 0, '0 console errors');
+{
+  const debriefs = allApiBodies.filter(b => b.type === 'debrief');
+  const stale = allApiBodies.filter(b => 'totalTurns' in b || 'strategyLabel' in b || 'strategyDescription' in b).length;
+  assert(debriefs.length > 0 && stale === 0, `P1. no request carries totalTurns, strategyLabel or strategyDescription (${allApiBodies.length} bodies, ${debriefs.length} debriefs, ${stale} stale)`);
+}
 rec('── Assertions: ' + (failures.length ? failures.length + ' FAILED' : 'all passed') + ' ──');
 fs.writeFileSync(OUT + '/run.log', log.join('\n'));
 if (failures.length) process.exit(1);

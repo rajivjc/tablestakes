@@ -40,7 +40,7 @@ const PROMPT_DESIGN: Item[] = [
   {
     term: "Strategy is a behaviour, not a label",
     detail:
-      "Each of the four opponents (Hardball, Collaborative, Evasive, Emotional) is a short list of behavioural rules plus a hidden floor it will not reveal. The negotiator is told how to act, not what to call itself. Pick Random and the strategy is only named in the debrief.",
+      "Each of the four opponents (Hardball, Collaborative, Evasive, Emotional) is a short list of behavioural rules, most with a hidden floor or goal it will not reveal. The negotiator is told how to act, not what to call itself. Pick Random and the strategy is only named in the debrief.",
   },
   {
     term: "Difficulty is a separate dial",
@@ -88,9 +88,9 @@ const PROMPT_DESIGN: Item[] = [
       "If you fill in the prep screen (BATNA, walk-away point, opening strategy), the debrief adds a plan adherence score. It is told to separate a smart pivot from a weak capitulation, so abandoning a plan is not automatically a mark down.",
   },
   {
-    term: "Prompt text stays on the server",
+    term: "Prompt content is resolved on the server",
     detail:
-      "The opponent's behavioural rules, the difficulty modifiers and the drill scenarios never travel from the browser. It sends an id and the server looks the text up. A curveball is only used if it matches one of the six known events exactly.",
+      "The opponent's behavioural rules, the difficulty modifiers and the drill scenarios are picked by id and looked up on the server, so the request cannot rewrite them. A curveball is only used if it matches one of the six known events exactly.",
   },
 ];
 
@@ -117,7 +117,7 @@ const SAFETY: Item[] = [
   {
     term: "Rate limits",
     detail:
-      "15 games and 100 requests per IP per day, 500 games per day across everyone. Counters live in server memory and reset on a cold start.",
+      "15 games and 100 requests per IP per day, 500 games per day across everyone.",
   },
   {
     term: "Size limits",
@@ -148,7 +148,7 @@ const PRIVACY: string[] = [
 
 function SectionLabel({ index, children }: { index: string; children: React.ReactNode }) {
   return (
-    <h2 className="flex items-baseline gap-2 text-xs font-mono text-muted tracking-wider uppercase">
+    <h2 className="flex items-baseline gap-2 text-xs font-mono text-gray-400 tracking-wider uppercase">
       <span className="text-accent">{index}</span>
       {children}
     </h2>
@@ -226,7 +226,7 @@ export default function AboutPage() {
                   className="bg-surface-raised border border-subtle rounded-lg px-3 py-3"
                 >
                   <div className="font-display text-3xl text-accent leading-none">{s.value}</div>
-                  <div className="mt-1.5 text-[10px] font-mono text-muted tracking-wider uppercase">
+                  <div className="mt-1.5 text-[11px] font-mono text-gray-400 tracking-wider uppercase">
                     {s.label}
                   </div>
                 </div>

@@ -658,9 +658,9 @@ export default function Home() {
                 </p>
                 <Link
                   href="/about"
-                  className="inline-block text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
+                  className="inline-block py-1 text-xs font-mono text-gray-400 hover:text-accent transition-colors tracking-wide uppercase underline decoration-subtle underline-offset-4"
                 >
-                  How it&apos;s built
+                  How it&apos;s built &rarr;
                 </Link>
               </div>
             </details>

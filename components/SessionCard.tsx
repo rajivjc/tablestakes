@@ -48,26 +48,28 @@ export default function SessionCard({ session }: SessionCardProps) {
           {session.score}
         </span>
 
-        {/* Info */}
+        {/* Info: strategy · difficulty · date, then the takeaway on one clamped line */}
         <div className="flex-1 min-w-0">
-          <p className="text-sm text-gray-200 truncate">
-            {session.scenario.title}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-subtle/50 text-muted">
-              {session.strategy.name}
-            </span>
+          <p className="text-sm text-gray-200 truncate" data-testid="session-primary">
+            {session.strategy.name}
             {session.difficulty && (
-              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                session.difficulty === "easy"
-                  ? "bg-emerald-400/15 text-emerald-400"
-                  : session.difficulty === "hard"
-                    ? "bg-red-400/15 text-red-400"
-                    : "bg-amber-400/15 text-amber-400"
-              }`}>
+              <>
+                {" · "}
                 {session.difficulty === "easy" ? "Easy" : session.difficulty === "hard" ? "Hard" : "Medium"}
-              </span>
+              </>
             )}
+            {" · "}
+            {formatRelativeDate(session.timestamp)}
+          </p>
+          {session.debrief.keyTakeaway && (
+            <p className="text-xs text-gray-400 line-clamp-1 break-words mt-0.5" data-testid="session-takeaway">
+              {session.debrief.keyTakeaway}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-subtle/50 text-muted max-w-full truncate">
+              {session.scenario.title}
+            </span>
             {session.strategyGuess && (
               <span
                 data-testid="guess-tag"
@@ -83,9 +85,6 @@ export default function SessionCard({ session }: SessionCardProps) {
                 {session.curveballLabel}
               </span>
             )}
-            <span className="text-[10px] text-muted">
-              {formatRelativeDate(session.timestamp)}
-            </span>
           </div>
         </div>
 

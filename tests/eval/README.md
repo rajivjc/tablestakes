@@ -75,6 +75,13 @@ numbers to compare prompt changes, have the fixtures (and ideally real, consente
 ranked independently by people with negotiation-coaching experience, and replace `expectedRank`
 with their consensus.
 
-**Live run:** no live run of the scorecard grader yet. The earlier live run (temperature 0, old
-single-number grader) measured that grader, not this one; run this harness live once and record
-the result before quoting any consistency figure.
+**Live run (12 December 2026):** 14 fixtures × 20 runs = 280 calls at temperature 0, the
+Personal-mode prompt (the harness default) on main after row 49. Row 50 has since changed one
+context-only line ("approach" became "profile"); the rubric and rules are unchanged. Modal-level agreement 100% for every competency,
+overall SD 0 on every fixture, Spearman rho 0.837, 0% weak-over-strong inversions, 3 of 4
+minimal pairs moved the targeted competency (positions-worse did not), verbatim quotes
+2,060/2,060, 0 parse failures. Strong fixtures separate cleanly; mediocre and weak overlap. The
+published summary is on `/about` ("How the judge is tested"); open follow-ups are in
+`docs/STATUS.md` §5 #46, #47 and #49. Re-run after any change to the debrief prompt or rubric:
+`tests/debriefPrompt.test.ts` pins the Personal prompt's hash so such a change cannot slip in
+unnoticed.

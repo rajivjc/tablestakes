@@ -104,7 +104,7 @@ describe("lib/prompts is server-only", () => {
 });
 
 describe("rubric anchors are server-only", () => {
-  it("lib/server/rubric imports server-only and is imported only by the prompts", () => {
+  it("lib/server/rubric imports server-only and is imported only by the prompts and the /about server page", () => {
     expect(fs.readFileSync(path.join(ROOT, "lib/server/rubric.ts"), "utf8")).toMatch(/^import "server-only";$/m);
     // Resolve each specifier, since lib/rubric (client-safe) shares the file name
     const target = path.join(ROOT, "lib/server/rubric");
@@ -117,7 +117,9 @@ describe("rubric anchors are server-only", () => {
         )
       )
       .map(rel);
-    expect(importers).toEqual(["lib/prompts.ts"]);
+    expect(importers.sort()).toEqual(["app/about/page.tsx", "lib/prompts.ts"]);
+    // /about publishes the rubric as static HTML: it must stay a server component
+    expect(fs.readFileSync(path.join(ROOT, "app/about/page.tsx"), "utf8")).not.toMatch(/^["']use client["']/m);
   });
 
   it("the client-safe lib/rubric holds labels only, no anchor text", () => {

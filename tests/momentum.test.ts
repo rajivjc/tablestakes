@@ -105,6 +105,36 @@ describe("cleanStanceReason", () => {
     expect(cleanStanceReason(raw)).toBeNull();
   });
 
+  it.each([
+    ["a lone hyphen", "-"],
+    ["a lone em dash", "\u2014"],
+    ["dashes and spaces", " \u2013 \u2014 "],
+    ["an ellipsis", "..."],
+    ["a lone ellipsis character", "\u2026"],
+    ["a bullet", "\u2022"],
+    ["empty quotes", '""'],
+  ])("returns null for %s, so the meter shows no stray mark", (_label, raw) => {
+    expect(cleanStanceReason(raw)).toBeNull();
+  });
+
+  it("drops a leading dash or bullet and wrapping double quotes", () => {
+    expect(cleanStanceReason("- Client asked for proof.")).toBe("Client asked for proof.");
+    expect(cleanStanceReason("\u2014 Client asked for proof.")).toBe("Client asked for proof.");
+    expect(cleanStanceReason("\u2022 Client asked for proof.")).toBe("Client asked for proof.");
+    expect(cleanStanceReason('"Client asked for proof."')).toBe("Client asked for proof.");
+    expect(cleanStanceReason("\u201CClient asked for proof.\u201D")).toBe("Client asked for proof.");
+    // An apostrophe at the end is part of the words, not a wrapping quote
+    expect(cleanStanceReason("You matched the clients\u2019")).toBe("You matched the clients\u2019");
+    expect(cleanStanceReason("Price moved 5%.")).toBe("Price moved 5%.");
+  });
+
+  it("keeps quotes that do not wrap the whole reason", () => {
+    expect(cleanStanceReason('"Budget" worries outweigh "value"')).toBe('"Budget" worries outweigh "value"');
+    expect(cleanStanceReason("“Budget” worries outweigh “value”")).toBe(
+      "“Budget” worries outweigh “value”"
+    );
+  });
+
   it("caps a very long single run of text", () => {
     expect(cleanStanceReason("x".repeat(500))!.length).toBeLessThanOrEqual(120);
   });

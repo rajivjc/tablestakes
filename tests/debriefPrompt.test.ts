@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { buildDebriefPrompt } from "@/lib/prompts";
 import { MAX_TOKENS } from "@/lib/server/model";
 import { debriefRequestBody, formatDebriefTranscript, userMessagesOf } from "@/lib/server/debrief";
@@ -109,5 +110,60 @@ describe("buildDebriefPrompt and the request body", () => {
     expect(body.max_tokens).toBe(MAX_TOKENS.debrief);
     expect(body.messages[0].content).toContain("User (Turn 2): It sounds like onboarding time");
     expect(userMessagesOf(MESSAGES)).toEqual(USER_TURNS);
+  });
+});
+
+describe("debrief wording by mode", () => {
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+  const plan = { batna: "B", walkAway: "W", openingStrategy: "" };
+
+  it("Personal mode is unchanged since the live eval's follow-up (row 50)", () => {
+    // The 12 December live run measured the Personal prompt as it stood after row 49. It differs
+    // from this pin only by approach -> profile in the context-only line (row 50). Any further
+    // change to the Personal prompt moves away from the measured wording: re-run the eval first.
+    expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false))).toBe(
+      "40b4aec073676d7fbf46757b6f5d580f23ccc0c97c1330ea0c30fdf8980e859d"
+    );
+    expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", true, plan, "Budget Cut", "personal"))).toBe(
+      "af900516bf3b2d2607b76b0d0e167ea7ba77e0a0d3bb8c52f9f986697aa3765b"
+    );
+    expect(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, "personal")).toBe(
+      buildDebriefPrompt("Scn", "Hardball", "Pushes.", false)
+    );
+  });
+
+  it("Client conversations call the other side the client everywhere the grader writes", () => {
+    const client = buildDebriefPrompt("Renewal.", "Budget-pressured", "Has a hard ceiling.", false, undefined, undefined, "client");
+    expect(client).toContain('The client was played with the "Budget-pressured" profile: Has a hard ceiling.');
+    expect(client).toContain('Never quote "Client" lines.');
+    expect(client).toContain(
+      'Call them "the client" in everything you write (why, better, nextTime, languageFlags, annotations). Never "the opponent", "the counterpart" or "the other party".'
+    );
+    expect(client).not.toContain("Opponent");
+    expect(client).not.toContain("The other side was played");
+    // The rubric and the evidence rules are the same in both modes
+    const personal = buildDebriefPrompt("Renewal.", "Budget-pressured", "Has a hard ceiling.", false);
+    const rubric = (p: string) => p.slice(p.indexOf("<rubric>"), p.indexOf("</rubric>"));
+    expect(rubric(client)).toBe(rubric(personal));
+  });
+
+  it("the client wording rule names planAdherence only when there is a plan", () => {
+    const withPlan = buildDebriefPrompt("Renewal.", "X", "Y", false, plan, undefined, "client");
+    expect(withPlan).toContain("annotations, planAdherence). Never");
+    const blankPlan = buildDebriefPrompt("Renewal.", "X", "Y", false, { batna: " ", walkAway: "", openingStrategy: "" }, undefined, "client");
+    expect(blankPlan).not.toContain("planAdherence");
+  });
+
+  it("the transcript and the request wrapper follow the mode", () => {
+    expect(formatDebriefTranscript(MESSAGES)).toMatch(/^User \(Turn 1\): .+\n\nOpponent \(Turn 1\): /);
+    expect(formatDebriefTranscript(MESSAGES, "personal")).toBe(formatDebriefTranscript(MESSAGES));
+    const clientText = formatDebriefTranscript(MESSAGES, "client");
+    expect(clientText).toMatch(/^User \(Turn 1\): .+\n\nClient \(Turn 1\): /);
+    expect(clientText).not.toContain("Opponent");
+    const body = debriefRequestBody("sys", clientText, "client");
+    expect(body.messages[0].content).toMatch(/^<conversation_transcript>\n[\s\S]+\n<\/conversation_transcript>\n\nProvide your analysis/);
+    expect(debriefRequestBody("sys", "t").messages[0].content).toBe(
+      "<negotiation_transcript>\nt\n</negotiation_transcript>\n\nProvide your analysis as a JSON object."
+    );
   });
 });

@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { COMPETENCIES, LEVEL_LABELS, MIN_OBSERVED_FOR_SCORE } from "@/lib/rubric";
+// The rubric's written anchors (server-only prompt material); this page is a server component
+import { RUBRIC_ANCHORS } from "@/lib/server/rubric";
 
 export const metadata: Metadata = {
   title: "About — TableStakes",
   description:
-    "How TableStakes works: one API route, two parallel Claude Haiku calls per turn, an independent momentum evaluator, server-side prompt resolution, and history that never leaves your browser.",
+    "How TableStakes works: how the assessment works and how the judge is tested, one API route, two parallel Claude Haiku calls per turn, an independent stance observer, server-side prompt resolution, and history that never leaves your browser.",
 };
 
 type Item = { term: string; detail: string };
@@ -63,11 +66,6 @@ const PROMPT_DESIGN: Item[] = [
       "On Hard, one of six events (budget cut, competing offer, deadline moved up, scope change, stakeholder objection, market shift) lands on turn 3 or 4. The opponent is told to weave it in without announcing it. The debrief is told which one it was, as context for its notes.",
   },
   {
-    term: "Momentum is not self-graded",
-    detail:
-      "The opponent never scores its own performance. A second call with its own prompt reads the same transcript as a neutral analyst and returns a number from 0 to 100 with a reason of at most 12 words, shown under the meter. In Personal mode the number is the balance of power. In Client conversations it is the client's stance, from Resistant to Receptive, with no winner or loser.",
-  },
-  {
     term: "Role assignment is explicit",
     detail:
       "Scenarios are written from your side. The negotiator is told to play the other party and given examples, so a raise request gets a manager, not a second employee.",
@@ -81,16 +79,6 @@ const PROMPT_DESIGN: Item[] = [
     term: "JSON only, parsed defensively",
     detail:
       "Every call is asked for a single JSON object. The parser strips code fences, retries on the first object it can find, clamps scores to 0–100 and defaults missing lists to empty. An unreadable momentum score falls back to 50. An unreadable debrief or drill grade returns an honest error instead of a made-up score.",
-  },
-  {
-    term: "Every rating cites your words",
-    detail:
-      "The debrief rates six competencies (discovery, listening, value framing, objections, positions and concessions, closing) from 0 not observed to 3 strong, against written anchors, at temperature 0. Each rating of 1 or more must quote what you wrote. The server checks every quote against your message for that turn, character for character apart from spacing, in whole words and at least two words long unless it is your entire message; a quote it cannot find is dropped, and a rating left without one becomes not observed. A suggested rewrite is kept only if the line it rewrites is really yours.",
-  },
-  {
-    term: "The overall score is arithmetic",
-    detail:
-      "The model gives no number. The overall is the mean of the observed levels, scaled to 100, with equal weights, shown with how many of the six were observed. With fewer than two observed there is no overall score. Difficulty is not in the grader's prompt and is shown beside the score as a label. It is practice feedback, not a performance rating.",
   },
   {
     term: "Short by design",
@@ -112,6 +100,74 @@ const PROMPT_DESIGN: Item[] = [
     detail:
       "The opponent's behavioural rules, the client packs' briefs, the difficulty modifiers and the drill scenarios are picked by id and looked up on the server, so the request cannot rewrite them. A curveball is only used if it matches one of the six known events exactly.",
   },
+];
+
+/** The three model roles. None of them grades its own work. */
+const ROLES: Item[] = [
+  {
+    term: "The client",
+    detail:
+      "Plays the other side in character, from a brief you cannot see (in Personal mode, the opponent, from a strategy). It replies and nothing else: it never scores you or itself.",
+  },
+  {
+    term: "The stance observer",
+    detail:
+      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter. In Personal mode it reads the balance of power instead. It is a guide during the conversation and is not part of the score.",
+  },
+  {
+    term: "The judge",
+    detail:
+      "One call after the sixth exchange, at temperature 0. It reads the whole transcript and rates your side only, against the written rubric below. It is not told the difficulty, and it gives no overall number.",
+  },
+];
+
+/** Level 0 is not a rating of what you did: six exchanges cannot show everything. */
+const LEVEL_NOTES: Record<0 | 1 | 2 | 3, string> = {
+  0: "No evidence either way. Not a failure, and left out of the overall.",
+  1: "The competency shows, and goes wrong or stays thin.",
+  2: "The basic behaviour, done plainly.",
+  3: "The full behaviour the description sets out.",
+};
+
+const EVIDENCE: Item[] = [
+  {
+    term: "Every rating cites your words",
+    detail:
+      "Each rating of 1 or more must quote what you wrote, with the turn. The server checks every quote against your message for that turn: character for character apart from spacing and curly versus straight quotes and dashes, in whole words, and at least two words long unless it is your entire message. A quote it cannot find is dropped, and a rating left without one becomes not observed. A suggested rewrite is kept only if the line it rewrites is really yours.",
+  },
+  {
+    term: "The overall score is arithmetic",
+    detail: `The judge gives no number. The overall is the mean of the observed levels, scaled to 100, with equal weights, and is shown with how many of the six were observed. With fewer than ${MIN_OBSERVED_FOR_SCORE} observed there is no overall score. Difficulty is shown beside it as a label, not mixed into it.`,
+  },
+  {
+    term: "Sealed sessions",
+    detail:
+      "The server, not your browser, picks any random strategy and curveball, seals who plays the other side in a token, and signs every reply. The judge only reads a transcript whose every reply the server signed, so an invented or edited reply never reaches the score. It does not stop a retry: a turn or a review can be requested again and the preferred version kept.",
+  },
+];
+
+const NOT_THE_SCORE: string[] = [
+  "Practice feedback, not a performance rating.",
+  "Not for hiring, promotion or performance decisions about anyone.",
+  "Not a prediction of how a real conversation will go. Six exchanges with a simulated client show part of a skill at best.",
+  "Not checked by people. One model reads one transcript; no expert has rated these conversations.",
+  "Not about tone of voice, pace or timing. Only the words you typed are judged.",
+  "Not comparable with games from before the scorecard, which kept the earlier grader's single number.",
+];
+
+/** Results of the live reliability run of the judge. Synthetic fixtures, author-ranked. */
+const JUDGE_RUN = {
+  date: "12 December 2026",
+  calls: 280,
+  conversations: 14,
+  runsEach: 20,
+};
+
+const JUDGE_STATS: { value: string; label: string }[] = [
+  { value: "100%", label: "Same level on repeat runs" },
+  { value: "2,060 / 2,060", label: "Quotes passed the word check" },
+  { value: "0", label: "Weak scored above strong" },
+  { value: "3 / 4", label: "Single-line changes moved" },
 ];
 
 const SAFETY: Item[] = [
@@ -222,8 +278,8 @@ export default function AboutPage() {
               How it <span className="italic text-accent">works</span>
             </h1>
             <p className="text-sm text-gray-400 leading-relaxed">
-              The architecture and prompt design behind the opponent, the score and the debrief.
-              Everything here is read from the code, not the pitch deck.
+              How the assessment works, how the judge is tested, and the architecture and prompt
+              design behind it. Everything here is read from the code, not the pitch deck.
             </p>
           </div>
 
@@ -232,10 +288,12 @@ export default function AboutPage() {
             <SectionLabel index="01">What it is</SectionLabel>
             <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
               <p>
-                A negotiation simulator. You get six turns against an AI opponent playing a
-                strategy you can choose or leave hidden. A momentum meter moves after every
-                exchange. At the end you get a scorecard: six competencies rated from your own
-                quoted words, stronger rewrites of your weakest lines, and a turn-by-turn debrief.
+                A practice tool for client conversations and negotiations. You get six exchanges
+                with an AI client who has a brief you cannot see (or, in Personal mode, an opponent
+                playing a strategy you can choose or leave hidden). A meter reads the client&apos;s
+                stance after every exchange. At the end you get a scorecard: six competencies rated
+                from your own quoted words, stronger rewrites of your weakest lines, and a
+                turn-by-turn review.
               </p>
               <p>
                 Quick Drills are the short version: one prompt, one reply, one grade. Four skills
@@ -244,9 +302,126 @@ export default function AboutPage() {
             </div>
           </section>
 
-          {/* 02 Architecture */}
+          {/* 02 How the assessment works */}
+          <section id="assessment" className="space-y-4 scroll-mt-20">
+            <SectionLabel index="02">How the assessment works</SectionLabel>
+            <p className="text-sm text-gray-400 leading-relaxed">
+              Three model roles, each with its own prompt. None of them grades its own work.
+            </p>
+            <ItemList items={ROLES} />
+
+            <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">The rubric</h3>
+            <p className="text-sm text-gray-400 leading-relaxed">
+              Six competencies, each rated from 0 to 3 against written descriptions of what weak,
+              competent and strong look like in a transcript.
+            </p>
+            <ol data-testid="about-rubric" className="border border-subtle rounded-lg divide-y divide-subtle overflow-hidden">
+              {COMPETENCIES.map((c) => (
+                <li key={c.id} className="px-3 py-3 bg-surface-raised">
+                  <p className="text-sm font-medium text-gray-200">{c.label}</p>
+                  <p className="mt-1 text-sm text-gray-400 leading-relaxed">{RUBRIC_ANCHORS[c.id].observable}</p>
+                </li>
+              ))}
+            </ol>
+            <dl data-testid="about-levels" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {([0, 1, 2, 3] as const).map((level) => (
+                <div key={level} className="bg-surface-raised border border-subtle rounded-lg px-3 py-2">
+                  <dt className="text-xs font-mono text-gray-300 tracking-wide">
+                    <span className="text-accent mr-1.5">{level}</span>
+                    {LEVEL_LABELS[level]}
+                  </dt>
+                  <dd className="mt-1 text-sm text-gray-400 leading-snug">{LEVEL_NOTES[level]}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="pl-4 border-l border-subtle space-y-1.5 text-sm text-gray-400 leading-relaxed">
+              <p className="text-xs font-mono text-muted tracking-wider uppercase">
+                Example: {COMPETENCIES.find((c) => c.id === "positions")?.label}
+              </p>
+              <p>
+                <span className="font-mono text-[11px] text-muted mr-1.5">{LEVEL_LABELS[1]}</span>
+                {RUBRIC_ANCHORS.positions.weak}
+              </p>
+              <p>
+                <span className="font-mono text-[11px] text-muted mr-1.5">{LEVEL_LABELS[2]}</span>
+                {RUBRIC_ANCHORS.positions.competent}
+              </p>
+              <p>
+                <span className="font-mono text-[11px] text-muted mr-1.5">{LEVEL_LABELS[3]}</span>
+                {RUBRIC_ANCHORS.positions.strong}
+              </p>
+            </div>
+
+            <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">Evidence and the seal</h3>
+            <ItemList items={EVIDENCE} />
+
+            <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">What the score is not</h3>
+            <ul data-testid="about-not-the-score" className="space-y-2">
+              {NOT_THE_SCORE.map((line) => (
+                <li key={line} className="flex gap-2 text-sm text-gray-400 leading-relaxed">
+                  <span className="text-accent font-mono shrink-0" aria-hidden="true">
+                    —
+                  </span>
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* 03 How the judge is tested */}
+          <section id="judge-testing" className="space-y-4 scroll-mt-20">
+            <SectionLabel index="03">How the judge is tested</SectionLabel>
+            <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
+              <p>
+                An offline harness in the repository sends fixed, synthetic conversations through
+                the same prompt, model, settings and quote checks as the live app, many times each.
+                It measures whether the same level comes back on every run, whether the quotes
+                match the player&apos;s words, whether stronger conversations outrank weaker ones, and
+                whether changing a single line moves the skill that line is about.
+              </p>
+            </div>
+            <div data-testid="judge-run" className="space-y-3">
+              <p className="text-xs font-mono text-gray-300 tracking-wide">
+                Live run, {JUDGE_RUN.date} · n = {JUDGE_RUN.calls} judge calls ({JUDGE_RUN.conversations}{" "}
+                conversations × {JUDGE_RUN.runsEach} runs) · temperature 0
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {JUDGE_STATS.map((s) => (
+                  <div key={s.label} className="bg-surface-raised border border-subtle rounded-lg px-3 py-3">
+                    <div className="font-display text-2xl text-accent leading-none">{s.value}</div>
+                    <div className="mt-1.5 text-[11px] font-mono text-gray-400 tracking-wider uppercase">
+                      {s.label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
+                <p>
+                  In {JUDGE_RUN.calls} calls on {JUDGE_RUN.conversations} synthetic conversations, the
+                  judge gave the same level for every skill on every repeat run, every quote it cited
+                  passed the word-for-word check against the player&apos;s message, and no
+                  conversation labelled weak scored above one labelled strong.
+                </p>
+                <p>
+                  <span className="text-gray-200">Known weaknesses.</span> It separates strong play
+                  from the rest clearly, but it is coarse between mediocre and weak: those scores
+                  overlap. And one of four single-line changes did not move the skill it targeted (a
+                  worse concession left positions and concessions at the same level).
+                </p>
+                <p>
+                  The conversations are synthetic and ranked by the author, not by expert raters. So
+                  this shows the judge is consistent and checks its evidence, not that its ratings
+                  agree with an expert&apos;s. The run used the Personal wording of the judge&apos;s
+                  prompt. Client conversations use the same rubric and rules with client wording; that
+                  version has not yet had its own run.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* 04 Architecture */}
           <section className="space-y-4">
-            <SectionLabel index="02">Architecture</SectionLabel>
+            <SectionLabel index="04">Architecture</SectionLabel>
 
             <div className="grid grid-cols-2 gap-2">
               {STATS.map((s) => (
@@ -294,24 +469,24 @@ export default function AboutPage() {
             </p>
           </section>
 
-          {/* 03 Prompt design */}
+          {/* 05 Prompt design */}
           <section className="space-y-4">
-            <SectionLabel index="03">Prompt design</SectionLabel>
+            <SectionLabel index="05">Prompt design</SectionLabel>
             <ItemList items={PROMPT_DESIGN} />
           </section>
 
-          {/* 04 Safety */}
+          {/* 06 Safety */}
           <section className="space-y-4">
-            <SectionLabel index="04">Safety</SectionLabel>
+            <SectionLabel index="06">Safety</SectionLabel>
             <p className="text-sm text-gray-400 leading-relaxed">
               Applied from the first commit. What each layer does, not how it does it.
             </p>
             <ItemList items={SAFETY} />
           </section>
 
-          {/* 05 Privacy */}
+          {/* 07 Privacy */}
           <section className="space-y-3">
-            <SectionLabel index="05">Privacy</SectionLabel>
+            <SectionLabel index="07">Privacy</SectionLabel>
             <ul className="space-y-2">
               {PRIVACY.map((line) => (
                 <li key={line} className="flex gap-2 text-sm text-gray-400 leading-relaxed">

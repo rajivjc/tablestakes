@@ -28,6 +28,11 @@ describe("Terms page (server render)", () => {
     expect(text).toContain("They are not professional, legal, financial or career advice.");
   });
 
+  it("says the scores are practice feedback only, not for hiring, promotion or performance decisions", () => {
+    expect(text).toContain("The scores and ratings are practice feedback only.");
+    expect(text).toContain("They are not for hiring, promotion or performance decisions, about you or anyone else.");
+  });
+
   it("covers acceptable use, as-is service, liability and governing law", () => {
     expect(text).toMatch(/get around the daily limits/);
     expect(text).toMatch(/attack, overload, probe or disrupt/);

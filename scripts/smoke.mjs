@@ -235,7 +235,8 @@ async function setupOverlaps(p) {
     const box = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y + window.scrollY, width: r.width, height: r.height, name: (el.getAttribute('aria-label') || el.tagName + ':' + el.textContent.trim().slice(0, 24)) }; };
     const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
     const root = document.querySelector('[data-testid="setup-screen"]');
-    const kids = [...root.children].map(box).filter(b => b.width > 0 && b.height > 0);
+    // The two layout columns (side by side from lg) are checked item by item
+    const kids = [...root.children].flatMap(el => el.hasAttribute('data-setup-column') ? [...el.children] : [el]).map(box).filter(b => b.width > 0 && b.height > 0);
     const out = [];
     for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) if (hit(kids[i], kids[j])) out.push(kids[i].name + ' x ' + kids[j].name);
     const h1 = document.querySelector('header h1');
@@ -245,6 +246,19 @@ async function setupOverlaps(p) {
     return out;
   });
 }
+// Boxes (document coordinates) of elements by test id, for the two-column layout checks.
+async function boxesOf(p, ids) {
+  return p.evaluate((ids) => Object.fromEntries(ids.map(id => {
+    const el = document.querySelector(`[data-testid="${id}"]`);
+    if (!el) return [id, null];
+    const r = el.getBoundingClientRect();
+    return [id, { x: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top + scrollY), bottom: Math.round(r.bottom + scrollY), w: Math.round(r.width) }];
+  })), ids);
+}
+// a sits to the left of b, with no horizontal overlap, and their tops line up (within tol px)
+const sideBySide = (a, b, tol = 48) => !!(a && b && a.right <= b.x && Math.abs(a.top - b.top) <= tol);
+// a sits above b in one column: no vertical overlap and the same left edge
+const stacked = (a, b) => !!(a && b && a.bottom <= b.top && Math.abs(a.x - b.x) <= 1);
 // SHARE-1: the shared PNG comes from /card; its query must describe the saved session exactly.
 const latestSession = () => page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0]);
 function cardMatchesSession(url, sess, presetId) {
@@ -342,6 +356,11 @@ assert(await page.evaluate(() => localStorage.length) === 0, 'first run: localSt
   assert(await page.getByTestId('return-strip').count() === 0, 'W2b. empty storage: no return strip on setup');
 }
 await check('first run setup'); await shot('00-first-run');
+{
+  const b = await boxesOf(page, ['setup-intro', 'setup-form']);
+  assert(stacked(b['setup-intro'], b['setup-form']) && b['setup-intro'].w === b['setup-form'].w,
+    `L0. at 375px setup is one column: hero, mode and example above the form, same width ${JSON.stringify(b)}`);
+}
 {
   rec('  — MODE-1: Client conversations is the default; Personal is one toggle, saved in tablestakes-prefs —');
   const hero = await page.getByText('Rehearse the client conversation before it happens.', { exact: true }).isVisible();
@@ -532,7 +551,32 @@ await check('first run setup'); await shot('00-first-run');
   const ov = await setupOverlaps(p2);
   const sw = await p2.evaluate(() => document.documentElement.scrollWidth);
   assert(ov.length === 0 && sw <= 1280, `9. 1280px: nothing overlaps ${JSON.stringify({ ov, sw })}`);
+  {
+    // L1. Two columns from lg: intro (hero, mode, example) left, the form right, both starting
+    // near the top; the Start button is reachable in the first viewport (sticky bar); the
+    // header's edges line up with the wider frame.
+    const b = await boxesOf(p2, ['setup-intro', 'setup-form', 'mode-toggle']);
+    const start = await p2.getByRole('button', { name: 'Start conversation', exact: true }).boundingBox();
+    const frame = await p2.evaluate(() => { const h = document.querySelector('header > div').getBoundingClientRect(); const s = document.querySelector('[data-testid="setup-screen"]').getBoundingClientRect();
+      return { header: Math.round(h.width), screen: Math.round(s.width) }; });
+    assert(sideBySide(b['setup-intro'], b['setup-form']) && b['setup-form'].w >= 480 && b['setup-intro'].w >= 380 && start && start.y + start.height <= 800 && frame.header === frame.screen && frame.screen > 900,
+      `L1. 1280px setup: intro left, form right, tops aligned, Start in view, header as wide as the content ${JSON.stringify({ ...b, start: start && Math.round(start.y + start.height), frame })}`);
+    // The intro column stays in view while the form scrolls
+    await p2.evaluate(() => window.scrollTo({ top: 400, behavior: 'instant' })); await p2.waitForTimeout(100);
+    const st = await p2.evaluate(() => ({ top: Math.round(document.querySelector('[data-testid="setup-intro"]').getBoundingClientRect().top), y: Math.round(scrollY) }));
+    await p2.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    assert(st.y >= 100 && st.top >= 56 && st.top <= 100, `L1b. 1280px setup: the intro column stays under the header while the form scrolls ${JSON.stringify(st)}`);
+  }
   await p2.screenshot({ path: `${OUT}/00e-setup-1280.png`, fullPage: true });
+  {
+    // Personal mode at 1280: the strategy picker sits in the form column, nothing overlaps
+    await p2.getByRole('button', { name: 'Personal', exact: true }).click(); await p2.waitForTimeout(200);
+    const ovP = await setupOverlaps(p2);
+    const strat = await p2.getByText('Opponent Strategy').boundingBox();
+    const form = (await boxesOf(p2, ['setup-form']))['setup-form'];
+    assert(ovP.length === 0 && strat && form && strat.x >= form.x - 1, `L1c. 1280px Personal setup: nothing overlaps, the strategy picker is in the form column ${JSON.stringify({ ovP, strat: strat && Math.round(strat.x), form })}`);
+    await p2.screenshot({ path: `${OUT}/00e2-setup-personal-1280.png`, fullPage: true });
+  }
   await ctx2.close();
 }
 {
@@ -657,9 +701,45 @@ await check('debrief (no prep)'); await shot('03-debrief');
   const savedSc = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0]; return { v: s.schemaVersion, score: s.score, comps: s.scorecard && s.scorecard.competencies.length }; });
   assert(/You said/.test(rw) && rw.includes(sentByTurn[4].user.split('.')[0]) && /Stronger/.test(rw) && savedSc.v === 2 && savedSc.score === STUB_OVERALL && savedSc.comps === 6,
     `D7. rewrite shows "You said" (turn 4, verbatim) then "Stronger"; the saved session is schema 2 with the scorecard and the computed score ${JSON.stringify({ rw: rw.slice(0, 80), savedSc })}`);
+  {
+    // L2a. Phones: the three debrief blocks stack in reading order, one column
+    const b = await boxesOf(page, ['debrief-scorecard-column', 'debrief-detail-column', 'debrief-actions-column']);
+    assert(stacked(b['debrief-scorecard-column'], b['debrief-detail-column']) && stacked(b['debrief-detail-column'], b['debrief-actions-column']),
+      `L2a. at 375px the debrief is one column: scorecard, then turn detail, then share and actions ${JSON.stringify(b)}`);
+    const how = await page.getByTestId('debrief-how-assessed').getAttribute('href');
+    const howBox = await page.getByTestId('debrief-how-assessed').boundingBox();
+    assert(how === '/about#assessment' && howBox && howBox.height >= 43.5, `L3. the debrief links "How this is assessed" to /about#assessment with a 44px target ${JSON.stringify({ how, h: howBox && howBox.height })}`);
+    // L3a. The link opens a new tab, so the live review is still there when the reader comes back
+    const target = await page.getByTestId('debrief-how-assessed').getAttribute('target');
+    const [popup] = await Promise.all([page.context().waitForEvent('page'), page.getByTestId('debrief-how-assessed').click()]);
+    await popup.waitForLoadState('domcontentloaded');
+    const popupUrl = popup.url();
+    const popupHasSection = await popup.locator('#assessment').count();
+    await popup.close();
+    await page.bringToFront();
+    const stillDebrief = await page.getByTestId('debrief-scorecard-column').isVisible();
+    assert(target === '_blank' && /\/about#assessment$/.test(popupUrl) && popupHasSection === 1 && stillDebrief,
+      `L3a. "How this is assessed" opens /about#assessment in a new tab and the debrief stays on screen ${JSON.stringify({ target, popupUrl, popupHasSection, stillDebrief })}`);
+  }
   await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(300);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   assert(wide, 'D8. debrief at 1280px has no horizontal overflow');
+  {
+    // L2. Desktop: scorecard and rewrites left, turn by turn right, both starting in the first
+    // viewport; share and actions under the scorecard on the left; no block overlaps another.
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const b = await boxesOf(page, ['debrief-scorecard-column', 'debrief-detail-column', 'debrief-actions-column', 'competency-strip', 'rewrites', 'turn-row-1', 'overall-score']);
+    const sc = b['debrief-scorecard-column'], dt = b['debrief-detail-column'], ac = b['debrief-actions-column'];
+    const overlap = (a, c) => a.x < c.right && c.x < a.right && a.top < c.bottom && c.top < a.bottom;
+    assert(sideBySide(sc, dt) && ac && Math.abs(ac.x - sc.x) <= 1 && ac.top >= sc.bottom && !overlap(ac, dt) && b['rewrites'].right <= dt.x && b['turn-row-1'].x >= dt.x && b['turn-row-1'].top < 900 && b['competency-strip'].top < 400,
+      `L2. 1280px debrief: scorecard and rewrites left, turn by turn right (row 1 in the first viewport), share and actions under the scorecard ${JSON.stringify(b)}`);
+    // A "Turn N" link on the left still opens and shows that row on the right
+    await page.getByTestId('client-flags').getByRole('button', { name: 'Show turn 5' }).click(); await page.waitForTimeout(900);
+    const r5 = await page.evaluate(() => { const el = document.querySelector('[data-testid="turn-row-5"]'); const r = el.getBoundingClientRect();
+      return { expanded: el.querySelector('button').getAttribute('aria-expanded'), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; });
+    assert(r5.expanded === 'true' && r5.top >= 0 && r5.bottom <= r5.vh, `L2b. 1280px: a turn link in the left column opens that row in the right column, in view ${JSON.stringify(r5)}`);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  }
   await page.screenshot({ path: `${OUT}/03c-debrief-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 812 }); await page.waitForTimeout(300);
 }
@@ -1374,6 +1454,16 @@ rec('── 9. Client conversation ──');
   assert(/Client:/.test(row2) && /Stance \+18/.test(row2) && !/Them:|Momentum/.test(row2) && !greenOrRed.test(row2Colour),
     `CL8b. the review's turn rows read Client / Stance in a neutral colour ${JSON.stringify({ row2: row2.slice(0, 160), row2Colour })}`);
   await check('client / review'); await shot('13c-client-review');
+  {
+    await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(300);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const b = await boxesOf(page, ['debrief-scorecard-column', 'debrief-detail-column', 'strategy-reveal']);
+    const sw = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    assert(sw && sideBySide(b['debrief-scorecard-column'], b['debrief-detail-column']) && b['strategy-reveal'].x >= b['debrief-detail-column'].x,
+      `CL13. 1280px client review: two columns, the client profile at the top of the right column, no overflow ${JSON.stringify(b)}`);
+    await page.screenshot({ path: `${OUT}/13c2-client-review-1280.png`, fullPage: true });
+    await page.setViewportSize({ width: 375, height: 812 }); await page.waitForTimeout(300);
+  }
   assert(/^Client profile: Budget-pressured/.test(reveal) && share === 0 && pass === 0 && guessLine === 0 && newSession >= 1,
     `CL8. review reveals "Client profile: …"; no share card, no Week Pass, no guess ${JSON.stringify({ reveal, share, pass, guessLine, newSession })}`);
   const sess = await latestSession();
@@ -1487,6 +1577,27 @@ async function realResume(REAL, packId) {
   assert(realErrors.length === 0, `${tag}. no other console errors on the real server ${JSON.stringify(realErrors)}`);
   await ctxR.close();
 }
+// ── /about: how the assessment works and how the judge is tested ──
+rec('── 9. /about ──');
+for (const width of [375, 1280]) {
+  const ctxA = await browser.newContext({ viewport: { width, height: 812 }, deviceScaleFactor: 1 });
+  await ctxA.route('**/api/events', (r) => r.fulfill({ status: 204, body: '' }));
+  const pa = await ctxA.newPage();
+  pa.on('console', m => { if (m.type() === 'error') consoleErrors.push(`[about ${width}] ` + m.text()); });
+  pa.on('pageerror', e => consoleErrors.push(`[about ${width}] pageerror: ` + e.message));
+  await pa.goto(BASE + '/about#judge-testing', { waitUntil: 'networkidle' }); await pa.waitForTimeout(300);
+  const a = await pa.evaluate(() => {
+    const sec = (id) => { const el = document.getElementById(id); return el ? { top: Math.round(el.getBoundingClientRect().top), text: el.textContent.replace(/\s+/g, ' ') } : null; };
+    return { assess: sec('assessment'), judge: sec('judge-testing'), sw: document.documentElement.scrollWidth, vw: innerWidth };
+  });
+  const ok = a.assess && a.judge && /The stance observer/.test(a.assess.text) && /What the score is not/.test(a.assess.text) &&
+    /n = 280 judge calls/.test(a.judge.text) && /coarse between mediocre and weak/.test(a.judge.text) && a.judge.top >= 0 && a.judge.top < 200 && a.sw <= a.vw &&
+    !/\b(accurate|validated|certified|readiness|compliance review)\b/i.test(a.assess.text + a.judge.text);
+  assert(ok, `AB1. /about at ${width}px: assessment and judge sections present, #judge-testing lands under the header, no overflow, no over-claim ${JSON.stringify({ judgeTop: a.judge && a.judge.top, sw: a.sw })}`);
+  await pa.screenshot({ path: `${OUT}/14-about-${width}.png`, fullPage: true });
+  await ctxA.close();
+}
+
 if (process.env.SMOKE_REAL_BASE && process.env.SMOKE_SIGNING_KEY) {
   rec('── 8. Resumed turn against the real route (' + process.env.SMOKE_REAL_BASE + ') ──');
   await realResume(process.env.SMOKE_REAL_BASE, null);

@@ -518,7 +518,8 @@ async function handleTurn(body: TurnRequest, ip: string) {
     ? Math.max(0, Math.min(100, numericScore))
     : 50;
   // The evaluator's short reason, shown under the meter: kept only with a real score, cleaned
-  // (one line, at most 12 words, never JSON or markup) and redacted like every model text
+  // (one line with a letter or digit, no leading dash, at most 12 words, never JSON or markup)
+  // and redacted like every model text
   const cleanedReason = Number.isFinite(numericScore) ? cleanStanceReason(momentumParsed?.reason) : null;
   const reason = cleanedReason ? redactPII(cleanedReason) : null;
 
@@ -620,7 +621,8 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
   const hasPrepContent = prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim());
 
   // Build conversation for debrief
-  const conversationText = formatDebriefTranscript(body.messages);
+  // In Client conversations the transcript, the prompt and the request all call the other side the client
+  const conversationText = formatDebriefTranscript(body.messages, mode);
 
   const debriefResult = await client.messages.create(
     debriefRequestBody(
@@ -631,9 +633,11 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
         // A pack session is never custom, whatever the body says: the seal decides
         !counterpart.packId && body.isCustomScenario === true,
         hasPrepContent ? prepPlan : undefined,
-        curveball?.label
+        curveball?.label,
+        mode
       ),
-      conversationText
+      conversationText,
+      mode
     ),
     {
       timeout: MODEL_TIMEOUT_MS.debrief,

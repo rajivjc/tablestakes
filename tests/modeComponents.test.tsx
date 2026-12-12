@@ -64,6 +64,22 @@ describe("MomentumMeter", () => {
     expect(html).toContain('aria-live="polite"');
     expect(text(html)).toContain("Heard the value, still worried about budget.");
   });
+
+  it.each([
+    ["missing", undefined],
+    ["null", null],
+    ["empty", ""],
+    ["blank", "   "],
+    ["a lone dash", "\u2014"],
+    ["a lone hyphen", "-"],
+    ["an ellipsis", "\u2026"],
+  ])("renders no reason line and no stray mark when the reason is %s", (_label, reason) => {
+    for (const mode of ["client", "personal"] as const) {
+      const html = meter({ mode, reason });
+      expect(html).not.toContain("stance-reason");
+      expect(text(html)).not.toMatch(/[\u2014\u2026]/);
+    }
+  });
 });
 
 describe("DrillPicker", () => {

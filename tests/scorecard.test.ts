@@ -6,6 +6,7 @@ import {
   MAX_REWRITES,
   WHY_MAX_WORDS,
   capWords,
+  foldPunctuation,
   isVerbatim,
   lowestObserved,
   normalizeWhitespace,
@@ -43,12 +44,12 @@ describe("whitespace normalisation and the verbatim check", () => {
     expect(isVerbatim("  It sounds like onboarding  ", USER_TURNS[1])).toBe(true);
   });
 
-  it("rejects near misses: case, punctuation, a changed word, an ellipsis, a curly apostrophe", () => {
+  it("rejects near misses: case, punctuation, a changed word, an ellipsis; folds a curly apostrophe", () => {
     expect(isVerbatim("the Real cost", USER_TURNS[1])).toBe(false);
     expect(isVerbatim("the real cost for you!", USER_TURNS[1])).toBe(false);
     expect(isVerbatim("the main cost", USER_TURNS[1])).toBe(false);
     expect(isVerbatim("It sounds like ... the real cost", USER_TURNS[1])).toBe(false);
-    expect(isVerbatim("I’d rather keep the current scope", USER_TURNS[4])).toBe(false);
+    expect(isVerbatim("I’d rather keep the current scope", USER_TURNS[4])).toBe(true);
     expect(isVerbatim("I'd rather keep the current scope", USER_TURNS[4])).toBe(true);
   });
 
@@ -304,5 +305,27 @@ describe("capWords and lowestObserved", () => {
     const { scorecard } = verify(graderReply());
     expect(lowestObserved(scorecard)?.id).toBe("discovery");
     expect(lowestObserved({ competencies: scorecard.competencies.map((c) => ({ ...c, level: 0 })) })).toBeNull();
+  });
+});
+
+describe("typographic punctuation in quotes", () => {
+  it("matches a straight-apostrophe quote against a curly-apostrophe message (iOS)", () => {
+    const msg = "I\u2019d rather not drop the price \u2014 can we talk scope instead?";
+    expect(isVerbatim("I'd rather not drop the price", msg)).toBe(true);
+    expect(isVerbatim("price - can we talk scope", msg)).toBe(true);
+  });
+
+  it("matches a curly quote against a straight message", () => {
+    expect(isVerbatim("we\u2019re close on the \u201Cbase\u201D rate", 'Honestly we\'re close on the "base" rate.')).toBe(true);
+  });
+
+  it("keeps lengths, so word-boundary checks still hold", () => {
+    const s = "don\u2019t \u201Cquote\u201D \u2013 me";
+    expect(foldPunctuation(s)).toHaveLength(s.length);
+    expect(isVerbatim("on't quote", "don\u2019t quote me")).toBe(false);
+  });
+
+  it("does not fold letters or other symbols", () => {
+    expect(isVerbatim("cafe prices", "caf\u00e9 prices are fine")).toBe(false);
   });
 });

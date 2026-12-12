@@ -95,9 +95,21 @@ function isObj(value: unknown): value is Obj {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Collapse every run of whitespace to one space and trim. The only normalisation applied. */
+/** Collapse every run of whitespace to one space and trim. */
 export function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * For matching only: fold typographic quotes and dashes to their ASCII forms, one character for
+ * one, so positions are unchanged. iOS keyboards type curly apostrophes ("I’d") while the grader
+ * often quotes them straight ("I'd"); without this a real quote would be dropped.
+ */
+export function foldPunctuation(text: string): string {
+  return text
+    .replace(/[\u2018\u2019\u201A\u201B\u02BC\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2212]/g, "-");
 }
 
 /** A quote shorter than this (and under MIN_QUOTE_WORDS words) must be the whole message. */
@@ -112,7 +124,8 @@ function isWordChar(ch: string | undefined): boolean {
 }
 
 /**
- * True when `quote` appears in `message` exactly, after whitespace normalisation of both, and
+ * True when `quote` appears in `message` exactly, after whitespace normalisation and
+ * foldPunctuation of both, and
  * stands on its own as evidence:
  * - it neither starts nor ends in the middle of a word ("65 f" in "165 for" is refused);
  * - it is at least MIN_QUOTE_WORDS words or MIN_QUOTE_CHARS characters long, unless it is the
@@ -120,8 +133,8 @@ function isWordChar(ch: string | undefined): boolean {
  */
 export function isVerbatim(quote: unknown, message: unknown): boolean {
   if (typeof quote !== "string" || typeof message !== "string") return false;
-  const q = normalizeWhitespace(quote);
-  const m = normalizeWhitespace(message);
+  const q = foldPunctuation(normalizeWhitespace(quote));
+  const m = foldPunctuation(normalizeWhitespace(message));
   if (!q) return false;
   if (q !== m && q.split(" ").length < MIN_QUOTE_WORDS && q.length < MIN_QUOTE_CHARS) return false;
   for (let at = m.indexOf(q); at !== -1; at = m.indexOf(q, at + 1)) {

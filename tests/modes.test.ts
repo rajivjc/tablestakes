@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MODE, DEFAULT_PREFS, MODES, MODE_LABELS, isMode, parsePrefs, serializePrefs } from "@/lib/modes";
+import { beforeEach, vi } from "vitest";
+import {
+  DEFAULT_MODE,
+  DEFAULT_PREFS,
+  MODES,
+  MODE_LABELS,
+  PREFS_KEY,
+  historyModeOf,
+  isMode,
+  parsePrefs,
+  readPrefs,
+  serializePrefs,
+  updatePrefs,
+} from "@/lib/modes";
 
 describe("modes", () => {
   it("has two modes, Client conversations first and default", () => {
@@ -22,18 +35,26 @@ describe("modes", () => {
 
 describe("parsePrefs", () => {
   it("defaults to Client conversations with Plan first off", () => {
-    expect(DEFAULT_PREFS).toEqual({ planFirst: false, mode: "client" });
+    expect(DEFAULT_PREFS).toEqual({ planFirst: false, mode: "client", historyMode: null });
     expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
     expect(parsePrefs(undefined)).toEqual(DEFAULT_PREFS);
     expect(parsePrefs("")).toEqual(DEFAULT_PREFS);
   });
 
   it("keeps an older Plan-first-only value and gives it the default mode", () => {
-    expect(parsePrefs('{"planFirst":true}')).toEqual({ planFirst: true, mode: "client" });
+    expect(parsePrefs('{"planFirst":true}')).toEqual({ planFirst: true, mode: "client", historyMode: null });
   });
 
-  it("reads both fields", () => {
-    expect(parsePrefs('{"planFirst":false,"mode":"personal"}')).toEqual({ planFirst: false, mode: "personal" });
+  it("reads a value from before History had its own switch: History follows the mode", () => {
+    const prefs = parsePrefs('{"planFirst":false,"mode":"personal"}');
+    expect(prefs).toEqual({ planFirst: false, mode: "personal", historyMode: null });
+    expect(historyModeOf(prefs)).toBe("personal");
+  });
+
+  it("reads History's own choice", () => {
+    const prefs = parsePrefs('{"planFirst":true,"mode":"client","historyMode":"personal"}');
+    expect(prefs).toEqual({ planFirst: true, mode: "client", historyMode: "personal" });
+    expect(historyModeOf(prefs)).toBe("personal");
   });
 
   it.each([
@@ -46,13 +67,55 @@ describe("parsePrefs", () => {
   });
 
   it("falls back per field on wrong types", () => {
-    expect(parsePrefs('{"planFirst":"yes","mode":"personal"}')).toEqual({ planFirst: false, mode: "personal" });
-    expect(parsePrefs('{"planFirst":true,"mode":"admin"}')).toEqual({ planFirst: true, mode: "client" });
+    expect(parsePrefs('{"planFirst":"yes","mode":"personal"}')).toEqual({ planFirst: false, mode: "personal", historyMode: null });
+    expect(parsePrefs('{"planFirst":true,"mode":"admin"}')).toEqual({ planFirst: true, mode: "client", historyMode: null });
+    expect(parsePrefs('{"planFirst":true,"mode":"personal","historyMode":"all"}')).toEqual({ planFirst: true, mode: "personal", historyMode: null });
+    expect(parsePrefs('{"historyMode":"personal"}')).toEqual({ planFirst: false, mode: "client", historyMode: "personal" });
   });
 
-  it("round-trips and writes only the two known fields", () => {
-    const raw = serializePrefs({ planFirst: true, mode: "personal" });
+  it("round-trips and writes only the known fields (historyMode only when set)", () => {
+    const raw = serializePrefs({ planFirst: true, mode: "personal", historyMode: null });
     expect(JSON.parse(raw)).toEqual({ planFirst: true, mode: "personal" });
-    expect(parsePrefs(raw)).toEqual({ planFirst: true, mode: "personal" });
+    expect(parsePrefs(raw)).toEqual({ planFirst: true, mode: "personal", historyMode: null });
+    const withHistory = serializePrefs({ planFirst: false, mode: "client", historyMode: "personal" });
+    expect(JSON.parse(withHistory)).toEqual({ planFirst: false, mode: "client", historyMode: "personal" });
+    expect(parsePrefs(withHistory)).toEqual({ planFirst: false, mode: "client", historyMode: "personal" });
+  });
+});
+
+describe("readPrefs / updatePrefs", () => {
+  let store: Map<string, string>;
+  beforeEach(() => {
+    store = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, String(v)),
+      removeItem: (k: string) => void store.delete(k),
+    });
+  });
+
+  it("merges a change and keeps the fields it does not name", () => {
+    store.set(PREFS_KEY, JSON.stringify({ planFirst: true, mode: "personal" }));
+    updatePrefs({ historyMode: "client" });
+    expect(JSON.parse(store.get(PREFS_KEY)!)).toEqual({ planFirst: true, mode: "personal", historyMode: "client" });
+    updatePrefs({ planFirst: false });
+    expect(readPrefs()).toEqual({ planFirst: false, mode: "personal", historyMode: "client" });
+    // Changing the mode on setup clears History's own choice
+    updatePrefs({ mode: "client", historyMode: null });
+    expect(JSON.parse(store.get(PREFS_KEY)!)).toEqual({ planFirst: false, mode: "client" });
+    expect(historyModeOf(readPrefs())).toBe("client");
+  });
+
+  it("falls back to the defaults when storage throws", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    });
+    expect(readPrefs()).toEqual(DEFAULT_PREFS);
+    expect(() => updatePrefs({ mode: "personal" })).not.toThrow();
   });
 });

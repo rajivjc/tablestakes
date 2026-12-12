@@ -1,27 +1,36 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { getDrillResults, clearDrillResults, type DrillResult } from "@/lib/storage";
-import { DRILL_TYPES, PERSONAL_DRILL_TYPES, type DrillType } from "@/lib/drillScenarios";
+import { getDrillResults, clearDrillResults, drillsForMode, type DrillResult } from "@/lib/storage";
+import { DRILL_TYPES, drillTypesFor, type DrillType } from "@/lib/drillScenarios";
+import type { Mode } from "@/lib/modes";
 
 interface DrillHistoryProps {
+  /**
+   * The mode History shows. Only that mode's drill results are listed, counted, averaged and
+   * cleared (older results without a mode are Personal). Default "personal".
+   */
+  mode?: Mode;
   /** Called after the drill history is cleared, so the parent can refresh what it derives from it. */
   onCleared?: () => void;
   /** Opens the drill picker. When absent, the empty-state call to action is hidden. */
   onStartDrill?: () => void;
 }
 
-export default function DrillHistory({ onCleared, onStartDrill }: DrillHistoryProps = {}) {
-  const [results, setResults] = useState<DrillResult[]>([]);
+export default function DrillHistory({ mode = "personal", onCleared, onStartDrill }: DrillHistoryProps = {}) {
+  const [allResults, setAllResults] = useState<DrillResult[]>([]);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   useEffect(() => {
-    setResults(getDrillResults());
+    setAllResults(getDrillResults());
   }, []);
 
+  const results = drillsForMode(allResults, mode);
+
+  // Clears this mode's results only; the other mode's stay
   const handleClear = () => {
-    clearDrillResults();
-    setResults([]);
+    clearDrillResults(mode);
+    setAllResults(getDrillResults());
     setShowClearConfirm(false);
     onCleared?.();
   };
@@ -32,10 +41,10 @@ export default function DrillHistory({ onCleared, onStartDrill }: DrillHistoryPr
     ? Math.round(results.reduce((sum, r) => sum + r.score, 0) / totalDrills)
     : 0;
 
-  // Per-type averages: the four original types always, the client-only types once practised
-  const shownTypes = DRILL_TYPES.filter(
-    (dt) => (PERSONAL_DRILL_TYPES as readonly DrillType[]).includes(dt.type) || results.some((r) => r.type === dt.type)
-  );
+  // Per-type averages: this mode's drill types, in its order (Personal: the original four)
+  const shownTypes = drillTypesFor(mode)
+    .map((type) => DRILL_TYPES.find((dt) => dt.type === type))
+    .filter((dt): dt is (typeof DRILL_TYPES)[number] => !!dt);
   const typeStats = shownTypes.map((dt) => {
     const typeResults = results.filter((r) => r.type === dt.type);
     const avg = typeResults.length > 0
@@ -172,7 +181,7 @@ export default function DrillHistory({ onCleared, onStartDrill }: DrillHistoryPr
         {showClearConfirm ? (
           <div className="bg-surface-raised border border-danger/30 rounded-lg p-4 space-y-3">
             <p className="text-sm text-gray-200">
-              This will delete all saved drill results. This cannot be undone.
+              This will delete your saved {mode === "client" ? "client" : "Personal"} drill results. This cannot be undone.
             </p>
             <div className="flex gap-2">
               <button

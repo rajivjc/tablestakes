@@ -1,23 +1,30 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { scoredSessions, type SessionResult } from "@/lib/storage";
+import type { SessionResult } from "@/lib/storage";
+import { trendSeries, type TrendPoint } from "@/lib/history";
 
 interface ScoreTrendProps {
+  /** One mode's sessions, newest first. */
   sessions: SessionResult[];
 }
 
+/**
+ * The score trend. The line and the average read scorecard sessions only (the current method).
+ * Legacy sessions are a separate faint series labelled "Earlier scoring": hollow points on the
+ * same time axis, never joined to the line and never averaged in.
+ */
 export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
   const [animated, setAnimated] = useState(false);
   // Sessions without an overall score (too little evidence) are not plotted
-  const sessions = scoredSessions(all);
+  const series = trendSeries(all);
 
   useEffect(() => {
     const timer = setTimeout(() => setAnimated(true), 100);
     return () => clearTimeout(timer);
   }, []);
 
-  if (sessions.length === 0) {
+  if (series.total === 0) {
     return (
       <div className="bg-surface-raised border border-subtle rounded-lg p-6 text-center">
         <p className="text-sm text-muted">
@@ -26,13 +33,9 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
       </div>
     );
   }
-  // One session: plot the single point, skip the average line, and say when the trend starts
-  const single = sessions.length === 1;
-
-  // Reverse so oldest is first (left) and newest is last (right)
-  const ordered = [...sessions].reverse();
-  const scores = ordered.map((s) => s.score);
-  const avg = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+  // One current-method session: plot the single point, skip the average line, and say when the trend starts
+  const single = series.current.length === 1;
+  const hasEarlier = series.earlier.length > 0;
 
   // Chart dimensions
   const width = 320;
@@ -46,13 +49,18 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
   // Scale
   const minY = 0;
   const maxY = 100;
-  const points = scores.map((score, i) => ({
-    x: padX + (scores.length === 1 ? chartW / 2 : (i / (scores.length - 1)) * chartW),
-    y: padTop + chartH - ((score - minY) / (maxY - minY)) * chartH,
-  }));
+  const place = (p: TrendPoint) => ({
+    x: padX + (series.total === 1 ? chartW / 2 : (p.index / (series.total - 1)) * chartW),
+    y: padTop + chartH - ((p.score - minY) / (maxY - minY)) * chartH,
+  });
+  const points = series.current.map(place);
+  const earlierPoints = series.earlier.map(place);
+  const allPoints = [...series.current, ...series.earlier].map((p) => ({ ...place(p), index: p.index }));
 
   const polyline = points.map((p) => `${p.x},${p.y}`).join(" ");
-  const avgY = padTop + chartH - ((avg - minY) / (maxY - minY)) * chartH;
+  const earlierPolyline = earlierPoints.map((p) => `${p.x},${p.y}`).join(" ");
+  const avg = series.average;
+  const avgY = avg === null ? 0 : padTop + chartH - ((avg - minY) / (maxY - minY)) * chartH;
 
   // Total length for animation
   let totalLength = 0;
@@ -100,8 +108,8 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
           );
         })}
 
-        {/* Average line (meaningless with one point) */}
-        {!single && (<>
+        {/* Average line: the current method only (meaningless with one point) */}
+        {avg !== null && (<>
         <line
           x1={padX}
           y1={avgY}
@@ -124,6 +132,18 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
         </text>
         </>)}
 
+        {/* Earlier scoring: a separate faint series (hollow points, dashed), never joined to the line */}
+        {hasEarlier && (
+          <g data-testid="trend-earlier" opacity={0.45}>
+            {earlierPoints.length > 1 && (
+              <polyline fill="none" stroke="#8b8b98" strokeWidth={1} strokeDasharray="2,3" points={earlierPolyline} />
+            )}
+            {earlierPoints.map((p, i) => (
+              <circle key={i} cx={p.x} cy={p.y} r={2.5} fill="#0a0a0c" stroke="#8b8b98" strokeWidth={1} />
+            ))}
+          </g>
+        )}
+
         {/* Score line */}
         <polyline
           fill="none"
@@ -143,6 +163,7 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
         {points.map((p, i) => (
           <circle
             key={i}
+            data-testid="trend-point"
             cx={p.x}
             cy={p.y}
             r={3}
@@ -156,10 +177,10 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
           />
         ))}
 
-        {/* X-axis labels (session numbers) */}
-        {points.map((p, i) => (
+        {/* X-axis labels (session numbers, both series) */}
+        {allPoints.map((p) => (
           <text
-            key={i}
+            key={p.index}
             x={p.x}
             y={height - 6}
             textAnchor="middle"
@@ -167,13 +188,26 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
             fontSize={8}
             className="font-mono"
           >
-            {i + 1}
+            {p.index + 1}
           </text>
         ))}
       </svg>
       {single && (
         <p className="text-xs text-muted text-center mt-1" data-testid="trend-single">
           1 down. Trend appears after 2.
+        </p>
+      )}
+      {hasEarlier && (
+        <p className="text-xs text-muted mt-1 flex items-center gap-2" data-testid="trend-earlier-label">
+          <svg width="18" height="6" aria-hidden="true" className="shrink-0 opacity-60">
+            <line x1="0" y1="3" x2="18" y2="3" stroke="#8b8b98" strokeWidth="1" strokeDasharray="2,3" />
+          </svg>
+          <span>
+            Earlier scoring
+            {series.current.length === 0
+              ? ": a different method. Your trend starts with your next game."
+              : ": a different method, not in the line or the average."}
+          </span>
         </p>
       )}
     </div>

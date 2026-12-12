@@ -9,7 +9,7 @@
 import type { Difficulty } from "./difficulty";
 import { SKILL_KEYWORDS } from "./patterns";
 import type { PersonalDrillType as DrillType } from "./drillScenarios";
-import type { SessionResult } from "./storage";
+import { scoringMethodOf, type SessionResult } from "./storage";
 
 export interface Delta {
   older: number | null;
@@ -33,6 +33,11 @@ export type DifficultyChange = "same" | "harder" | "easier" | "unknown";
 export interface SessionComparison {
   older: SessionResult;
   newer: SessionResult;
+  /**
+   * "same" when both sessions were scored the same way; "different" when one is a scorecard
+   * session and the other a legacy one (Earlier scoring). Different methods get no score delta.
+   */
+  methods: "same" | "different";
   score: Delta;
   planAdherence: Delta | null;
   finalMomentum: Delta;
@@ -109,7 +114,8 @@ function skillMissedBothTimes(olderMissed: string[], newerMissed: string[]): Dri
   return null;
 }
 
-function scoreClause(score: Delta): string {
+function scoreClause(score: Delta, methods: "same" | "different"): string {
+  if (methods === "different") return "Different scoring methods.";
   if (score.delta === null) return "Scores unavailable.";
   if (score.delta > 0) return `Score up ${score.delta}.`;
   if (score.delta < 0) return `Score down ${Math.abs(score.delta)}.`;
@@ -151,7 +157,12 @@ export function compareSessions(a: SessionResult, b: SessionResult): SessionComp
   const o = (isObj(older) ? older : {}) as Partial<SessionResult>;
   const n = (isObj(newer) ? newer : {}) as Partial<SessionResult>;
 
-  const score = delta(finite(o.score), finite(n.score));
+  // A scorecard number and a legacy number are not on one scale: show both, never a delta
+  const methods = scoringMethodOf(o) === scoringMethodOf(n) ? "same" : "different";
+  const score =
+    methods === "same"
+      ? delta(finite(o.score), finite(n.score))
+      : { older: finite(o.score), newer: finite(n.score), delta: null, text: null, words: null };
 
   const planOlder = isObj(o.planAdherence) ? finite(o.planAdherence.score) : null;
   const planNewer = isObj(n.planAdherence) ? finite(n.planAdherence.score) : null;
@@ -192,7 +203,7 @@ export function compareSessions(a: SessionResult, b: SessionResult): SessionComp
   const missedNewer = strings(dbN.missedOpportunities);
   const missed = markShared(missedOlder, missedNewer);
 
-  const summary = `${scoreClause(score)} ${contextClause(
+  const summary = `${scoreClause(score, methods)} ${contextClause(
     strategy.same,
     change,
     skillMissedBothTimes(missedOlder, missedNewer),
@@ -202,6 +213,7 @@ export function compareSessions(a: SessionResult, b: SessionResult): SessionComp
   return {
     older,
     newer,
+    methods,
     score,
     planAdherence,
     finalMomentum,

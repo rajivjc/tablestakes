@@ -146,7 +146,8 @@ console.log('── Scorecard session beside a legacy one ──');
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.evaluate((s) => localStorage.setItem('tablestakes_sessions', s), JSON.stringify([sc, sessions[0]]));
+  // Both seeds are Personal (no mode stored): open History on Personal
+  await page.evaluate((s) => { localStorage.setItem('tablestakes_sessions', s); localStorage.setItem('tablestakes-prefs', JSON.stringify({ planFirst: false, mode: 'personal' })); }, JSON.stringify([sc, sessions[0]]));
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(600);
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions'))[0]);
@@ -162,13 +163,138 @@ console.log('── Scorecard session beside a legacy one ──');
   await rows.nth(0).click(); await rows.nth(1).click();
   await page.getByTestId('compare-picker').getByRole('button', { name: 'Compare', exact: true }).click(); await page.waitForTimeout(400);
   const lists = await page.getByTestId('compare-levels').allTextContents();
-  const legacyNote = await page.getByTestId('compare-view').getByText('Not rated by competency', { exact: true }).count();
-  expectTrue('comparison shows a Competencies row: legacy side "Not rated by competency", scorecard side lists six levels',
-    lists.length === 1 && legacyNote === 1 && /Strong/.test(lists[0]) && (await page.getByTestId('compare-levels').locator('li').count()) === 6, JSON.stringify({ lists: lists.map((t) => t.slice(0, 60)), legacyNote }));
+  const compRow = page.getByTestId('compare-competency-row');
+  const compCells = await compRow.locator('.grid > div').count();
+  const compLabel = ((await compRow.locator('.grid > div p').first().textContent().catch(() => '')) || '').trim();
+  expectTrue('comparison shows the Competencies row for the scorecard side only (six levels, no legacy cell)',
+    lists.length === 1 && compCells === 1 && /^Later · /.test(compLabel) && /Strong/.test(lists[0]) && (await page.getByTestId('compare-levels').locator('li').count()) === 6,
+    JSON.stringify({ lists: lists.map((t) => t.slice(0, 60)), compCells, compLabel }));
+  const scoreRow = ((await page.getByTestId('compare-score-row').textContent()) || '').replace(/\s+/g, ' ').trim();
+  const scoreDelta = await page.getByTestId('compare-score-row').getByTestId('compare-delta').count();
+  const summary2 = ((await page.getByTestId('compare-summary').textContent()) || '').trim();
+  expectTrue('legacy beside scorecard: the score row reads "Different scoring methods" with no delta',
+    /^Different scoring methods/.test(scoreRow) && /Earlier scoring/.test(scoreRow) && /Scorecard/.test(scoreRow) && scoreDelta === 0 && /^Different scoring methods\./.test(summary2),
+    JSON.stringify({ scoreRow, scoreDelta, summary2 }));
   const o = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, w: window.innerWidth }));
   expectTrue('scorecard comparison: no horizontal overflow at 375px', o.s <= o.w, JSON.stringify(o));
   await page.screenshot({ path: `${OUT}/compare-scorecard-375.png`, fullPage: true });
   expectTrue('scorecard session: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
+console.log('── History by mode: 2 client scorecard, 1 personal scorecard, 2 legacy ──');
+{
+  // Stored newest first. Scorecard scores are recomputed from the levels on read:
+  // client A (positions 3, value 2) → 83, client B (listening 1, value 1) → 33, personal (positions 2, value 2) → 67.
+  const rate = (id, level, turn = 1) => ({ id, level, evidence: level ? [{ turn, quote: `Move ${turn}` }] : [], why: level ? 'Seen.' : 'Not observed in this conversation.' });
+  const card = (levels) => ({ rubricVersion: 1, competencies: ['discovery', 'listening', 'value', 'objections', 'positions', 'closing'].map((id, i) => rate(id, levels[id] || 0, (i % 6) + 1)),
+    rewrites: [], nextTime: 'Ask first.', languageFlags: [] });
+  const reasonTurns = turns.map((t, i) => ({ ...t, momentum: 50 + (i + 1) * 3, ...(i === 0 ? { stanceReason: 'Heard the value, still worried about the budget.' } : {}) }));
+  const scoredSession = (id, day, extra, levels) => ({ ...mk(id, day, 'Renewal with a price rise', { id: 'renewal-price-rise', name: 'Budget-pressured' }, 'medium', 0, [53, 56, 59, 62, 65, 68], [], []),
+    schemaVersion: 2, scorecard: card(levels), turns: reasonTurns,
+    debrief: { summary: 'Ask first.', annotations: [{ turnNumber: 1, text: 'Opened with the value.' }], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: 'Ask first.' }, ...extra });
+  const mixed = [
+    scoredSession('mc2', 9, { mode: 'client', packId: 'renewal-price-rise' }, { positions: 3, value: 2 }),
+    scoredSession('mp1', 8, { mode: 'personal', scenario: { title: 'Salary Negotiation', description: 'Seeded.', isCustom: false }, strategy: HARDBALL }, { positions: 2, value: 2 }),
+    scoredSession('mc1', 7, { mode: 'client', packId: 'renewal-price-rise' }, { listening: 1, value: 1 }),
+    mk('ml2', 4, 'Salary Negotiation', HARDBALL, 'medium', 95, [50, 55, 60, 65, 70, 75], ['Anchored high'], []),
+    mk('ml1', 2, 'Vendor Pricing', { id: 'evasive', name: 'Evasive' }, 'medium', 15, [50, 45, 40, 35, 30, 25], [], ['Never anchored']),
+  ];
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await (await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 })).newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.route('**/api/**', (route) => route.fulfill({ status: 500, body: '{}' }));
+  await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  // Client mode is current (the default): History opens on Client conversations
+  await page.evaluate((s) => { localStorage.setItem('tablestakes_sessions', s); localStorage.removeItem('tablestakes-prefs'); }, JSON.stringify(mixed));
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(600);
+
+  const sw = page.getByTestId('history-mode');
+  const pressed = async () => (await sw.locator('button[aria-pressed="true"]').textContent() || '').trim();
+  const swBox = await sw.getByRole('button', { name: 'Personal', exact: true }).boundingBox();
+  expectTrue('History opens on the current mode (Client conversations); switch buttons ≥44px', (await pressed()) === 'Client conversations' && !!swBox && swBox.height >= 44, JSON.stringify({ pressed: await pressed(), h: swBox && swBox.height }));
+  const read = async () => ({
+    cards: await page.locator('.session-card-enter').count(),
+    stats: ((await page.locator('.grid.grid-cols-3').first().evaluate((el) => el.innerText)) || '').replace(/\s+/g, ' ').trim(),
+    scoredNote: ((await page.getByTestId('stats-scored').textContent().catch(() => '')) || '').trim(),
+    points: await page.locator('[data-testid="trend-point"]').count(),
+    earlierPoints: await page.locator('[data-testid="trend-earlier"] circle').count(),
+    earlierLabel: ((await page.getByTestId('trend-earlier-label').textContent().catch(() => '')) || '').trim(),
+    tags: await page.getByTestId('earlier-scoring-tag').count(),
+    radar: await page.getByTestId('skill-radar').count(),
+  });
+  const client = await read();
+  expectTrue('Client tab: 2 sessions, average 58 over the two client scorecards, two trend points, no Earlier scoring',
+    client.cards === 2 && /^2 Sessions 58 Avg Score 83 Best Score$/i.test(client.stats) && client.points === 2 && client.earlierPoints === 0 && client.earlierLabel === '' && client.tags === 0 && client.scoredNote === '',
+    JSON.stringify(client));
+
+  // The Personal tab: 1 scorecard + 2 legacy; the average is the scorecard's 67 alone, never (67 + 95 + 15) / 3
+  await sw.getByRole('button', { name: 'Personal', exact: true }).click(); await page.waitForTimeout(400);
+  const personal = await read();
+  expectTrue('Personal tab: 3 sessions, average and best 67 from the one scorecard session (legacy 95 and 15 not averaged)',
+    (await pressed()) === 'Personal' && personal.cards === 3 && /^3 Sessions 67 Avg Score 67 Best Score$/i.test(personal.stats)
+      && personal.scoredNote === '1 scored. 2 with earlier scoring, not averaged.' && personal.tags === 2,
+    JSON.stringify(personal));
+  expectTrue('Personal trend: one point on the line, the two legacy points as the faint "Earlier scoring" series, no average line',
+    personal.points === 1 && personal.earlierPoints === 2 && /^Earlier scoring: a different method, not in the line or the average\.$/.test(personal.earlierLabel)
+      && (await page.getByText('avg', { exact: true }).count()) === 0,
+    JSON.stringify(personal));
+  const prefs = JSON.parse(await page.evaluate(() => localStorage.getItem('tablestakes-prefs')) || '{}');
+  expectTrue('the History choice is saved in tablestakes-prefs (historyMode), the setup mode untouched', prefs.historyMode === 'personal' && prefs.mode === 'client', JSON.stringify(prefs));
+
+  // Compare in Personal lists Personal sessions only; legacy beside scorecard is labelled
+  await page.getByRole('button', { name: 'Compare', exact: true }).click(); await page.waitForTimeout(300);
+  const pickRows = page.getByTestId('compare-picker').getByRole('checkbox');
+  const pickCount = await pickRows.count();
+  const pickText = (await page.getByTestId('compare-picker').textContent() || '');
+  await pickRows.nth(0).click(); await pickRows.nth(1).click();
+  await page.getByTestId('compare-picker').getByRole('button', { name: 'Compare', exact: true }).click(); await page.waitForTimeout(400);
+  const scoreRow = ((await page.getByTestId('compare-score-row').textContent()) || '').replace(/\s+/g, ' ').trim();
+  const compCells = await page.getByTestId('compare-competency-row').locator('.grid > div').count();
+  expectTrue('Compare picker shows the 3 Personal sessions only; legacy vs scorecard reads "Different scoring methods", competencies for the scorecard side only',
+    pickCount === 3 && !/Budget-pressured/.test(pickText) && /Earlier scoring/.test(pickText) && /^Different scoring methods/.test(scoreRow)
+      && (await page.getByTestId('compare-score-row').getByTestId('compare-delta').count()) === 0 && compCells === 1,
+    JSON.stringify({ pickCount, scoreRow, compCells }));
+  await page.screenshot({ path: `${OUT}/history-mixed-compare-375.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Back to history' }).click(); await page.waitForTimeout(300);
+
+  // The stance reason is kept in the expanded History card
+  await page.locator('.session-card-enter').first().getByRole('button').first().click(); await page.waitForTimeout(400);
+  const reasonLine = ((await page.getByTestId('session-turn-reason-1').first().textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+  expectTrue('expanded History card shows turn 1\'s change and reason (Personal wording: Momentum)', reasonLine === 'Momentum +3 · Heard the value, still worried about the budget.', reasonLine);
+  await page.screenshot({ path: `${OUT}/history-mixed-personal-375.png`, fullPage: true });
+
+  // Reopen History: the saved choice wins over the current mode
+  await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(500);
+  expectTrue('reopening History keeps the Personal choice', (await pressed()) === 'Personal');
+  // Drills tab follows the switch too (no drills seeded in either mode)
+  await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(300);
+  expectTrue('Drills tab renders under the Personal choice', await page.getByText('No drills yet').isVisible());
+  // Changing the mode on setup clears History's own choice: History opens on the new mode
+  await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
+  await page.getByTestId('mode-toggle').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(200);
+  await page.getByTestId('mode-toggle').getByRole('button', { name: 'Client conversations' }).click(); await page.waitForTimeout(200);
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(500);
+  const prefs2 = JSON.parse(await page.evaluate(() => localStorage.getItem('tablestakes-prefs')) || '{}');
+  expectTrue('after a mode change on setup, History opens on the current mode again', (await pressed()) === 'Client conversations' && !('historyMode' in prefs2), JSON.stringify(prefs2));
+
+  // Clear History in Client clears client sessions only
+  await page.getByRole('button', { name: 'Clear History', exact: true }).click(); await page.waitForTimeout(200);
+  const confirmText = ((await page.getByText(/This will delete your saved/).textContent().catch(() => '')) || '').trim();
+  await page.getByRole('button', { name: 'Delete All', exact: true }).click(); await page.waitForTimeout(300);
+  const left = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').map((s) => s.id));
+  const otherNote = ((await page.getByTestId('history-other-mode').textContent().catch(() => '')) || '').trim();
+  expectTrue('Clear History in Client deletes client sessions only and points to the Personal ones',
+    confirmText === 'This will delete your saved client conversations. This cannot be undone.' && JSON.stringify(left) === JSON.stringify(['mp1', 'ml2', 'ml1']) && otherNote === '3 sessions under Personal.',
+    JSON.stringify({ confirmText, left, otherNote }));
+  const o = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, w: window.innerWidth }));
+  expectTrue('History by mode: no horizontal overflow at 375px', o.s <= o.w, JSON.stringify(o));
+  expectTrue('History by mode: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   await browser.close();
 }
 

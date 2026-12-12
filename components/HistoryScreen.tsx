@@ -4,7 +4,6 @@ import { useState, useEffect, useRef, type ChangeEvent } from "react";
 import {
   getSessions,
   getDrillResults,
-  drillsForMode,
   clearSessions,
   exportHistory,
   importHistory,
@@ -15,10 +14,10 @@ import {
   type DrillResult,
 } from "@/lib/storage";
 import { skillProfile, clientSkillProfile, hasSkillEvidence } from "@/lib/skills";
-import type { Mode } from "@/lib/modes";
+import { MODES, MODE_LABELS, readPrefs, updatePrefs, type Mode } from "@/lib/modes";
+import { historyForMode, historyPatterns } from "@/lib/history";
 import SkillRadar from "./SkillRadar";
 import CompareView, { ComparePicker } from "./CompareView";
-import { detectPatterns } from "@/lib/patterns";
 import ScoreTrend from "./ScoreTrend";
 import StatsRow from "./StatsRow";
 import PatternInsights from "./PatternInsights";
@@ -32,11 +31,15 @@ interface HistoryScreenProps {
   /** Opens the drill picker; enables the "Try a one-move drill" call to action on an empty Drills tab. */
   onOpenDrills?: () => void;
   /**
-   * The current mode, for the skill radar only. "personal" (default): the four skill axes, as
-   * before. "client": the six scorecard competencies, from client sessions and client drills.
+   * The current mode. History opens on it unless History's own switch was used since the mode
+   * last changed (tablestakes-prefs historyMode). Everything below the switch reads the shown
+   * mode only. Default "personal".
    */
   mode?: Mode;
 }
+
+/** What one mode's history is called in sentences: "client conversations", "Personal sessions". */
+const MODE_NOUNS: Record<Mode, string> = { client: "client conversations", personal: "Personal sessions" };
 
 type HistoryTab = "negotiations" | "drills";
 
@@ -50,6 +53,11 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
   const [sessions, setSessions] = useState<SessionResult[]>([]);
   // Read for the skill radar only; DrillHistory keeps its own list
   const [drills, setDrills] = useState<DrillResult[]>([]);
+  // The mode shown: History's own last choice, else the current mode (browser only; the
+  // screen is never server-rendered in the app)
+  const [historyMode, setHistoryMode] = useState<Mode>(() =>
+    typeof window === "undefined" ? mode : readPrefs().historyMode ?? mode
+  );
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [activeTab, setActiveTab] = useState<HistoryTab>("negotiations");
   const [transferStatus, setTransferStatus] = useState<TransferStatus>(null);
@@ -88,14 +96,26 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
     if (typeof window !== "undefined") window.scrollTo({ top: 0 });
   };
 
+  // Everything below the switch reads this mode only
+  const view = historyForMode(sessions, drills, historyMode);
+
+  const chooseHistoryMode = (next: Mode) => {
+    if (next === historyMode) return;
+    setHistoryMode(next);
+    updatePrefs({ historyMode: next });
+    exitCompare();
+    setShowClearConfirm(false);
+  };
+
   const comparePair = compareIds
-    .map((id) => sessions.find((s) => s.id === id))
+    .map((id) => view.sessions.find((s) => s.id === id))
     .filter((s): s is SessionResult => Boolean(s));
 
+  // Clears the shown mode's sessions only
   const handleClear = () => {
-    clearSessions();
+    clearSessions(historyMode);
     exitCompare();
-    setSessions([]);
+    setSessions(getSessions());
     setShowClearConfirm(false);
   };
 
@@ -135,7 +155,8 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
     });
   };
 
-  const patterns = detectPatterns(sessions);
+  // Scorecard sessions only: Earlier scoring is a different method
+  const patterns = historyPatterns(view.sessions);
 
   return (
     <div className="screen-enter px-4 py-6 space-y-6 pb-24">
@@ -157,6 +178,28 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
         >
           New Session
         </button>
+      </div>
+
+      {/* Mode switch: everything below reads the chosen mode only */}
+      <div
+        role="group"
+        aria-label="History for"
+        data-testid="history-mode"
+        className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-subtle bg-surface-raised"
+      >
+        {MODES.map((m) => (
+          <button
+            key={m}
+            type="button"
+            aria-pressed={historyMode === m}
+            onClick={() => chooseHistoryMode(m)}
+            className={`min-h-[44px] px-2 rounded-md text-sm font-medium transition-colors ${
+              historyMode === m ? "bg-accent/15 text-accent" : "text-muted hover:text-gray-200"
+            }`}
+          >
+            {MODE_LABELS[m]}
+          </button>
+        ))}
       </div>
 
       {/* Tabs */}
@@ -183,34 +226,33 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
         </button>
       </div>
 
-      {/* Skill radar: both tabs, once there is enough history */}
+      {/* Skill radar: both tabs, once the shown mode has enough history */}
       {compareMode === "off" &&
-        (mode === "client" ? (
-          hasSkillEvidence(sessions.filter((s) => s.mode === "client").length, drillsForMode(drills, "client").length) ? (
-            <SkillRadar mode="client" profile={clientSkillProfile(sessions, drills)} />
-          ) : (
-            // Earlier Personal (or pre-mode) history only: say where its radar went
-            hasSkillEvidence(sessions.length, drillsForMode(drills, "personal").length) && (
-              <p className="text-xs text-muted" data-testid="skill-radar-mode-note">
-                The radar shows client sessions and drills. Switch to Personal for your earlier games.
-              </p>
-            )
-          )
+        hasSkillEvidence(view.sessions.length, view.drills.length) &&
+        (historyMode === "client" ? (
+          <SkillRadar mode="client" profile={clientSkillProfile(view.sessions, view.drills)} />
         ) : (
-          hasSkillEvidence(sessions.length, drillsForMode(drills, "personal").length) && <SkillRadar profile={skillProfile(sessions, drills)} />
+          <SkillRadar profile={skillProfile(view.sessions, view.drills)} />
         ))}
 
       {/* Tab content */}
       {activeTab === "negotiations" && (
         <>
-          {sessions.length === 0 ? (
+          {view.sessions.length === 0 ? (
             <div className="text-center py-16 space-y-4">
               <p className="font-display text-lg text-gray-200 italic">
                 No sessions yet
               </p>
               <p className="text-sm text-muted">
-                Complete your first negotiation to start tracking your progress.
+                {historyMode === "client"
+                  ? "Finish your first client conversation to start tracking your progress."
+                  : "Complete your first negotiation to start tracking your progress."}
               </p>
+              {view.other.sessions > 0 && (
+                <p className="text-xs text-muted" data-testid="history-other-mode">
+                  {plural(view.other.sessions, "session", "sessions")} under {MODE_LABELS[view.other.mode]}.
+                </p>
+              )}
               <button
                 onClick={onNewSession}
                 className="btn-primary px-6 py-3 rounded-lg text-sm tracking-wide mt-4"
@@ -222,7 +264,7 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
             <CompareView a={comparePair[0]} b={comparePair[1]} onBack={exitCompare} />
           ) : compareMode === "select" ? (
             <ComparePicker
-              sessions={sessions}
+              sessions={view.sessions}
               selectedIds={compareIds}
               onToggle={toggleCompareId}
               onCompare={showComparison}
@@ -231,8 +273,8 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
           ) : (
             <>
               {/* Section A: Performance Overview */}
-              <ScoreTrend sessions={sessions} />
-              <StatsRow sessions={sessions} />
+              <ScoreTrend sessions={view.sessions} />
+              <StatsRow sessions={view.sessions} />
               <PatternInsights insights={patterns} />
 
               {/* Section B: Session List */}
@@ -241,7 +283,7 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
                   <h3 className="text-xs font-mono text-muted tracking-wider uppercase">
                     Past Sessions
                   </h3>
-                  {sessions.length >= 2 && (
+                  {view.sessions.length >= 2 && (
                     <button
                       type="button"
                       onClick={() => setCompareMode("select")}
@@ -251,7 +293,7 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
                     </button>
                   )}
                 </div>
-                {sessions.map((session) => (
+                {view.sessions.map((session) => (
                   <SessionCard key={session.id} session={session} />
                 ))}
               </div>
@@ -261,7 +303,7 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
                 {showClearConfirm ? (
                   <div className="bg-surface-raised border border-danger/30 rounded-lg p-4 space-y-3">
                     <p className="text-sm text-gray-200">
-                      This will delete all saved sessions. This cannot be undone.
+                      This will delete your saved {MODE_NOUNS[historyMode]}. This cannot be undone.
                     </p>
                     <div className="flex gap-2">
                       <button
@@ -292,7 +334,9 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
         </>
       )}
 
-      {activeTab === "drills" && <DrillHistory key={drillsVersion} onCleared={() => setDrills([])} onStartDrill={onOpenDrills} />}
+      {activeTab === "drills" && (
+        <DrillHistory key={drillsVersion} mode={historyMode} onCleared={() => setDrills(getDrillResults())} onStartDrill={onOpenDrills} />
+      )}
 
       {/* Export / Import (both histories) */}
       <div className="space-y-1">

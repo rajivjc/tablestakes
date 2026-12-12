@@ -1450,7 +1450,7 @@ rec('── 9. Client conversation ──');
   assert(empty.ai && empty.open && /with Morgan Hale · Operations Director/.test(brief) && /You speak first\./.test(brief),
     `CL2. client chat opens with the AI-client line and the pack brief ${JSON.stringify({ empty, brief: brief.slice(0, 120) })}`);
   const stances = [], reasons = [];
-  let watcher = null, sendLabel = null, leave = null, snapshot = null, axes = null, bubbleLabel = null, meterColours = null;
+  let watcher = null, sendLabel = null, leave = null, snapshot = null, axes = null, bubbleLabel = null, meterColours = null, resumed = null;
   for (let t = 1; t <= 6; t++) {
     if (t === 6) sendLabel = (await page.getByTestId('send-button').textContent()).trim();
     await page.locator('textarea').last().fill(`Turn ${t}: the 9% covers two new sites and priority support. What would make this work for your finance team?`);
@@ -1474,6 +1474,14 @@ rec('── 9. Client conversation ──');
       await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(250);
       snapshot = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tablestakes-inprogress') || 'null'));
     }
+    if (t === 3) {
+      // Reload mid-game: the resumed meter shows turn 3's reason again (kept in the snapshot)
+      await page.reload({ waitUntil: 'networkidle' });
+      const beforeResume = await page.getByTestId('stance-reason').count();
+      await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
+      resumed = { beforeResume, reason: ((await page.getByTestId('stance-reason').textContent().catch(() => '')) || '').trim(),
+        label: ((await page.getByTestId('momentum-label').textContent().catch(() => '')) || '').trim() };
+    }
     if (t === 5) {
       await check('client / conversation turn 5'); await shot('13b-client-t5');
       meterColours = await page.evaluate(() => ({
@@ -1493,8 +1501,11 @@ rec('── 9. Client conversation ──');
     `CL4. the evaluator's reason (≤12 words) shows under the meter after each turn ${JSON.stringify(reasons)}`);
   assert(/^Leave this conversation\? It won't be saved\./.test(leave) && sendLabel === 'Final reply' && bubbleLabel >= 1,
     `CL5. client wording: header "New session" confirm, "Final reply", the client's name on bubbles ${JSON.stringify({ leave, sendLabel, bubbleLabel })}`);
-  assert(snapshot && snapshot.v === 3 && snapshot.mode === 'client' && snapshot.packId === 'renewal-price-rise' && snapshot.strategyChoice === 'random' && snapshot.isCustom === false,
-    `CL6. the in-progress snapshot keeps the mode and pack ${JSON.stringify(snapshot && { v: snapshot.v, mode: snapshot.mode, packId: snapshot.packId, strategyChoice: snapshot.strategyChoice })}`);
+  assert(snapshot && snapshot.v === 4 && snapshot.mode === 'client' && snapshot.packId === 'renewal-price-rise' && snapshot.strategyChoice === 'random' && snapshot.isCustom === false
+      && JSON.stringify(snapshot.stanceReasons) === JSON.stringify([stanceReason(1), stanceReason(2)]),
+    `CL6. the in-progress snapshot (v4) keeps the mode, pack and each turn's stance reason ${JSON.stringify(snapshot && { v: snapshot.v, mode: snapshot.mode, packId: snapshot.packId, strategyChoice: snapshot.strategyChoice, reasons: snapshot.stanceReasons })}`);
+  assert(resumed && resumed.beforeResume === 0 && resumed.reason === stanceReason(3) && resumed.label === 'Neutral',
+    `CL6b. after a reload mid-game, the resumed meter shows the last turn's stance reason again ${JSON.stringify(resumed)}`);
   await page.waitForTimeout(3400);
   const rv = await watcher;
   assert(rv && !rv.question && rv.lines.length > 0 && rv.lines.every(l => /Reading your six replies|Checking each quote|Rating six competencies/.test(l)),
@@ -1509,6 +1520,11 @@ rec('── 9. Client conversation ──');
   const row2Colour = await page.getByTestId('turn-delta-2').evaluate((el) => getComputedStyle(el).color);
   assert(/Client:/.test(row2) && /Stance \+18/.test(row2) && !/Them:|Momentum/.test(row2) && !greenOrRed.test(row2Colour),
     `CL8b. the review's turn rows read Client / Stance in a neutral colour ${JSON.stringify({ row2: row2.slice(0, 160), row2Colour })}`);
+  const row2Reason = ((await page.getByTestId('turn-reason-2').textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+  const savedTurns = await page.evaluate(() => (JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0] || {}).turns || []);
+  assert(row2Reason === `· ${stanceReason(2)}` && /Stance \+18 · Turn 2: heard the value/.test(row2)
+      && savedTurns.length === 6 && savedTurns.every((t, i) => t.stanceReason === stanceReason(i + 1)),
+    `CL8c. the stance reason sits next to the delta in the review's turn rows, and each turn's reason is saved with the session (one resumed mid-game) ${JSON.stringify({ row2Reason, saved: savedTurns.map((t) => t.stanceReason) })}`);
   await check('client / review'); await shot('13c-client-review');
   {
     await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(300);

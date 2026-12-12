@@ -43,7 +43,9 @@ function makeSession(id, iso, score, title, extra = {}) {
   };
 }
 const seedSessions = [
-  makeSession('seed-1', '2026-12-01T10:00:00.000Z', 68, 'Salary Negotiation'),
+  // Turn 2 keeps the observer's stance reason: it must survive export and import
+  makeSession('seed-1', '2026-12-01T10:00:00.000Z', 68, 'Salary Negotiation',
+    { turns: turns(6).map((t) => (t.turnNumber === 2 ? { ...t, stanceReason: 'Named a number before they did.' } : t)) }),
   // A Client conversations session: the mode, pack and client profile must survive export and import
   makeSession('seed-2', '2026-12-05T10:00:00.000Z', 81, 'Renewal with a price rise',
     { mode: 'client', packId: 'renewal-price-rise', strategy: { id: 'renewal-price-rise', name: 'Budget-pressured' } }),
@@ -92,7 +94,8 @@ async function importFile(name, contents, mimeType = 'application/json') {
 rec('── 0. Seed 3 sessions + 2 drills, open History ──');
 // debug_analytics=1 so the export event can be checked (ANL-1); it only adds console.debug lines
 await page.goto(`${BASE}/?debug_analytics=1`, { waitUntil: 'networkidle' });
-await page.evaluate(([sk, dk, s, d]) => { localStorage.setItem(sk, s); localStorage.setItem(dk, d); },
+// Personal mode: History opens on Personal (two of the three sessions); the client ones sit under the switch
+await page.evaluate(([sk, dk, s, d]) => { localStorage.setItem(sk, s); localStorage.setItem(dk, d); localStorage.setItem('tablestakes-prefs', JSON.stringify({ planFirst: false, mode: 'personal' })); },
   [SESSIONS_KEY, DRILLS_KEY, JSON.stringify(seedSessions), JSON.stringify(seedDrills)]);
 await page.reload({ waitUntil: 'networkidle' });
 await page.getByRole('button', { name: /History/ }).first().click();
@@ -121,15 +124,24 @@ expectTrue('export has version 1, exportedAt, 3 sessions and 2 drills',
   `version=${exported.version} sessions=${exported.sessions?.length} drills=${exported.drills?.length}`);
 
 // ── 2. Clear both histories, import ──
-rec('── 2. Clear History, then Import ──');
+rec('── 2. Clear History (each mode), then Import ──');
+const historySwitch = (name) => page.getByTestId('history-mode').getByRole('button', { name, exact: true });
 await page.getByRole('button', { name: 'Clear History', exact: true }).click();
 await page.getByRole('button', { name: 'Delete All' }).click();
 await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(300);
 await page.getByRole('button', { name: 'Clear Drill History' }).click();
 await page.getByRole('button', { name: 'Delete All' }).click();
+const personalCleared = await counts();
+expectTrue('clearing in Personal keeps the client session and drill', personalCleared.sessions === 1 && personalCleared.drills === 1, JSON.stringify(personalCleared));
+await historySwitch('Client conversations').click(); await page.waitForTimeout(300);
+await page.getByRole('button', { name: 'Clear Drill History' }).click();
+await page.getByRole('button', { name: 'Delete All' }).click();
+await page.getByRole('button', { name: 'Negotiations', exact: true }).click(); await page.waitForTimeout(300);
+await page.getByRole('button', { name: 'Clear History', exact: true }).click();
+await page.getByRole('button', { name: 'Delete All' }).click();
 const cleared = await counts();
 expectTrue('both histories cleared', cleared.sessions === 0 && cleared.drills === 0, JSON.stringify(cleared));
-await page.getByRole('button', { name: 'Negotiations', exact: true }).click(); await page.waitForTimeout(300);
+await historySwitch('Personal').click(); await page.waitForTimeout(300);
 expectTrue('Import is reachable from the empty state', await importBtn.isVisible());
 const msg2 = await importFile('history.json', fs.readFileSync(exportPath));
 const restored = await counts();
@@ -141,6 +153,10 @@ expectTrue('session list re-rendered', (await page.getByText('Vendor Pricing').c
   expectTrue('the client session keeps its mode, pack and profile through export and import',
     !!back && back.mode === 'client' && back.packId === 'renewal-price-rise' && back.strategy.name === 'Budget-pressured',
     JSON.stringify(back && { mode: back.mode, packId: back.packId, strategy: back.strategy }));
+  const first = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').find((x) => x.id === 'seed-1'));
+  expectTrue('a turn\'s stance reason survives export and import; turns without one have none',
+    !!first && first.turns[1].stanceReason === 'Named a number before they did.' && !('stanceReason' in first.turns[0]),
+    JSON.stringify(first && first.turns.slice(0, 2)));
 }
 {
   const back = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]'));
@@ -150,8 +166,12 @@ expectTrue('session list re-rendered', (await page.getByText('Vendor Pricing').c
     JSON.stringify({ d1: d1 && d1.mode, d2: d2 && [d2.mode, d2.schemaVersion] }));
 }
 await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(300);
-expectTrue('drill list re-rendered', (await page.getByText('Vendor renewal').count()) > 0);
+const personalDrill = (await page.getByText('Opening offer on a used car').count()) > 0 && (await page.getByText('Vendor renewal').count()) === 0;
+await historySwitch('Client conversations').click(); await page.waitForTimeout(300);
+const clientDrill = (await page.getByText('Vendor renewal').count()) > 0 && (await page.getByText('Opening offer on a used car').count()) === 0;
+expectTrue('drill list re-rendered, each drill under its own mode', personalDrill && clientDrill, JSON.stringify({ personalDrill, clientDrill }));
 await check('after import'); await shot('02-after-import');
+await historySwitch('Personal').click(); await page.waitForTimeout(300);
 await page.getByRole('button', { name: 'Negotiations', exact: true }).click(); await page.waitForTimeout(300);
 
 // ── 3. Import again ──

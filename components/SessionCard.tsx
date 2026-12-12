@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import type { SessionResult } from "@/lib/storage";
+import { sessionModeOf, type SessionResult } from "@/lib/storage";
+import { cleanStanceReason, formatDelta } from "@/lib/momentum";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import ScorecardView from "@/components/Scorecard";
 import { TOTAL_TURNS } from "@/lib/config";
@@ -96,6 +97,12 @@ export default function SessionCard({ session }: SessionCardProps) {
                 {session.strategyGuess.correct ? "read" : "missed"}
               </span>
             )}
+            {!session.scorecard && (
+              // A legacy score: a different method from the scorecard numbers around it
+              <span data-testid="earlier-scoring-tag" className="text-[10px] font-mono px-1.5 py-0.5 rounded text-muted border border-subtle">
+                Earlier scoring
+              </span>
+            )}
             {session.curveballLabel && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-400/15 text-red-400">
                 {session.curveballLabel}
@@ -120,7 +127,7 @@ export default function SessionCard({ session }: SessionCardProps) {
             score={session.score}
             difficultyLabel={difficultyName(session.difficulty)}
           />
-          <TurnNotes annotations={session.debrief.annotations} />
+          <TurnNotes annotations={session.debrief.annotations} turns={session.turns} client={sessionModeOf(session) === "client"} />
           {session.planAdherence && (
             <div className="space-y-2 pt-2 border-t border-subtle">
               <p className="text-xs font-mono text-muted tracking-wider uppercase">
@@ -151,7 +158,7 @@ export default function SessionCard({ session }: SessionCardProps) {
             </div>
           )}
 
-          <TurnNotes annotations={session.debrief.annotations} />
+          <TurnNotes annotations={session.debrief.annotations} turns={session.turns} client={sessionModeOf(session) === "client"} />
 
           {/* Tactics Used */}
           {session.debrief.tacticsUsed.length > 0 && (
@@ -240,17 +247,49 @@ export default function SessionCard({ session }: SessionCardProps) {
   );
 }
 
-/** The stored turn-by-turn notes, shown in both the scorecard and the legacy view. */
-function TurnNotes({ annotations }: { annotations: SessionResult["debrief"]["annotations"] }) {
-  if (annotations.length === 0) return null;
+/**
+ * The stored turn-by-turn notes, shown in both the scorecard and the legacy view, each with the
+ * observer's stance (Client) or momentum (Personal) change and short reason for that turn when
+ * one was kept. A turn without a reason shows no reading line. With no notes, the turns that
+ * have a reason are listed on their own.
+ */
+export function TurnNotes({ annotations, turns, client }: { annotations: SessionResult["debrief"]["annotations"]; turns: SessionResult["turns"]; client: boolean }) {
+  const byTurn = new Map(turns.map((t) => [t.turnNumber, t]));
+  const reading = (turnNumber: number) => {
+    const t = byTurn.get(turnNumber);
+    const reason = cleanStanceReason(t?.stanceReason);
+    if (!t || !reason) return null;
+    const prev = turnNumber > 1 ? byTurn.get(turnNumber - 1)?.momentum : 50;
+    const delta = typeof prev === "number" ? formatDelta(Math.round(t.momentum - prev)) : null;
+    return (
+      <p className="text-[11px] font-mono text-muted" data-testid={`session-turn-reason-${turnNumber}`}>
+        {client ? "Stance" : "Momentum"}
+        {delta && <> <span className="text-gray-300">{delta}</span></>}
+        <span className="font-sans text-xs text-gray-400">
+          {" · "}
+          {reason}
+        </span>
+      </p>
+    );
+  };
+  const rows =
+    annotations.length > 0
+      ? annotations.map((a) => ({ turn: a.turnNumber, text: a.text as string | null }))
+      : turns.filter((t) => cleanStanceReason(t.stanceReason)).map((t) => ({ turn: t.turnNumber, text: null }));
+  if (rows.length === 0) return null;
   return (
     <div data-testid="session-turn-notes">
       <p className="text-xs font-mono text-muted tracking-wider uppercase mb-2">Turn-by-Turn</p>
       <div className="space-y-1.5">
-        {annotations.map((a, i) => (
-          <p key={i} className="text-xs text-gray-400 leading-relaxed">
-            {a.text}
-          </p>
+        {rows.map((r, i) => (
+          <div key={i} className="space-y-0.5">
+            {r.text !== null ? (
+              <p className="text-xs text-gray-400 leading-relaxed">{r.text}</p>
+            ) : (
+              <p className="text-[11px] font-mono text-muted">Turn {r.turn}</p>
+            )}
+            {reading(r.turn)}
+          </div>
         ))}
       </div>
     </div>

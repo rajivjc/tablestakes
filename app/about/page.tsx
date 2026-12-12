@@ -113,7 +113,7 @@ const ROLES: Item[] = [
   {
     term: "The stance observer",
     detail:
-      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter. In Personal mode it reads the balance of power instead. It is a guide during the conversation and is not part of the score.",
+      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter and kept with that turn in your history. In Personal mode it reads the balance of power instead. It is a guide during the conversation and is not part of the score.",
   },
   {
     term: "The judge",
@@ -153,7 +153,7 @@ const NOT_THE_SCORE: string[] = [
   "Not a prediction of how a real conversation will go. Six exchanges with a simulated client show part of a skill at best.",
   "Not checked by people. One model reads one transcript; no expert has rated these conversations.",
   "Not about tone of voice, pace or timing. Only the words you typed are judged.",
-  "Not comparable with games from before the scorecard, which kept the earlier grader's single number.",
+  "Not comparable with games from before the scorecard, which kept the earlier grader's single number. History marks those as Earlier scoring and keeps them out of the average, the trend line and comparisons.",
 ];
 
 /** Results of the live reliability run of the judge. Synthetic fixtures, author-ranked. */
@@ -224,7 +224,7 @@ const SAFETY: Item[] = [
 const PRIVACY: string[] = [
   "No accounts, no cookies, no database of games. Nothing you type is stored on the server.",
   "Your negotiations and drill results are saved in this browser's localStorage and nowhere else. Up to 50 games and 100 drills.",
-  "Clear them from History. The Negotiations and Drills tabs each have their own clear button.",
+  "Clear them from History, one mode at a time. The Negotiations and Drills tabs each have their own clear button.",
   "To generate replies and scores, your scenario and messages are sent to Anthropic's API for that request.",
   "A game in progress is kept in this tab's sessionStorage so a reload can resume it. It is cleared when the debrief arrives or you start over.",
   "Share result asks the server to draw an image from numbers and ids only: score, opponent, difficulty, scenario type and momentum. Nothing you wrote is sent.",

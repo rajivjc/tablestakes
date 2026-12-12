@@ -4,7 +4,8 @@
  * Every access is wrapped in try/catch, and reads are validated; anything that
  * does not look exactly like a game in progress is discarded, including a snapshot
  * older than the server's 24-hour session window and any v1 snapshot. A v2 snapshot (from
- * before modes) is read as a Personal game with no pack.
+ * before modes) is read as a Personal game with no pack; v2 and v3 snapshots (from before
+ * stance reasons were kept) read with no reasons.
  *
  * The snapshot holds the sealed session (the opaque token and one reply MAC per
  * completed turn) exactly as the server issued it. It never holds a Random game's
@@ -16,6 +17,7 @@ import { CURVEBALLS } from "./curveballs";
 import { TOTAL_TURNS } from "./config";
 import { isMode, type Mode } from "./modes";
 import { getPackById } from "./packs";
+import { cleanStanceReason } from "./momentum";
 
 export const IN_PROGRESS_KEY = "tablestakes-inprogress";
 
@@ -36,8 +38,11 @@ export const IN_PROGRESS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const TOKEN_PATTERN = /^s1\.[A-Za-z0-9_-]{40,1000}$/;
 const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
+/** The snapshot version written now. */
+export const IN_PROGRESS_VERSION = 4;
+
 export interface InProgressGame {
-  v: 3;
+  v: 4;
   /** When the snapshot was written (ms since the epoch). */
   savedAt: number;
   mode: Mode;
@@ -53,6 +58,11 @@ export interface InProgressGame {
   /** Exactly the conversation already sent to the server. */
   messages: InProgressMessage[];
   momentumHistory: number[];
+  /**
+   * The observer's short reason for each completed turn's reading, in order (null where it gave
+   * none), cleaned with cleanStanceReason. One per completed turn.
+   */
+  stanceReasons: (string | null)[];
   /** Completed turns, 1..6. */
   turnNumber: number;
   /** The sealed session token from turn 1 (opaque to the browser). */
@@ -67,9 +77,9 @@ export interface InProgressGame {
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Validate a snapshot. Only v3 is a valid InProgressGame; readInProgress also upgrades v2. */
+/** Validate a snapshot. Only v4 is a valid InProgressGame; loadInProgress also upgrades v2 and v3. */
 export function isValidInProgress(v: unknown, now = Date.now()): v is InProgressGame {
-  if (!isObj(v) || v.v !== 3) return false;
+  if (!isObj(v) || v.v !== IN_PROGRESS_VERSION) return false;
   if (!isMode(v.mode)) return false;
   if (v.packId !== null) {
     if (v.mode !== "client" || !getPackById(v.packId) || v.isCustom !== false) return false;
@@ -78,11 +88,27 @@ export function isValidInProgress(v: unknown, now = Date.now()): v is InProgress
   return isValidBody(v, now);
 }
 
-/** v2 snapshots (before modes) are Personal games: upgrade them so a reload can still resume. */
+/**
+ * Older snapshots, upgraded so a reload can still resume them: v2 (before modes) is a Personal
+ * game with no pack, and v2 and v3 (before stance reasons were kept) have no reasons. A v4
+ * snapshot's reasons are cleaned again; a reasons list that does not match the turns reads as
+ * no reasons rather than discarding the game.
+ */
 export function upgradeInProgress(v: unknown): unknown {
-  if (!isObj(v) || v.v !== 2) return v;
-  if ("mode" in v || "packId" in v) return v;
-  return { ...v, v: 3, mode: "personal", packId: null };
+  if (!isObj(v)) return v;
+  let game = v;
+  if (game.v === 2) {
+    if ("mode" in game || "packId" in game) return v;
+    game = { ...game, v: 3, mode: "personal", packId: null };
+  }
+  if (game.v === 3) {
+    if ("stanceReasons" in game) return v;
+    game = { ...game, v: IN_PROGRESS_VERSION, stanceReasons: [] };
+  }
+  if (game.v !== IN_PROGRESS_VERSION) return game;
+  const turns = typeof game.turnNumber === "number" && Number.isInteger(game.turnNumber) && game.turnNumber > 0 ? game.turnNumber : 0;
+  const raw = Array.isArray(game.stanceReasons) && game.stanceReasons.length === turns ? game.stanceReasons : [];
+  return { ...game, stanceReasons: Array.from({ length: turns }, (_, i) => cleanStanceReason(raw[i])) };
 }
 
 function isValidBody(v: Record<string, unknown>, now: number): boolean {
@@ -115,6 +141,9 @@ function isValidBody(v: Record<string, unknown>, now: number): boolean {
   if (typeof v.sessionToken !== "string" || !TOKEN_PATTERN.test(v.sessionToken)) return false;
   if (!Array.isArray(v.replyMacs) || v.replyMacs.length !== t) return false;
   if (!v.replyMacs.every((m) => typeof m === "string" && MAC_PATTERN.test(m))) return false;
+
+  if (!Array.isArray(v.stanceReasons) || v.stanceReasons.length !== t) return false;
+  if (!v.stanceReasons.every((r) => r === null || (typeof r === "string" && r !== ""))) return false;
 
   if (!Array.isArray(v.momentumHistory) || v.momentumHistory.length !== t + 1) return false;
   if (!v.momentumHistory.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 100)) return false;

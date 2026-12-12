@@ -1,7 +1,10 @@
 # Debrief grader eval
 
-Measures how consistently the debrief grader scores the same transcript, and whether it orders
-transcripts of known quality correctly. It is **not** part of `npm test` and no CI job runs it.
+Measures how consistently the debrief grader rates the same transcript, whether it orders
+transcripts of known quality correctly, and whether a one-line change moves the right
+competency. It follows the rubric v1 scorecard (six competencies rated 0–3 with quoted evidence;
+the overall score is computed from the levels in code). It is **not** part of `npm test`; CI runs
+the mock mode only.
 
 ```bash
 EVAL_MOCK=1 npm run eval:debrief -- --yes   # stub client: no key, no network, no cost
@@ -22,11 +25,12 @@ Without a key and without `EVAL_MOCK=1` it exits 1 with `Set ANTHROPIC_API_KEY o
 ## How it matches production
 
 The runner sends the same request as `handleDebrief` in `app/api/negotiate/route.ts` for a preset
-scenario with no prep plan and no curveball: `buildDebriefPrompt` from `lib/prompts.ts`, strategy and
-difficulty resolved from `lib/server/*`, transcript formatting from `lib/server/debrief.ts`, model id
-and `max_tokens` from `lib/server/model.ts`, text extraction from `lib/server/modelText.ts` (a truncated
-reply counts as a parse failure), `parseDebriefResponse`, and the 0–100 clamp; the route uses the same
-modules.
+scenario with no prep plan and no curveball: `buildDebriefPrompt` from `lib/prompts.ts` (rubric
+anchors from `lib/server/rubric.ts`), the strategy resolved from `lib/server/*`, and the request
+body from `debriefRequestBody` in `lib/server/debrief.ts` (model id, `max_tokens` and temperature 0
+from `lib/server/model.ts`). Text extraction is `lib/server/modelText.ts` (a truncated reply counts
+as a parse failure), then `parseDebriefResponse`, which verifies every quote against the fixture's
+own user messages exactly as the route does, and `overallFromLevels` for the overall score.
 Every fixture message is checked with the route's `validateInput`.
 
 ## Output
@@ -34,22 +38,43 @@ Every fixture message is checked with the route's `validateInput`.
 Written to `eval-results/<date>.json` and `.md` (`-mock` suffix for mock runs, `-2`, `-3`… if the
 file exists). `eval-results/` is git-ignored; results are not committed.
 
-- per fixture: mean, sample stdev, min, max, scored runs, parse failures, call errors
-- Spearman rho between each fixture's mean score and its expected order (+1 = perfect)
-- weak-over-strong inversion rate: over every (weak-tier run, strong-tier run) pair, the share
+- per fixture: mean, sample stdev, min and max of the derived overall score, runs with no overall
+  (fewer than 2 competencies observed), parse failures, call errors, and per competency the modal
+  level and the share of runs at it
+- **per-competency modal-level agreement**: for each competency, the share of runs at that
+  fixture's most common level, averaged over fixtures (1 = every run gives the same level)
+- **SD of the derived overall score**: mean and max across fixtures
+- **Spearman rho** between each ranked fixture's mean overall and its expected order (+1 = perfect)
+- **weak-over-strong inversion rate**: over every (weak-tier run, strong-tier run) pair, the share
   where the weak transcript scored higher
-- parse-failure rate over completed calls
+- **minimal pairs**: for each variant, the targeted competency's mean level against its base, and
+  whether it moved the labelled way (strictly); reported as the share of pairs that did
+- **verbatim-quote rate**: quotes that survived verification over quotes returned (and the same
+  for rewrites)
+- **parse-failure rate** over completed calls
 
-Mock figures exercise the pipeline only; the stub's scores say nothing about the real grader.
+Mock figures exercise the pipeline only; the stub's ratings say nothing about the real grader.
+The cost line prints a typical estimate (about 1,000 output tokens a call) and an upper bound
+(`max_tokens` for every call).
 
 ## Fixtures
 
-`fixtures/*.json`: 10 **synthetic** 12-message transcripts on the three presets
-(3 strong, 4 mediocre, 3 weak). Each has `expectedRank` (1 = best, unique) and a one-line
-`rationale`. They were written to be clearly separable, so they test consistency more than
-fine-grained judgement.
+`fixtures/*.json`: 14 **synthetic** 12-message transcripts on the three presets.
+
+- 10 ranked fixtures (3 strong, 4 mediocre, 3 weak), each with `expectedRank` (1 = best, unique)
+  and a one-line `rationale`. They were written to be clearly separable, so they test consistency
+  more than fine-grained judgement.
+- 4 **minimal pairs** (`11-pair-*` to `14-pair-*`): a copy of a ranked fixture with one user line
+  improved or broken, and `pair: {base, competency, direction, turn}`. The loader checks that the
+  variant differs from its base in that one user turn only. They target within-tier ordering,
+  the weak spot of the pre-scorecard grader: closing better and positions worse on a mediocre
+  salary talk, discovery better on a mediocre client call, closing worse on a strong salary talk.
 
 **Follow-up:** expert labelling. The ranks here are the author's judgement. Before using these
 numbers to compare prompt changes, have the fixtures (and ideally real, consented transcripts)
 ranked independently by people with negotiation-coaching experience, and replace `expectedRank`
 with their consensus.
+
+**Live run:** no live run of the scorecard grader yet. The earlier live run (temperature 0, old
+single-number grader) measured that grader, not this one; run this harness live once and record
+the result before quoting any consistency figure.

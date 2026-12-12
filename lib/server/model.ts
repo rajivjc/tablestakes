@@ -21,8 +21,13 @@ export const MAX_TOKENS = {
   negotiatorCurveball: 200,
   /** Momentum score: {"score": n}. */
   momentum: 50,
-  /** Full debrief JSON (score, 6 annotations, tactics, flags, plan adherence). */
-  debrief: 1000,
+  /**
+   * Full debrief JSON: six competency ratings with quotes, up to 3 rewrites, the next-time line,
+   * language flags, 6 annotations and plan adherence. A realistic full reply is about 900
+   * tokens; one with every list full and every text at its cap is about 2,600. Both are checked
+   * in tests/debriefPrompt.test.ts.
+   */
+  debrief: 3000,
   /** Drill grade JSON (score, verdict, what worked, what to improve). */
   drill: 300,
 } as const;
@@ -37,6 +42,9 @@ export const MODEL_TIMEOUT_MS = {
   debrief: 25_000,
   drill: 12_000,
 } as const;
+
+/** Debrief sampling temperature: 0, so the same transcript gets the same rating. */
+export const DEBRIEF_TEMPERATURE = 0;
 
 /** Retries per model call (the SDK default is 2; one keeps the worst case inside the route budget). */
 export const MODEL_MAX_RETRIES = 1;

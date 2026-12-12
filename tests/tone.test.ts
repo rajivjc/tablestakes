@@ -129,8 +129,31 @@ describe("confidence", () => {
     expect(scoreSignals(worst)).toBe(Math.max(0, 60 - 30 - 8 - 16 - 20));
   });
 
-  it("drops slightly when most sentences are questions", () => {
-    expect(scoreSignals(sig("Is that your best offer? Can you do better? Really?"))).toBe(55);
+  it("does not penalise a message made mostly of questions", () => {
+    expect(scoreSignals(sig("Is that your best offer? Can you do better? Really?"))).toBe(60);
+    expect(scoreSignals(sig("What does success look like for you this year? Who else decides?"))).toBe(60);
+  });
+
+  it("does not count hedge words inside a question as hedges", () => {
+    const s = sig("Could you maybe walk me through how the budget is set? I think that matters.");
+    expect(s.hedges.phrases).toEqual(["i think"]);
+  });
+
+  it("does not count hedge words inside a reflection as hedges", () => {
+    for (const text of [
+      "It sounds like timing matters more than price, maybe more than anything.",
+      "So what I'm hearing is that the budget is kind of fixed.",
+      "I think you're saying the renewal date is the real problem.",
+      "If I understand you, the board just wants a smaller first year.",
+    ]) {
+      expect(sig(text).hedges.count, text).toBe(0);
+    }
+  });
+
+  it("still counts hedges in a question that names a number (a tentative offer)", () => {
+    const s = sig("Maybe we could just do $150k?");
+    expect(s.hedges.phrases).toEqual(["maybe", "just"]);
+    expect(scoreSignals(s)).toBe(60 + 8 - 10);
   });
 
   it("drops slightly for very short or very long messages", () => {

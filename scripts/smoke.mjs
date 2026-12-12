@@ -41,18 +41,30 @@ const turnReplies = [
   "We could move on timing, not on base. Thoughts?",
   "Alright. Give me your final number and I'll take it upstairs.",
 ];
-const debriefPayload = {
-  overallScore: 74, strategy: 'hardball', strategyLabel: 'Hardball',
-  annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: You anchored clearly but conceded a little early.`),
-  keyTakeaway: 'You held your anchor for four turns, then gave ground without asking for anything back.',
-  tacticsUsed: ['Anchoring high', 'Naming the BATNA', 'Silence after a demand'],
-  missedOpportunities: ['Never tested the budget freeze claim', 'Did not trade timing for base'],
-  languageFlags: [
-    { type: 'assertive', label: 'Clear ask', detail: '"I need 170 to say yes" is clear and specific.', turnNumber: 2 },
-    { type: 'hedging', label: 'Hedging', detail: '"maybe we could possibly consider" softens your ask.', turnNumber: 5 },
-  ],
-};
-const debriefWithPrep = { ...debriefPayload, planAdherence: { score: 68, assessment: 'You mostly stuck to the plan but drifted past your walk-away point on turn 5.', stuckTo: ['Opened at 170K as planned', 'Cited the competing offer'], deviations: ['Accepted 148K, below your stated 150K floor'] } };
+// The debrief stub builds a scorecard from the user's own lines, so every quote is verbatim
+// (the client re-verifies quotes before showing them). Levels 2, 1, 3, 2 observed → overall 67.
+const firstSentence = (text) => { const m = String(text).match(/^.*?[.?!](?=\s|$)/); return (m ? m[0] : String(text)).trim(); };
+const STUB_OVERALL = 67;
+function stubDebrief(messages) {
+  const users = messages.filter(m => m.role === 'user').map(m => m.content);
+  const q = (t) => firstSentence(users[Math.min(t, users.length) - 1] || '');
+  return {
+    scorecard: { rubricVersion: 1, competencies: [
+      { id: 'discovery', level: 0, evidence: [], why: 'No questions about their constraints.' },
+      { id: 'listening', level: 0, evidence: [], why: 'Not observed in this conversation.' },
+      { id: 'value', level: 2, evidence: [{ turn: 1, quote: q(1) }], why: 'Tied the number to market data.' },
+      { id: 'objections', level: 1, evidence: [{ turn: 4, quote: q(4) }], why: 'Repeated the number instead of answering the freeze.' },
+      { id: 'positions', level: 3, evidence: [{ turn: 1, quote: q(1) }, { turn: 2, quote: q(2) }], why: 'Specific anchor, held, backed by an alternative.' },
+      { id: 'closing', level: 2, evidence: [{ turn: 6, quote: q(6) }], why: 'Restated the ask but set no next step.' },
+    ],
+    rewrites: [{ turn: 4, original: q(4), better: 'I hear the freeze. If base is fixed this cycle, then 170K from January, in writing today, works for me.', competency: 'objections' }],
+    nextTime: 'Answer the objection before restating your number.',
+    languageFlags: [{ turn: 5, quote: q(5), issue: 'Pressure claim: be ready to show the offer if asked.' }] },
+    overallScore: STUB_OVERALL, observed: 4,
+    annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: You anchored clearly but conceded a little early.`),
+  };
+}
+const prepAdherence = { planAdherence: { score: 68, assessment: 'You mostly stuck to the plan but drifted past your walk-away point on turn 5.', stuckTo: ['Opened at 170K as planned', 'Cited the competing offer'], deviations: ['Accepted 148K, below your stated 150K floor'] } };
 const drillPayload = { score: 71, verdict: 'Solid anchor, weak justification.', whatWorked: ['You named a specific number first', 'You tied it to an outside benchmark'], whatToImprove: ['Stop talking after the number', 'Do not pre-negotiate against yourself'] };
 
 const seedSessions = JSON.stringify([
@@ -135,7 +147,7 @@ await page.route('**/api/negotiate', async route => {
     await new Promise(r => setTimeout(r, debriefDelay));
     if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     // Reveal the sealed strategy (and curveball), and score a Random game's guess, as the real route does
-    const payload = { ...(usePrepDebrief ? debriefWithPrep : debriefPayload), strategy: sess.strategyId, strategyLabel: STRATEGY_LABELS[sess.strategyId],
+    const payload = { ...stubDebrief(b.messages), ...(usePrepDebrief ? prepAdherence : {}), strategy: sess.strategyId, strategyLabel: STRATEGY_LABELS[sess.strategyId],
       ...(sess.curveball ? { curveball: sess.curveball } : {}),
       ...(sess.hidden && typeof b.guess === 'string' ? { guess: { guessedId: b.guess, correct: b.guess === sess.strategyId } } : {}) };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
@@ -243,7 +255,7 @@ async function reset() {
 }
 
 // In-page watcher started right after the 6th move: records the analysing overlay, its
-// rotating lines, the dial count and the staged reveal, timed from the dial's first render.
+// rotating lines, and the scorecard's first render (the dial is secondary and does not count up).
 const watchReveal = () => page.evaluate(() => new Promise(resolve => {
   const q = sel => document.querySelector(sel);
   const out = { lines: [], overlay: null, overlayGoneAt: null, error: null };
@@ -260,17 +272,10 @@ const watchReveal = () => page.evaluate(() => new Promise(resolve => {
     const err = q('[data-testid="debrief-failure"]');
     if (err && !out.error) out.error = err.querySelector('[role="alert"]').textContent;
     const dialText = () => q('[data-testid="debrief-dial"] svg text');
-    if (dialText() && out.t0 === undefined) {
-      out.t0 = performance.now(); out.first = dialText().textContent;
+    if (q('[data-testid="competency-strip"]') && out.t0 === undefined) {
+      out.t0 = performance.now(); out.first = dialText() && dialText().textContent;
       out.strategyOpacityAtFirst = getComputedStyle(q('[data-testid="strategy-reveal"]')).opacity;
-      setTimeout(() => { out.at300 = dialText() && dialText().textContent; }, 300);
-      setTimeout(() => { out.at1400 = dialText() && dialText().textContent; }, 1400);
-    }
-    if (out.t0 !== undefined) {
-      const sr = q('[data-testid="strategy-reveal"]'), kt = q('[data-testid="key-takeaway"]');
-      if (sr && getComputedStyle(sr).opacity === '1' && out.strategyAt === undefined) out.strategyAt = Math.round(performance.now() - out.t0);
-      if (kt && getComputedStyle(kt).opacity === '1' && out.takeawayAt === undefined) out.takeawayAt = Math.round(performance.now() - out.t0);
-      if (out.at1400 !== undefined && out.strategyAt !== undefined && out.takeawayAt !== undefined) done();
+      setTimeout(() => { out.at300 = dialText() && dialText().textContent; done(); }, 300);
     }
     if (out.error && out.overlayGoneAt !== null) done();
   }, 40);
@@ -300,7 +305,7 @@ async function play6(tag, opts = {}) {
     if (t === 4) { await check(`${tag} / negotiation turn 4`); await shot(`${tag}-negotiation-t4`); }
     if (t === 6 && opts.overlayShot) { await check(`${tag} / analysing overlay`); await shot(`${tag}-analysing`); }
   }
-  // Debrief stub (1.5s) + 1.2s count + two 400ms reveal steps + 300ms fade
+  // Debrief stub (1.5s) plus render
   await page.waitForTimeout(opts.wait ?? 3400);
   return watcher ? await watcher : null;
 }
@@ -534,37 +539,35 @@ debriefDelay = 3000;
   const ov = w.overlay;
   assert(ov && ov.x <= 0 && ov.y <= 0 && ov.w >= ov.vw && ov.h >= ov.vh && ov.status && ov.lineHidden === 'true' && w.lines.length >= 2,
     `R1. analysing overlay covers the viewport, announces only the main line, rotating line changed ${JSON.stringify({ ov, lines: w.lines })}`);
-  const a = Number(w.at300), b = Number(w.at1400);
-  assert(Number(w.first) >= 0 && Number(w.first) < 74 && a > 0 && a < 74 && b === 74, `R2. dial counts up: first frame ${w.first}, ~300ms reads ${w.at300} (0 < n < 74), 1.4s reads ${w.at1400} (74)`);
+  assert(w.first === String(STUB_OVERALL) && w.at300 === String(STUB_OVERALL), `R2. the overall score is computed, shown at once and does not count up (first ${w.first}, ~300ms ${w.at300})`);
   assert(!w.question, 'G5. a named-strategy game (Hardball) shows no guess question');
-  // DEBRIEF-1 order: the takeaway (now above the reveal) fades in first, then the strategy line
-  assert(w.strategyOpacityAtFirst !== '1' && w.takeawayAt >= 1200 && w.strategyAt > w.takeawayAt,
-    `R3. after the count the takeaway reaches opacity 1 (${w.takeawayAt}ms), then the strategy line (${w.strategyAt}ms)`);
+  assert(w.strategyOpacityAtFirst === '1', `R3. the strategy reveal is shown with the scorecard, no staged fade (${w.strategyOpacityAtFirst})`);
 }
 debriefDelay = 1500;
 {
   const r = await inFirstViewport(DEBRIEF_AI_LINE);
-  const below = await page.evaluate((t) => {
-    const el = [...document.querySelectorAll('p')].find(p => p.textContent.trim() === t);
-    const svg = document.querySelector('svg');
-    return !!(el && svg && el.getBoundingClientRect().top >= svg.getBoundingClientRect().bottom);
-  }, DEBRIEF_AI_LINE);
-  assert(r.ok && below, `debrief: "${DEBRIEF_AI_LINE}" in first viewport, below dial ${JSON.stringify({ ...r, below })}`);
+  const above = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="debrief-ai-line"]'), strip = document.querySelector('[data-testid="competency-strip"]');
+    return !!(el && strip && el.getBoundingClientRect().bottom <= strip.getBoundingClientRect().top);
+  });
+  assert(r.ok && above, `debrief: "${DEBRIEF_AI_LINE}" in first viewport, above the scorecard ${JSON.stringify({ ...r, above })}`);
 }
-rec('  debrief score 74 visible: ' + await page.getByText('74', { exact: false }).first().isVisible().catch(() => false));
-rec('  key takeaway visible: ' + await page.getByText(/held your anchor/).isVisible().catch(() => false));
+rec('  overall score visible: ' + await page.getByTestId('debrief-dial').isVisible().catch(() => false));
+rec('  next time visible: ' + await page.getByText(/Answer the objection/).isVisible().catch(() => false));
 rec('  annotations: ' + await page.getByText(/anchored clearly/).count());
-rec('  language flags: ' + await page.getByText(/softens your ask/i).count());
+rec('  language flags: ' + await page.getByText(/Pressure claim/).count());
 await check('debrief (no prep)'); await shot('03-debrief');
 // ── DEBRIEF-1 ──
 {
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-  const kt = await page.evaluate(() => { const b = document.querySelector('[data-testid="key-takeaway"]').getBoundingClientRect(); return { top: Math.round(b.top + window.scrollY), opacity: getComputedStyle(document.querySelector('[data-testid="key-takeaway"]')).opacity }; });
-  assert(kt.top < 812 && kt.opacity === '1', `D1. after the reveal the key takeaway starts ${kt.top}px from the page top (< 812)`);
-  const order = await page.evaluate(() => ['debrief-dial', 'key-takeaway', 'strategy-reveal', 'worked-missed', 'turn-row-1', 'plan-detail']
+  const strip = await page.evaluate(() => { const b = document.querySelector('[data-testid="competency-strip"]').getBoundingClientRect();
+    const levels = [...document.querySelectorAll('[data-testid^="competency-"]:not([data-testid="competency-strip"])')].map(e => e.dataset.level);
+    return { top: Math.round(b.top + window.scrollY), levels }; });
+  assert(strip.top < 812 && strip.levels.join(',') === '2,1,3,2,0,0', `D1. the competency strip starts ${strip.top}px from the page top (< 812), observed competencies first, in rubric order ${JSON.stringify(strip)}`);
+  const order = await page.evaluate(() => ['competency-strip', 'next-time', 'rewrites', 'client-flags', 'overall-score', 'strategy-reveal', 'turn-row-1', 'plan-detail']
     .map(id => { const el = document.querySelector(`[data-testid="${id}"]`); return el ? Math.round(el.getBoundingClientRect().top) : null; }));
   const present = order.filter(v => v !== null);
-  assert(order[4] !== null && present.every((v, i) => i === 0 || v > present[i - 1]), `D0. order: dial, takeaway, strategy reveal, worked/missed, turn by turn ${JSON.stringify(order)}`);
+  assert(order.slice(0, 7).every(v => v !== null) && present.every((v, i) => i === 0 || v > present[i - 1]), `D0. order: competencies, next time, rewrites, language flags, overall score, strategy reveal, turn by turn ${JSON.stringify(order)}`);
   assert(await page.getByTestId('plan-chip').count() === 0, 'D5. no Plan chip in a game without prep');
   // Turn 4: You / Them / delta. Stub momentum is 40 + 6n after turn n, baseline 50, so turn 4 is +6, turn 1 is −4.
   const row4 = page.getByTestId('turn-row-4').getByRole('button');
@@ -577,25 +580,27 @@ await check('debrief (no prep)'); await shot('03-debrief');
   assert(await row4.getAttribute('aria-expanded') === 'true' && d4.includes('You:' + sentByTurn[4].user) && d4.includes('Them:' + sentByTurn[4].them) && sentByTurn[4].them !== sentByTurn[3].them && delta4 === '+' + exp4 && delta1 === '\u22124',
     `D2. turn 4 shows its own You/Them text and delta ${delta4} (expected +${exp4}); turn 1 delta ${delta1} (expected \u22124)`);
   await check('debrief turn rows expanded'); await shot('03b-debrief-turns');
-  // Language flag "Turn 2" → row 2 expanded and in view
+  // Language flag "Turn 5" → row 5 expanded and in view
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-  await page.getByRole('button', { name: 'Show turn 2' }).click(); await page.waitForTimeout(900);
-  const r2 = await page.evaluate(() => { const el = document.querySelector('[data-testid="turn-row-2"]'); const b = el.getBoundingClientRect();
-    return { expanded: el.querySelector('button').getAttribute('aria-expanded'), detail: !!document.querySelector('[data-testid="turn-detail-2"]'), top: Math.round(b.top), bottom: Math.round(b.bottom), vh: innerHeight }; });
-  assert(r2.expanded === 'true' && r2.detail && r2.top >= 0 && r2.bottom <= r2.vh, `D3. "Turn 2" flag tag expands row 2 and brings it into view ${JSON.stringify(r2)}`);
-  // "Session saved" is inline under the share row and never over the takeaway
-  const saved = await page.evaluate(() => { const s = document.querySelector('[data-testid="session-saved"]'); const k = document.querySelector('[data-testid="key-takeaway"]');
+  await page.getByTestId('client-flags').getByRole('button', { name: 'Show turn 5' }).click(); await page.waitForTimeout(900);
+  const r2 = await page.evaluate(() => { const el = document.querySelector('[data-testid="turn-row-5"]'); const b = el.getBoundingClientRect();
+    return { expanded: el.querySelector('button').getAttribute('aria-expanded'), detail: !!document.querySelector('[data-testid="turn-detail-5"]'), top: Math.round(b.top), bottom: Math.round(b.bottom), vh: innerHeight }; });
+  assert(r2.expanded === 'true' && r2.detail && r2.top >= 0 && r2.bottom <= r2.vh, `D3. the language flag's "Turn 5" link expands row 5 and brings it into view ${JSON.stringify(r2)}`);
+  // "Session saved" is inline under the share row and never over the overall score
+  const saved = await page.evaluate(() => { const s = document.querySelector('[data-testid="session-saved"]'); const k = document.querySelector('[data-testid="overall-score"]');
     if (!s) return { found: false }; const a = s.getBoundingClientRect(), b = k.getBoundingClientRect();
     return { found: true, fixed: getComputedStyle(s).position === 'fixed' || !!s.closest('.fixed'), intersects: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom }; });
-  assert(saved.found && !saved.fixed && !saved.intersects, `D4. "Session saved" is an inline line that does not intersect the takeaway ${JSON.stringify(saved)}`);
-  // 1280px: What worked and Missed side by side
+  assert(saved.found && !saved.fixed && !saved.intersects, `D4. "Session saved" is an inline line that does not intersect the overall score ${JSON.stringify(saved)}`);
+  // Rewrite: the user's own words, then the stronger version; saved session carries the scorecard
+  const rw = await page.evaluate(() => { const r = document.querySelector('[data-testid="rewrite"]'); return r ? r.textContent : ''; });
+  const savedSc = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0]; return { v: s.schemaVersion, score: s.score, comps: s.scorecard && s.scorecard.competencies.length }; });
+  assert(/You said/.test(rw) && rw.includes(sentByTurn[4].user.split('.')[0]) && /Stronger/.test(rw) && savedSc.v === 2 && savedSc.score === STUB_OVERALL && savedSc.comps === 6,
+    `D7. rewrite shows "You said" (turn 4, verbatim) then "Stronger"; the saved session is schema 2 with the scorecard and the computed score ${JSON.stringify({ rw: rw.slice(0, 80), savedSc })}`);
   await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(300);
-  const cols = await page.evaluate(() => { const w = document.querySelector('[data-testid="worked"]').getBoundingClientRect(), m = document.querySelector('[data-testid="missed"]').getBoundingClientRect();
-    return { wTop: Math.round(w.top), mTop: Math.round(m.top), wRight: Math.round(w.right), mLeft: Math.round(m.left) }; });
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  assert(wide, 'D8. debrief at 1280px has no horizontal overflow');
   await page.screenshot({ path: `${OUT}/03c-debrief-1280.png`, fullPage: true });
   await page.setViewportSize({ width: 375, height: 812 }); await page.waitForTimeout(300);
-  const stacked = await page.evaluate(() => { const w = document.querySelector('[data-testid="worked"]').getBoundingClientRect(), m = document.querySelector('[data-testid="missed"]').getBoundingClientRect(); return m.top >= w.bottom; });
-  assert(cols.wTop === cols.mTop && cols.wRight <= cols.mLeft && stacked, `D7. Worked and Missed: two columns at 1280px, stacked at 375px ${JSON.stringify({ ...cols, stacked })}`);
 }
 {
   // S2: without navigator.share (headless Chromium has none), Share result downloads the /card PNG
@@ -630,16 +635,16 @@ await page.getByRole('button', { name: 'Start Negotiation' }).click(); await pag
 rec('  reached negotiation: ' + await page.getByText('You speak first.', { exact: true }).isVisible());
 await play6('04-prep', { wait: 0 });
 {
-  // R6 (SHARE-1): the image is rendered server-side from the session, so a share taken mid-reveal
-  // still describes the final result: the /card params match the saved session (score, strategy, momentum).
+  // R6 (SHARE-1): the image is rendered server-side from the session: the /card params match the
+  // saved session (computed score, strategy, momentum).
   await page.waitForSelector('[data-testid="debrief-dial"] svg text', { timeout: 6000 });
-  const midText = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
+  const shown = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
   const r = await shareViaDownload();
   const sess = await latestSession();
   const m = cardMatchesSession(r.url, sess, 'client');
-  assert(Number(midText) < 74 && r.png && m.ok && m.got.s === '74',
-    `R6. share during the count (dial read ${midText}) fetches a /card URL with the final values ${JSON.stringify(m)}`);
-  await page.waitForTimeout(3000);
+  assert(shown === String(STUB_OVERALL) && r.png && m.ok && m.got.s === String(STUB_OVERALL),
+    `R6. share fetches a /card URL with the computed score shown on the dial (${shown}) ${JSON.stringify(m)}`);
+  await page.waitForTimeout(500);
 }
 rec('  plan adherence visible: ' + await page.getByText(/drifted past your walk-away/).isVisible().catch(() => false));
 {
@@ -665,8 +670,8 @@ await startBtn().click(); await page.waitForTimeout(700);
 await page.emulateMedia({ reducedMotion: 'reduce' });
 {
   const w = await play6('05-hard', { watch: true });
-  assert(w.first === '74' && w.strategyOpacityAtFirst === '1' && w.takeawayAt === 0,
-    `R4. reduced motion: dial shows 74 and the reveal is complete on first render ${JSON.stringify({ first: w.first, strategy: w.strategyOpacityAtFirst, takeawayAt: w.takeawayAt })}`);
+  assert(w.first === String(STUB_OVERALL) && w.strategyOpacityAtFirst === '1',
+    `R4. reduced motion: dial shows ${STUB_OVERALL} and the reveal is complete on first render ${JSON.stringify({ first: w.first, strategy: w.strategyOpacityAtFirst })}`);
 }
 await page.emulateMedia({ reducedMotion: 'no-preference' });
 const cb = await page.getByText(/Curveball:/).count();
@@ -868,7 +873,7 @@ await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await pa
   await page.waitForTimeout(3000);
   const line = (await page.getByTestId('guess-result').textContent().catch(() => '')) || '';
   const expected = `You guessed ${STRATEGY_LABELS[wrongId]}. They were playing ${STRATEGY_LABELS[actual]}.`;
-  assert(line === expected && Number(firstDial) < 74, `G2. wrong pick: "${line}" (expected "${expected}"); count-up starts after the answer (first dial ${firstDial})`);
+  assert(line === expected && firstDial === String(STUB_OVERALL), `G2. wrong pick: "${line}" (expected "${expected}"); the score appears after the answer (first dial ${firstDial})`);
   await check('debrief with guess line'); await shot('09b-guess-debrief');
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0].strategyGuess);
   assert(saved && saved.guessedId === wrongId && saved.correct === false, `G2b. session saved with strategyGuess ${JSON.stringify(saved)}`);
@@ -898,7 +903,7 @@ await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await pa
   await page.waitForSelector('[data-testid="debrief-dial"] svg text', { timeout: 6000 });
   const dial = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
   const line = await page.getByTestId('guess-result').textContent().catch(() => '');
-  assert(stillAnalysing === 1 && dial === '74' && line === 'You read it.', `G2c. correct pick before the debrief arrives: overlay stays until it does, "You read it.", reduced motion shows 74 at once ${JSON.stringify({ stillAnalysing, dial, line })}`);
+  assert(stillAnalysing === 1 && dial === String(STUB_OVERALL) && line === 'You read it.', `G2c. correct pick before the debrief arrives: overlay stays until it does, "You read it.", reduced motion shows ${STUB_OVERALL} at once ${JSON.stringify({ stillAnalysing, dial, line })}`);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   debriefDelay = 1500;
   await reset();
@@ -1085,7 +1090,7 @@ rec('── 11. Share result (SHARE-1) ──');
   await page.getByRole('button', { name: 'Share result', exact: true }).click(); await page.waitForTimeout(1500);
   const shared = await page.evaluate(() => window.__shared);
   const f0 = shared[0] && shared[0].files;
-  assert(shared.length === 1 && f0.length === 1 && f0[0].isFile && f0[0].type === 'image/png' && f0[0].name === 'tablestakes-result.png' && f0[0].size > 0 && /Scored 74\/100/.test(shared[0].text),
+  assert(shared.length === 1 && f0.length === 1 && f0[0].isFile && f0[0].type === 'image/png' && f0[0].name === 'tablestakes-result.png' && f0[0].size > 0 && shared[0].text.includes(`Scored ${STUB_OVERALL}/100`),
     `S1. navigator.share gets one image/png File named tablestakes-result.png, plus the share text ${JSON.stringify(shared)}`);
   // Cancelling the share sheet (AbortError) is not an error
   await page.evaluate(() => { Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { throw new DOMException('cancelled', 'AbortError'); } }); });
@@ -1150,14 +1155,14 @@ rec('── 12. Wiring: Delivery card, return strip, drills CTA, New game keeps 
   await page.waitForTimeout(2500);
   const tone = await page.evaluate(() => {
     const d = document.querySelector('[data-testid="delivery"]');
-    const prev = d.previousElementSibling, next = d.nextElementSibling;
+    const prev = d.previousElementSibling;
     return { heading: d.querySelector('h2').textContent, confidence: d.querySelector('[data-testid="tone-confidence"] .font-display').textContent,
       cells: d.querySelectorAll('ol li').length, cut: [...d.querySelectorAll('[data-testid="tone-cut"] span.font-mono')].map(x => x.textContent),
-      afterTurns: !!(prev && prev.querySelector('[data-testid="turn-row-1"]')), beforeFlags: !!(next && /Language Analysis/.test(next.textContent)) };
+      afterTurns: !!(prev && prev.querySelector('[data-testid="turn-row-1"]')), flagsAbove: (() => { const f = document.querySelector('[data-testid="client-flags"]'); return !!f && (f.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) > 0; })(), oldSection: /Language Analysis/.test(document.body.textContent) };
   });
   const hedgeWords = ['maybe', 'just', 'i think', 'sort of', 'a bit', 'perhaps', 'i guess', 'hopefully', 'kind of'];
-  assert(tone.heading === 'Delivery' && /^\d+$/.test(tone.confidence) && tone.cells === 6 && tone.cut.length > 0 && tone.cut.every(c => hedgeWords.includes(c.replace(/[\u2018\u2019]/g, ''))) && tone.afterTurns && tone.beforeFlags,
-    `W1. Delivery card after turn by turn, before language flags: confidence, 6 cells, hedge words as Cut chips ${JSON.stringify(tone)}`);
+  assert(tone.heading === 'Delivery' && /^\d+$/.test(tone.confidence) && tone.cells === 6 && tone.cut.length > 0 && tone.cut.every(c => hedgeWords.includes(c.replace(/[\u2018\u2019]/g, ''))) && tone.afterTurns && tone.flagsAbove && !tone.oldSection,
+    `W1. Delivery card after turn by turn (language flags sit above, with the scorecard): confidence, 6 cells, hedge words as Cut chips ${JSON.stringify(tone)}`);
   await check('debrief with Delivery card'); await shot('12a-delivery');
   await reset();
 }

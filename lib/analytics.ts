@@ -16,6 +16,8 @@ import { TOTAL_TURNS } from "./config";
 
 export type ReferralSource = "direct" | "x" | "li" | "copy" | "hn" | "ph" | "reddit" | "native";
 export type ScoreBucket = "0-19" | "20-39" | "40-59" | "60-79" | "80-100";
+/** A debrief can have no overall score (too little evidence): "none". */
+export type DebriefScoreBucket = ScoreBucket | "none";
 export type AnalyticsDifficulty = "easy" | "medium" | "hard";
 export type AnalyticsDrillType = "anchoring" | "countering" | "walking-away" | "reframing";
 export type ApiKind = "turn" | "debrief" | "drill";
@@ -29,7 +31,7 @@ export interface EventProps {
   start: { mode: "prep" | "skip" | "drill" };
   /** n is the turn number, 1–6 */
   turn_sent: { n: number };
-  debrief_viewed: { score_bucket: ScoreBucket; difficulty: AnalyticsDifficulty };
+  debrief_viewed: { score_bucket: DebriefScoreBucket; difficulty: AnalyticsDifficulty };
   debrief_failed: Empty;
   share_clicked: { platform: SharePlatform };
   history_opened: Empty;
@@ -70,7 +72,7 @@ const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   scenario_selected: { kind: oneOf("preset", "custom") },
   start: { mode: oneOf("prep", "skip", "drill") },
   turn_sent: { n: intIn(1, TOTAL_TURNS) },
-  debrief_viewed: { score_bucket: oneOf(...SCORE_BUCKETS), difficulty: oneOf(...DIFFICULTIES) },
+  debrief_viewed: { score_bucket: oneOf(...SCORE_BUCKETS, "none"), difficulty: oneOf(...DIFFICULTIES) },
   debrief_failed: {},
   share_clicked: { platform: oneOf("x", "li", "copy", "native", "download") },
   history_opened: {},

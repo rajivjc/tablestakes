@@ -1,0 +1,122 @@
+/**
+ * Rubric v1: the six competencies the debrief rates, their display labels and the score maths.
+ * Client-safe (no prompt text). The anchors the grader is given live in lib/server/rubric.ts.
+ *
+ * Levels: 0 not observed, 1 weak, 2 competent, 3 strong. "Not observed" is not a failure:
+ * six turns cannot show every competency, so it is left out of the overall score.
+ */
+
+import type { DrillType } from "./drillScenarios";
+
+export const RUBRIC_VERSION = 1;
+
+export type CompetencyId =
+  | "discovery"
+  | "listening"
+  | "value"
+  | "objections"
+  | "positions"
+  | "closing";
+
+export type CompetencyLevel = 0 | 1 | 2 | 3;
+
+export interface CompetencyInfo {
+  id: CompetencyId;
+  /** Display label, e.g. "Discovery and questioning". */
+  label: string;
+  /** Short label for tight spaces, e.g. "Discovery". */
+  short: string;
+  /** The drill type that practises this competency, or null when no drill does yet. */
+  drill: DrillType | null;
+}
+
+/** Display order. The overall score and every downstream view use this order for ties. */
+export const COMPETENCIES: readonly CompetencyInfo[] = [
+  { id: "discovery", label: "Discovery and questioning", short: "Discovery", drill: null },
+  { id: "listening", label: "Listening and acknowledging", short: "Listening", drill: null },
+  { id: "value", label: "Value framing", short: "Value framing", drill: "reframing" },
+  { id: "objections", label: "Handling objections", short: "Objections", drill: "countering" },
+  { id: "positions", label: "Positions and concessions", short: "Positions", drill: "anchoring" },
+  { id: "closing", label: "Closing and next steps", short: "Closing", drill: null },
+];
+
+export const COMPETENCY_IDS: readonly CompetencyId[] = COMPETENCIES.map((c) => c.id);
+
+export const LEVEL_LABELS: Record<CompetencyLevel, string> = {
+  0: "Not observed",
+  1: "Weak",
+  2: "Competent",
+  3: "Strong",
+};
+
+/**
+ * Weight of each competency in the overall score. Equal in v1. The overall is the weighted
+ * mean of the observed levels, so a weight only matters relative to the others observed.
+ */
+export const COMPETENCY_WEIGHTS: Readonly<Record<CompetencyId, number>> = {
+  discovery: 1,
+  listening: 1,
+  value: 1,
+  objections: 1,
+  positions: 1,
+  closing: 1,
+};
+
+/** Below this many observed competencies there is no overall score. */
+export const MIN_OBSERVED_FOR_SCORE = 2;
+
+/** Text shown in place of a number when too little was observed. */
+export const NOT_ENOUGH_EVIDENCE = "Not enough evidence for an overall score";
+
+/** The why line for a rating the server downgraded because no quote survived verification. */
+export const UNVERIFIED_WHY = "Evidence could not be verified.";
+
+/** The why line for a competency the grader did not return. */
+export const NOT_ASSESSED_WHY = "Not observed in this conversation.";
+
+export function competencyInfo(id: string): CompetencyInfo | undefined {
+  return COMPETENCIES.find((c) => c.id === id);
+}
+
+export function isCompetencyId(value: unknown): value is CompetencyId {
+  return typeof value === "string" && (COMPETENCY_IDS as readonly string[]).includes(value);
+}
+
+export interface OverallScore {
+  /** 0–100, or null when fewer than MIN_OBSERVED_FOR_SCORE competencies were observed. */
+  score: number | null;
+  /** How many competencies were observed (level ≥ 1). */
+  observed: number;
+  /** How many competencies the rubric has. */
+  total: number;
+}
+
+/**
+ * The overall score, computed in code from the levels: round(weighted mean of the observed
+ * levels / 3 × 100). Levels outside 1–3 and unknown ids are ignored.
+ */
+export function overallFromLevels(
+  competencies: readonly { id: string; level: number }[]
+): OverallScore {
+  let weighted = 0;
+  let weights = 0;
+  let observed = 0;
+  const seen = new Set<string>();
+  for (const c of competencies) {
+    if (!isCompetencyId(c.id) || seen.has(c.id)) continue;
+    seen.add(c.id);
+    if (!Number.isInteger(c.level) || c.level < 1 || c.level > 3) continue;
+    const w = COMPETENCY_WEIGHTS[c.id];
+    weighted += w * c.level;
+    weights += w;
+    observed++;
+  }
+  const total = COMPETENCIES.length;
+  if (observed < MIN_OBSERVED_FOR_SCORE || weights === 0) return { score: null, observed, total };
+  return { score: Math.round(((weighted / weights) / 3) * 100), observed, total };
+}
+
+/** "4 of 6 observed". */
+export function coverageLabel(overall: Pick<OverallScore, "observed" | "total">): string {
+  return `${overall.observed} of ${overall.total} observed`;
+}

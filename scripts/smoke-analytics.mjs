@@ -19,10 +19,17 @@ const expectTrue = (label, ok, detail = '') => {
   console.log(`  ${ok ? 'PASS' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
 };
 
-const debriefPayload = {
-  overallScore: 74, annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: noted.`),
-  keyTakeaway: 'Held the anchor.', tacticsUsed: ['Anchoring'], missedOpportunities: [], languageFlags: [],
-};
+// Scorecard quoting the user's own lines (the client re-verifies quotes). Levels 2, 2, 3, 2 → 75 (60-79).
+function debriefPayload(messages) {
+  const users = messages.filter(m => m.role === 'user').map(m => m.content);
+  const ev = (t) => [{ turn: t, quote: users[t - 1] }];
+  const rate = (id, level, t) => ({ id, level, evidence: level ? ev(t) : [], why: level ? 'Seen in the transcript.' : 'Not observed in this conversation.' });
+  return {
+    scorecard: { rubricVersion: 1, competencies: [rate('discovery', 0), rate('listening', 0), rate('value', 2, 1), rate('objections', 2, 3), rate('positions', 3, 2), rate('closing', 2, 6)],
+      rewrites: [], nextTime: 'Pause after the number.', languageFlags: [] },
+    overallScore: 75, observed: 4, annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: noted.`),
+  };
+}
 const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specific number'], whatToImprove: ['Pause after the number'] };
 
 /** Run the main flow; returns analytics logs, all requests, console errors. */
@@ -61,7 +68,7 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
     // The debrief reveals the sealed strategy (Hardball in this stub) and scores the guess
     if (b.type === 'debrief') return debriefFail
       ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong. Try again.' }) })
-      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...debriefPayload, strategy: 'hardball', strategyLabel: 'Hardball',
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...debriefPayload(b.messages), strategy: 'hardball', strategyLabel: 'Hardball',
         ...(typeof b.guess === 'string' ? { guess: { guessedId: b.guess, correct: b.guess === 'hardball' } } : {}) }) });
     if (b.type === 'drill') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(drillPayload) });
     return route.fulfill({ status: 400, body: '{}' });

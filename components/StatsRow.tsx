@@ -1,4 +1,4 @@
-import { readAccuracy, type SessionResult } from "@/lib/storage";
+import { readAccuracy, scoredSessions, type SessionResult } from "@/lib/storage";
 
 interface StatsRowProps {
   sessions: SessionResult[];
@@ -6,16 +6,17 @@ interface StatsRowProps {
 
 export default function StatsRow({ sessions }: StatsRowProps) {
   const count = sessions.length;
-  const scores = sessions.map((s) => s.score);
-  const avg = count > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / count) : 0;
-  const best = count > 0 ? Math.max(...scores) : 0;
+  // Average and best over sessions with an overall score only
+  const scores = scoredSessions(sessions).map((s) => s.score);
+  const avg = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+  const best = scores.length > 0 ? Math.max(...scores) : 0;
   // Shown once at least 3 sessions carry a strategy guess
   const accuracy = readAccuracy(sessions);
 
   const stats = [
     { label: "Sessions", value: count.toString() },
-    { label: "Avg Score", value: count > 0 ? avg.toString() : "—" },
-    { label: "Best Score", value: count > 0 ? best.toString() : "—" },
+    { label: "Avg Score", value: scores.length > 0 ? avg.toString() : "—" },
+    { label: "Best Score", value: scores.length > 0 ? best.toString() : "—" },
   ];
 
   return (

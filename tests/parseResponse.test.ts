@@ -4,6 +4,7 @@ import {
   parseDrillResponse,
   parseResponse,
 } from "@/lib/parseResponse";
+import { USER_TURNS, graderReply } from "./helpers/debrief";
 
 describe("parseResponse", () => {
   it("parses clean JSON", () => {
@@ -132,113 +133,66 @@ describe("parseDrillResponse", () => {
 });
 
 describe("parseDebriefResponse", () => {
-  const flag = { type: "hedging", label: "Hedging", detail: "Turn 2 used 'maybe'.", turnNumber: 2 };
-  const full = {
-    overallScore: 64,
-    annotations: ["Turn 1: a", "Turn 2: b", "Turn 3: c", "Turn 4: d", "Turn 5: e", "Turn 6: f"],
-    keyTakeaway: "Anchor first.",
-    tacticsUsed: ["Anchoring in turn 1"],
-    missedOpportunities: ["Ask about budget in turn 3"],
-    languageFlags: [flag],
-  };
+  const reply = graderReply();
 
-  it("parses a complete debrief without a plan", () => {
-    const parsed = parseDebriefResponse(JSON.stringify(full));
-    expect(parsed).toEqual({ ...full, planAdherence: undefined });
-  });
-
-  it("parses a debrief wrapped in prose", () => {
-    expect(parseDebriefResponse("Here you go:\n" + JSON.stringify(full))?.overallScore).toBe(64);
-  });
-
-  it("returns null when overallScore is missing or not a number", () => {
-    expect(parseDebriefResponse(JSON.stringify({ ...full, overallScore: undefined }))).toBeNull();
-    expect(parseDebriefResponse(JSON.stringify({ ...full, overallScore: "64" }))).toBeNull();
-  });
-
-  it("returns null for malformed input", () => {
-    expect(parseDebriefResponse("")).toBeNull();
-    expect(parseDebriefResponse('{"overallScore": 6')).toBeNull();
-  });
-
-  it("does not clamp overallScore itself (the route does)", () => {
-    expect(parseDebriefResponse(JSON.stringify({ ...full, overallScore: 130 }))?.overallScore).toBe(130);
-  });
-
-  it("falls back to empty values when fields are missing or the wrong type", () => {
-    const parsed = parseDebriefResponse(
-      JSON.stringify({ overallScore: 50, annotations: "Turn 1: x", keyTakeaway: 5, tacticsUsed: null })
-    );
-    expect(parsed).toEqual({
-      overallScore: 50,
-      annotations: [],
-      keyTakeaway: "",
-      tacticsUsed: [],
-      missedOpportunities: [],
-      languageFlags: [],
-      planAdherence: undefined,
-    });
-  });
-
-  it("filters language flags that lack a string type or detail", () => {
-    const parsed = parseDebriefResponse(
-      JSON.stringify({
-        ...full,
-        languageFlags: [
-          flag,
-          null,
-          "hedging",
-          { label: "No type", detail: "x", turnNumber: 1 },
-          { type: "vague", label: "No detail", turnNumber: 1 },
-          { type: "assertive", label: "Numeric detail", detail: 4, turnNumber: 1 },
-          { type: "specific", detail: "Missing label is allowed", turnNumber: 5 },
-        ],
-      })
-    );
-    expect(parsed?.languageFlags).toEqual([
-      flag,
-      { type: "specific", detail: "Missing label is allowed", turnNumber: 5 },
+  it("parses and verifies a complete reply, and computes the overall score from the levels", () => {
+    const parsed = parseDebriefResponse(JSON.stringify(reply), USER_TURNS);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.scorecard.rubricVersion).toBe(1);
+    expect(parsed!.scorecard.competencies.map((c) => [c.id, c.level])).toEqual([
+      ["discovery", 2],
+      ["listening", 3],
+      ["value", 3],
+      ["objections", 2],
+      ["positions", 3],
+      ["closing", 3],
     ]);
+    // mean 16/6 = 2.667 / 3 = 88.9 → 89
+    expect(parsed!.overall).toEqual({ score: 89, observed: 6, total: 6 });
+    expect(parsed!.annotations).toHaveLength(6);
+    expect(parsed!.scorecard.rewrites).toHaveLength(1);
+    expect(parsed!.stats).toMatchObject({ quotes: 7, verifiedQuotes: 7, downgraded: 0 });
+    expect(parsed!.planAdherence).toBeUndefined();
   });
 
-  it("returns an empty language flag list when the field is not an array", () => {
-    expect(parseDebriefResponse(JSON.stringify({ ...full, languageFlags: flag }))?.languageFlags).toEqual([]);
+  it("parses a reply wrapped in prose or a code fence", () => {
+    expect(parseDebriefResponse("Here you go:\n" + JSON.stringify(reply), USER_TURNS)?.overall.score).toBe(89);
+    expect(parseDebriefResponse("```json\n" + JSON.stringify(reply) + "\n```", USER_TURNS)?.overall.score).toBe(89);
   });
 
-  it("parses planAdherence when its score is a number", () => {
-    const planAdherence = {
-      score: 77,
-      assessment: "Held the walk-away point.",
-      stuckTo: ["Opened at the planned number"],
-      deviations: ["Conceded early on timeline"],
-    };
-    expect(parseDebriefResponse(JSON.stringify({ ...full, planAdherence }))?.planAdherence).toEqual(planAdherence);
+  it("returns null for unreadable or truncated JSON, or a reply without a competency list", () => {
+    expect(parseDebriefResponse("", USER_TURNS)).toBeNull();
+    expect(parseDebriefResponse('{"competencies": [', USER_TURNS)).toBeNull();
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, competencies: undefined }), USER_TURNS)).toBeNull();
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, competencies: "all strong" }), USER_TURNS)).toBeNull();
+    expect(parseDebriefResponse("[1,2,3]", USER_TURNS)).toBeNull();
   });
 
-  it("clamps planAdherence score to 0-100", () => {
-    const high = parseDebriefResponse(JSON.stringify({ ...full, planAdherence: { score: 150 } }));
-    const low = parseDebriefResponse(JSON.stringify({ ...full, planAdherence: { score: -3 } }));
-    expect(high?.planAdherence?.score).toBe(100);
-    expect(low?.planAdherence?.score).toBe(0);
+  it("ignores a model-given overall score", () => {
+    const parsed = parseDebriefResponse(JSON.stringify({ ...reply, overallScore: 12 }), USER_TURNS);
+    expect(parsed?.overall.score).toBe(89);
   });
 
-  it("fills planAdherence defaults and caps its lists at 3", () => {
+  it("keeps only string annotations, at most one per turn", () => {
     const parsed = parseDebriefResponse(
-      JSON.stringify({
-        ...full,
-        planAdherence: { score: 40, assessment: 9, stuckTo: ["a", "b", "c", "d"], deviations: "none" },
-      })
+      JSON.stringify({ ...reply, annotations: ["Turn 1: a", 5, null, "Turn 2: b", "c", "d", "e", "f", "g"] }),
+      USER_TURNS
     );
-    expect(parsed?.planAdherence).toEqual({ score: 40, assessment: "", stuckTo: ["a", "b", "c"], deviations: [] });
+    expect(parsed?.annotations).toEqual(["Turn 1: a", "Turn 2: b", "c", "d", "e", "f"]);
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, annotations: "x" }), USER_TURNS)?.annotations).toEqual([]);
   });
 
-  it("omits planAdherence when its score is missing or not a number", () => {
-    expect(
-      parseDebriefResponse(JSON.stringify({ ...full, planAdherence: { assessment: "x" } }))?.planAdherence
-    ).toBeUndefined();
-    expect(
-      parseDebriefResponse(JSON.stringify({ ...full, planAdherence: { score: "80" } }))?.planAdherence
-    ).toBeUndefined();
-    expect(parseDebriefResponse(JSON.stringify({ ...full, planAdherence: null }))?.planAdherence).toBeUndefined();
+  it("parses planAdherence when its score is a number, clamped and rounded, lists capped at 3", () => {
+    const planAdherence = { score: 72, assessment: "Mostly held.", stuckTo: ["a", "b", "c", "d"], deviations: [1, "x"] };
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, planAdherence }), USER_TURNS)?.planAdherence).toEqual({
+      score: 72,
+      assessment: "Mostly held.",
+      stuckTo: ["a", "b", "c"],
+      deviations: ["x"],
+    });
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, planAdherence: { score: 150 } }), USER_TURNS)?.planAdherence?.score).toBe(100);
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, planAdherence: { score: -3 } }), USER_TURNS)?.planAdherence?.score).toBe(0);
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, planAdherence: { score: "80" } }), USER_TURNS)?.planAdherence).toBeUndefined();
+    expect(parseDebriefResponse(JSON.stringify({ ...reply, planAdherence: null }), USER_TURNS)?.planAdherence).toBeUndefined();
   });
 });

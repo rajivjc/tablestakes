@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { TOTAL_TURNS } from "@/lib/config";
 import {
+  DEBRIEF_TEMPERATURE,
   MAX_TOKENS,
   MODEL_DEADLINE_MS,
   MODEL_ID,
@@ -43,7 +44,8 @@ describe("lib/config and lib/server/model", () => {
   it("keep the production values", () => {
     expect(TOTAL_TURNS).toBe(6);
     expect(MODEL_ID).toBe("claude-haiku-4-5-20251001");
-    expect(MAX_TOKENS).toEqual({ negotiator: 160, negotiatorCurveball: 200, momentum: 50, debrief: 1000, drill: 300 });
+    expect(MAX_TOKENS).toEqual({ negotiator: 160, negotiatorCurveball: 200, momentum: 50, debrief: 3000, drill: 300 });
+    expect(DEBRIEF_TEMPERATURE).toBe(0);
     expect(MODEL_TIMEOUT_MS).toEqual({ turn: 12_000, debrief: 25_000, drill: 12_000 });
     expect(MODEL_MAX_RETRIES).toBe(1);
     expect(MODEL_DEADLINE_MS).toBe(55_000);
@@ -98,6 +100,29 @@ describe("lib/prompts is server-only", () => {
       if (!/^["']use client["']/m.test(src)) continue;
       expect(src, rel(file)).not.toMatch(/lib\/prompts|lib\/server\//);
     }
+  });
+});
+
+describe("rubric anchors are server-only", () => {
+  it("lib/server/rubric imports server-only and is imported only by the prompts", () => {
+    expect(fs.readFileSync(path.join(ROOT, "lib/server/rubric.ts"), "utf8")).toMatch(/^import "server-only";$/m);
+    // Resolve each specifier, since lib/rubric (client-safe) shares the file name
+    const target = path.join(ROOT, "lib/server/rubric");
+    const importers = sourceFiles()
+      .filter((f) =>
+        [...fs.readFileSync(f, "utf8").matchAll(/from\s*["']([^"']+)["']/g)].some(([, spec]) =>
+          spec.startsWith("@/")
+            ? path.join(ROOT, spec.slice(2)) === target
+            : spec.startsWith(".") && path.resolve(path.dirname(f), spec) === target
+        )
+      )
+      .map(rel);
+    expect(importers).toEqual(["lib/prompts.ts"]);
+  });
+
+  it("the client-safe lib/rubric holds labels only, no anchor text", () => {
+    const src = fs.readFileSync(path.join(ROOT, "lib/rubric.ts"), "utf8");
+    expect(src).not.toMatch(/import\s+["']server-only["']|from\s+["'][^"']*lib\/server|Pitches before asking|RUBRIC_ANCHORS/);
   });
 });
 

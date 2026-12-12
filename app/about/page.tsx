@@ -27,7 +27,7 @@ const CALL_FLOW: { when: string; calls: string; detail: string }[] = [
     when: "After turn 6",
     calls: "1",
     detail:
-      "Debrief. Score, six turn annotations, takeaway, tactics, missed opportunities, language flags.",
+      "Debrief. Six competency ratings, each with your own words as evidence, up to three rewrites, one change for next time, client-language flags and six turn annotations.",
   },
   {
     when: "Quick Drill",
@@ -50,7 +50,7 @@ const PROMPT_DESIGN: Item[] = [
   {
     term: "The curveball",
     detail:
-      "On Hard, one of six events (budget cut, competing offer, deadline moved up, scope change, stakeholder objection, market shift) lands on turn 3 or 4. The opponent is told to weave it in without announcing it. The debrief is told which one it was and grades how you adapted.",
+      "On Hard, one of six events (budget cut, competing offer, deadline moved up, scope change, stakeholder objection, market shift) lands on turn 3 or 4. The opponent is told to weave it in without announcing it. The debrief is told which one it was, as context for its notes.",
   },
   {
     term: "Momentum is not self-graded",
@@ -73,14 +73,24 @@ const PROMPT_DESIGN: Item[] = [
       "Every call is asked for a single JSON object. The parser strips code fences, retries on the first object it can find, clamps scores to 0–100 and defaults missing lists to empty. An unreadable momentum score falls back to 50. An unreadable debrief or drill grade returns an honest error instead of a made-up score.",
   },
   {
-    term: "Short by design",
+    term: "Every rating cites your words",
     detail:
-      "The opponent gets 2–3 sentences, under 60 words, with a little more room on a curveball turn. The takeaway is one sentence. Drill verdicts stay under 20 words. Token caps back the word limits up.",
+      "The debrief rates six competencies (discovery, listening, value framing, objections, positions and concessions, closing) from 0 not observed to 3 strong, against written anchors, at temperature 0. Each rating of 1 or more must quote what you wrote. The server checks every quote against your message for that turn, character for character apart from spacing; a quote it cannot find is dropped, and a rating left without one becomes not observed. A suggested rewrite is kept only if the line it rewrites is really yours.",
   },
   {
-    term: "Calibrated, not kind",
+    term: "The overall score is arithmetic",
     detail:
-      "The debrief weights outcome, handling of the opponent, argument quality, concession management and closing. It is told that 50 is average, most people land between 40 and 70, and that it should not congratulate anyone.",
+      "The model gives no number. The overall is the mean of the observed levels, scaled to 100, with equal weights, shown with how many of the six were observed. With fewer than two observed there is no overall score. Difficulty is not in the grader's prompt and is shown beside the score as a label. It is practice feedback, not a performance rating.",
+  },
+  {
+    term: "Short by design",
+    detail:
+      "The opponent gets 2–3 sentences, under 60 words, with a little more room on a curveball turn. The next-time line is one sentence, each rating's reason under 20 words, each rewrite under 40. Drill verdicts stay under 20 words. Token caps back the word limits up.",
+  },
+  {
+    term: "Direct, not kind",
+    detail:
+      "The debrief is told to judge observable behaviour, not intentions, to use not observed rather than guess, and not to soften a rating or congratulate anyone. Earlier versions asked it for a single 0–100 number with an expected spread; that is gone.",
   },
   {
     term: "Your plan is graded against you",
@@ -214,7 +224,8 @@ export default function AboutPage() {
               <p>
                 A negotiation simulator. You get six turns against an AI opponent playing a
                 strategy you can choose or leave hidden. A momentum meter moves after every
-                exchange. At the end you get a score out of 100 and a turn-by-turn debrief.
+                exchange. At the end you get a scorecard: six competencies rated from your own
+                quoted words, stronger rewrites of your weakest lines, and a turn-by-turn debrief.
               </p>
               <p>
                 Quick Drills are the short version: one prompt, one reply, one grade. Four skills

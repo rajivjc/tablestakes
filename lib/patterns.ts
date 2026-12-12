@@ -3,8 +3,9 @@
  * Pure functions — no side effects. Also home to recommendDrill (rule-based next-drill pick).
  */
 
-import type { SessionResult, DrillResult } from './storage';
+import { scoredSessions, type SessionResult, type DrillResult } from './storage';
 import { DRILL_TYPES, type DrillType } from './drillScenarios';
+import { COMPETENCIES, type CompetencyId } from './rubric';
 
 export interface PatternInsight {
   type: 'streak' | 'weakness' | 'strength' | 'improvement' | 'decline';
@@ -18,7 +19,9 @@ function stdDeviation(values: number[]): number {
   return Math.sqrt(squaredDiffs.reduce((a, b) => a + b, 0) / values.length);
 }
 
-export function detectPatterns(sessions: SessionResult[]): PatternInsight[] {
+export function detectPatterns(allSessions: SessionResult[]): PatternInsight[] {
+  // Score patterns read only sessions with an overall score
+  const sessions = scoredSessions(allSessions);
   if (sessions.length < 3) return [];
 
   const insights: PatternInsight[] = [];
@@ -131,6 +134,10 @@ export function detectPatterns(sessions: SessionResult[]): PatternInsight[] {
 // Ties break in DRILL_TYPES order (anchoring, countering, walking away, reframing).
 //
 //   1. plan        Latest session with a prep plan scored plan adherence below 50.
+//   1b. competency Scorecard sessions: the competency with a drill (value framing → reframing,
+//                  objections → countering, positions → anchoring) whose mean observed level
+//                  across the recent scorecards is lowest, if below 3. Ties go to rubric order.
+//                  Competencies with no drill yet (discovery, listening, closing) are skipped.
 //   2. missed      A skill appears in missedOpportunities in 2+ of the recent sessions.
 //   3. hedging     3+ hedging/vague language flags across recent sessions → anchoring.
 //      emotional   2+ emotional language flags across recent sessions → reframing.
@@ -140,11 +147,13 @@ export function detectPatterns(sessions: SessionResult[]): PatternInsight[] {
 //   6. default     Anchoring.
 //
 // Rules 1–4 skip a type the user has just drilled well (last two scores of that type ≥ 80).
+// Rules 2–4 read legacy debrief fields, which scorecard sessions leave empty.
 // Reason lines are deadpan and at most 12 words.
 
 
 export type DrillRecommendationRule =
   | 'plan'
+  | 'competency'
   | 'missed'
   | 'hedging'
   | 'emotional'
@@ -174,6 +183,11 @@ export const SKILL_KEYWORDS: Record<DrillType, RegExp> = {
 
 const REASONS = {
   plan: 'You broke your own plan last time. Practice holding the line.',
+  competency: {
+    value: 'Value framing rates lowest on your scorecards. Tie price to outcomes.',
+    objections: 'Objection handling rates lowest on your scorecards. Answer the real concern.',
+    positions: 'Positions and concessions rate lowest on your scorecards. Trade, do not give.',
+  } as Partial<Record<CompetencyId, string>>,
   missed: {
     anchoring: 'Your debriefs keep flagging the opening number.',
     countering: 'Your debriefs keep flagging concessions you gave too easily.',
@@ -238,6 +252,25 @@ export function recommendDrill(sessions: SessionResult[], drills: DrillResult[])
   const planned = recent.find((s) => s.planAdherence && typeof s.planAdherence.score === 'number');
   if (planned && planned.planAdherence!.score < 50 && allowed('walking-away')) {
     return { type: 'walking-away', reason: REASONS.plan, rule: 'plan' };
+  }
+
+  // 1b. Lowest observed competency on the recent scorecards (competencies with a drill only)
+  const levels = new Map<CompetencyId, number[]>();
+  for (const s of recent) {
+    for (const c of Array.isArray(s.scorecard?.competencies) ? s.scorecard!.competencies : []) {
+      if (!c || typeof c.level !== 'number' || c.level < 1 || c.level > 3) continue;
+      levels.set(c.id, [...(levels.get(c.id) ?? []), c.level]);
+    }
+  }
+  let lowest: { id: CompetencyId; type: DrillType; avg: number } | null = null;
+  for (const { id, drill } of COMPETENCIES) {
+    const seen = levels.get(id);
+    if (!drill || !seen || !allowed(drill)) continue;
+    const avg = average(seen);
+    if (avg < 3 && (!lowest || avg < lowest.avg)) lowest = { id, type: drill, avg };
+  }
+  if (lowest) {
+    return { type: lowest.type, reason: REASONS.competency[lowest.id] as string, rule: 'competency' };
   }
 
   // 2. Repeated misses: count sessions whose missedOpportunities mention each skill

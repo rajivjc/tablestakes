@@ -1,3 +1,6 @@
+import { overallFromLevels, type OverallScore } from "./rubric";
+import { verifyScorecard, type Scorecard, type VerificationStats } from "./scorecard";
+
 function tryParse<T>(text: string): { ok: true; value: T } | { ok: false } {
   try {
     return { ok: true, value: JSON.parse(text) as T };
@@ -63,16 +66,6 @@ export function parseResponse<T>(raw: string): T | null {
 }
 
 /**
- * Language flag as returned by the debrief AI.
- */
-export interface ParsedLanguageFlag {
-  type: string;
-  label: string;
-  detail: string;
-  turnNumber: number;
-}
-
-/**
  * Parsed drill response.
  */
 export interface ParsedDrillResponse {
@@ -108,49 +101,49 @@ export interface PlanAdherence {
 }
 
 /**
- * Extended debrief response with new Phase 1 fields.
+ * The debrief as the route uses it: a verified scorecard (every quote checked against the
+ * user's own messages, see lib/scorecard.ts), the overall score computed from its levels,
+ * turn annotations and, with a prep plan, plan adherence.
  */
 export interface ParsedDebrief {
-  overallScore: number;
+  scorecard: Scorecard;
+  stats: VerificationStats;
+  overall: OverallScore;
   annotations: string[];
-  keyTakeaway: string;
-  tacticsUsed: string[];
-  missedOpportunities: string[];
-  languageFlags: ParsedLanguageFlag[];
   planAdherence?: PlanAdherence;
 }
 
-/**
- * Parse debrief response with safe fallbacks for new fields.
- */
-export function parseDebriefResponse(raw: string): ParsedDebrief | null {
-  const parsed = parseResponse<Record<string, unknown>>(raw);
-  if (!parsed || typeof parsed.overallScore !== 'number') return null;
-
+function planAdherenceOf(raw: unknown): PlanAdherence | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const p = raw as Record<string, unknown>;
+  if (typeof p.score !== "number" || !Number.isFinite(p.score)) return undefined;
+  const strings = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 3) : [];
   return {
-    overallScore: parsed.overallScore,
-    annotations: Array.isArray(parsed.annotations) ? parsed.annotations as string[] : [],
-    keyTakeaway: typeof parsed.keyTakeaway === 'string' ? parsed.keyTakeaway : '',
-    tacticsUsed: Array.isArray(parsed.tacticsUsed) ? parsed.tacticsUsed as string[] : [],
-    missedOpportunities: Array.isArray(parsed.missedOpportunities) ? parsed.missedOpportunities as string[] : [],
-    languageFlags: Array.isArray(parsed.languageFlags)
-      ? (parsed.languageFlags as ParsedLanguageFlag[]).filter(
-          (f) => f && typeof f.type === 'string' && typeof f.detail === 'string'
-        )
-      : [],
-    planAdherence: parsed.planAdherence && typeof (parsed.planAdherence as Record<string, unknown>).score === 'number'
-      ? {
-          score: Math.max(0, Math.min(100, (parsed.planAdherence as Record<string, unknown>).score as number)),
-          assessment: typeof (parsed.planAdherence as Record<string, unknown>).assessment === 'string'
-            ? (parsed.planAdherence as Record<string, unknown>).assessment as string
-            : '',
-          stuckTo: Array.isArray((parsed.planAdherence as Record<string, unknown>).stuckTo)
-            ? ((parsed.planAdherence as Record<string, unknown>).stuckTo as string[]).slice(0, 3)
-            : [],
-          deviations: Array.isArray((parsed.planAdherence as Record<string, unknown>).deviations)
-            ? ((parsed.planAdherence as Record<string, unknown>).deviations as string[]).slice(0, 3)
-            : [],
-        }
-      : undefined,
+    score: Math.round(Math.max(0, Math.min(100, p.score))),
+    assessment: typeof p.assessment === "string" ? p.assessment : "",
+    stuckTo: strings(p.stuckTo),
+    deviations: strings(p.deviations),
+  };
+}
+
+/**
+ * Parse and verify the grader's reply against the user's messages (turn order). Null when the
+ * reply is not JSON or has no competency list: the route's "Failed to analyze" path.
+ */
+export function parseDebriefResponse(raw: string, userMessages: readonly string[]): ParsedDebrief | null {
+  const parsed = parseResponse<Record<string, unknown>>(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const verified = verifyScorecard(parsed, userMessages);
+  if (!verified) return null;
+  const annotations = Array.isArray(parsed.annotations)
+    ? parsed.annotations.filter((a): a is string => typeof a === "string").slice(0, userMessages.length)
+    : [];
+  return {
+    scorecard: verified.scorecard,
+    stats: verified.stats,
+    overall: overallFromLevels(verified.scorecard.competencies),
+    annotations,
+    planAdherence: planAdherenceOf(parsed.planAdherence),
   };
 }

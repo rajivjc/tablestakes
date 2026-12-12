@@ -219,13 +219,35 @@ function debriefBody(overrides: Record<string, unknown> = {}, session: Partial<S
   };
 }
 
+/** A grader reply for debriefMessages(): every quote is verbatim ("Ask N" is turn N's message). */
 const DEBRIEF_JSON = {
-  overallScore: 58,
+  competencies: [
+    { id: "discovery", level: 2, evidence: [{ turn: 1, quote: "Ask 1" }], why: "Asked about their situation." },
+    { id: "positions", level: 3, evidence: [{ turn: 2, quote: "Ask 2" }], why: "Specific, justified anchor." },
+    { id: "closing", level: 1, evidence: [{ turn: 6, quote: "Ask 6" }], why: "Ended without a next step." },
+  ],
+  rewrites: [{ turn: 6, original: "Ask 6", better: "Ask 6, and agree who sends what by Friday.", competency: "closing" }],
+  nextTime: "End with an owner and a date.",
+  languageFlags: [{ turn: 3, quote: "Ask 3", issue: "Absolute claim about results." }],
   annotations: ["Turn 1: a", "Turn 2: b", "Turn 3: c", "Turn 4: d", "Turn 5: e", "Turn 6: f"],
-  keyTakeaway: "Anchor before they do.",
-  tacticsUsed: ["Anchoring in turn 1"],
-  missedOpportunities: ["Ask about budget in turn 2"],
-  languageFlags: [{ type: "hedging", label: "Hedging", detail: "Turn 3 said 'maybe'.", turnNumber: 3 }],
+};
+/** DEBRIEF_JSON's overall: levels 2, 3, 1 observed → mean 2 → 67. */
+const DEBRIEF_OVERALL = 67;
+const NOT_OBSERVED = (id: string) => ({ id, level: 0, evidence: [], why: "Not observed in this conversation." });
+/** The scorecard the route returns for DEBRIEF_JSON: all six competencies, rubric order. */
+const DEBRIEF_SCORECARD = {
+  rubricVersion: 1,
+  competencies: [
+    DEBRIEF_JSON.competencies[0],
+    NOT_OBSERVED("listening"),
+    NOT_OBSERVED("value"),
+    NOT_OBSERVED("objections"),
+    DEBRIEF_JSON.competencies[1],
+    DEBRIEF_JSON.competencies[2],
+  ],
+  rewrites: DEBRIEF_JSON.rewrites,
+  nextTime: DEBRIEF_JSON.nextTime,
+  languageFlags: DEBRIEF_JSON.languageFlags,
 };
 
 function drillBody(overrides: Record<string, unknown> = {}) {
@@ -652,24 +674,59 @@ describe("debrief", () => {
     const res = await POST(makeRequest(debriefBody()));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      overallScore: 58,
+      scorecard: DEBRIEF_SCORECARD,
+      overallScore: DEBRIEF_OVERALL,
+      observed: 3,
       strategy: "hardball",
       strategyLabel: "Hardball",
       annotations: DEBRIEF_JSON.annotations,
-      keyTakeaway: DEBRIEF_JSON.keyTakeaway,
-      tacticsUsed: DEBRIEF_JSON.tacticsUsed,
-      missedOpportunities: DEBRIEF_JSON.missedOpportunities,
-      languageFlags: DEBRIEF_JSON.languageFlags,
     });
   });
 
-  it.each([
-    [130, 100],
-    [-8, 0],
-  ])("clamps overallScore %d to %d", async (raw, expected) => {
-    mockCreate.mockResolvedValue(text(JSON.stringify({ ...DEBRIEF_JSON, overallScore: raw })));
+  it("computes the overall score from the verified levels and ignores a score from the model", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify({ ...DEBRIEF_JSON, overallScore: 12 })));
+    const body = await (await POST(makeRequest(debriefBody()))).json();
+    expect(body.overallScore).toBe(DEBRIEF_OVERALL);
+  });
+
+  it("drops a quote that is not in the user's message for that turn and sets the rating to not observed", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const competencies = [
+      DEBRIEF_JSON.competencies[0],
+      { ...DEBRIEF_JSON.competencies[1], evidence: [{ turn: 2, quote: "Reply 2" }] },
+      { ...DEBRIEF_JSON.competencies[2], evidence: [{ turn: 5, quote: "Ask 6" }] },
+    ];
+    const rewrites = [{ ...DEBRIEF_JSON.rewrites[0], original: "I said something else" }];
+    mockCreate.mockResolvedValue(text(JSON.stringify({ ...DEBRIEF_JSON, competencies, rewrites })));
+    const body = await (await POST(makeRequest(debriefBody()))).json();
+    const byId = Object.fromEntries(body.scorecard.competencies.map((c: { id: string }) => [c.id, c]));
+    expect(byId.positions).toEqual({ id: "positions", level: 0, evidence: [], why: "Evidence could not be verified." });
+    expect(byId.closing).toEqual({ id: "closing", level: 0, evidence: [], why: "Evidence could not be verified." });
+    expect(body.scorecard.rewrites).toEqual([]);
+    // One competency left observed: no overall score
+    expect(body.overallScore).toBeNull();
+    expect(body.observed).toBe(1);
+    // The log line carries counts only, never the quotes
+    const logged = errors.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(logged).toContain("dropped 2 quotes, 1 rewrites, 0 flags; 2 ratings set to not observed");
+    expect(logged).not.toContain("Reply 2");
+  });
+
+  it("returns a null overall score when fewer than 2 competencies are observed", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify({ ...DEBRIEF_JSON, competencies: [DEBRIEF_JSON.competencies[0]] })));
     const res = await POST(makeRequest(debriefBody()));
-    expect((await res.json()).overallScore).toBe(expected);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.overallScore).toBeNull();
+    expect(body.observed).toBe(1);
+    expect(body.scorecard.competencies).toHaveLength(6);
+  });
+
+  it("returns the 500 when the reply has no competency list", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify({ overallScore: 70, annotations: DEBRIEF_JSON.annotations })));
+    const res = await POST(makeRequest(debriefBody()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Failed to analyze negotiation. Try again." });
   });
 
   it("makes one call with the transcript wrapped in tags", async () => {
@@ -678,14 +735,26 @@ describe("debrief", () => {
     expect(mockCreate).toHaveBeenCalledTimes(1);
     const args = callArgs()[0];
     expect(args.model).toBe(MODEL);
-    expect(args.max_tokens).toBe(1000);
-    expect(args).not.toHaveProperty("temperature");
+    expect(args.max_tokens).toBe(3000);
+    expect(args.temperature).toBe(0);
     expect(args.messages).toHaveLength(1);
     expect(args.messages[0].role).toBe("user");
     expect(args.messages[0].content).toMatch(/^<negotiation_transcript>\n/);
     expect(args.messages[0].content).toContain("User (Turn 1): Ask 1\n\nOpponent (Turn 1): Reply 1");
     expect(args.messages[0].content).toContain("Opponent (Turn 6): Reply 6\n</negotiation_transcript>");
     expect(args.system).not.toContain("<user_prep_plan>");
+  });
+
+  it("sends the rubric and no difficulty or score norm to the grader", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify(DEBRIEF_JSON)));
+    await POST(makeRequest(debriefBody({}, { difficulty: "hard" })));
+    const system = callArgs()[0].system;
+    for (const id of ["discovery", "listening", "value", "objections", "positions", "closing"]) {
+      expect(system).toContain(`${id} — `);
+    }
+    expect(system).not.toMatch(/40-70|40–70|Most people should score|Adjust scoring/i);
+    expect(system).not.toMatch(/\bHard\b|difficulty/i);
+    expect(system).not.toContain("overallScore");
   });
 
   it("includes a prep plan and returns planAdherence when the model provides it", async () => {
@@ -719,13 +788,13 @@ describe("debrief", () => {
     const res = await POST(
       makeRequest(debriefBody({ curveballLabel: "Market Shift" }, { difficulty: "hard", curveballId: "budget-cut", curveballTurn: 4 }))
     );
-    expect(callArgs()[0].system).toContain('A curveball ("Budget Cut") was introduced');
+    expect(callArgs()[0].system).toContain('An unexpected development ("Budget Cut") was introduced');
     expect(callArgs()[0].system).not.toContain("Market Shift");
     expect((await res.json()).curveball).toEqual({ id: "budget-cut", turn: 4 });
 
     mockCreate.mockClear();
     const plain = await POST(makeRequest(debriefBody({ curveballLabel: "Budget Cut" })));
-    expect(callArgs()[0].system).not.toContain("A curveball (");
+    expect(callArgs()[0].system).not.toContain("An unexpected development (");
     expect(await plain.json()).not.toHaveProperty("curveball");
   });
 
@@ -772,39 +841,48 @@ describe("debrief", () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
-  it("redacts PII from every text field in the debrief", async () => {
+  it("redacts PII from every model-written field and leaves the user's verified quotes as written", async () => {
     const pii = "Call 555-123-4567 or email a@b.io";
     const clean = "Call [PHONE_REDACTED] or email [EMAIL_REDACTED]";
+    const messages = debriefMessages();
+    messages[0] = { role: "user", content: "Reach me on 555-987-6543 and tell me your goals?" };
     mockCreate.mockResolvedValue(
       text(
         JSON.stringify({
-          overallScore: 50,
+          competencies: [
+            { id: "discovery", level: 2, evidence: [{ turn: 1, quote: "Reach me on 555-987-6543" }], why: pii },
+            { id: "positions", level: 2, evidence: [{ turn: 2, quote: "Ask 2" }], why: "ok" },
+          ],
+          rewrites: [{ turn: 2, original: "Ask 2", better: pii, competency: "positions" }],
+          nextTime: pii,
+          languageFlags: [{ turn: 3, quote: "Ask 3", issue: pii }],
           annotations: [`Turn 1: ${pii}`],
-          keyTakeaway: pii,
-          tacticsUsed: [pii],
-          missedOpportunities: [pii],
-          languageFlags: [{ type: "vague", label: pii, detail: pii, turnNumber: 2 }],
           planAdherence: { score: 40, assessment: pii, stuckTo: [pii], deviations: [pii] },
         })
       )
     );
-    const res = await POST(makeRequest(debriefBody({ prepPlan: { batna: "b", walkAway: "", openingStrategy: "" } })));
+    const res = await POST(makeRequest(debriefBody({ messages, prepPlan: { batna: "b", walkAway: "", openingStrategy: "" } })));
     const body = await res.json();
+    expect(body.scorecard.competencies[0]).toEqual({
+      id: "discovery",
+      level: 2,
+      evidence: [{ turn: 1, quote: "Reach me on 555-987-6543" }],
+      why: clean,
+    });
+    expect(body.scorecard.rewrites[0].better).toBe(clean);
+    expect(body.scorecard.nextTime).toBe(clean);
+    expect(body.scorecard.languageFlags[0].issue).toBe(clean);
     expect(body.annotations).toEqual([`Turn 1: ${clean}`]);
-    expect(body.keyTakeaway).toBe(clean);
-    expect(body.tacticsUsed).toEqual([clean]);
-    expect(body.missedOpportunities).toEqual([clean]);
-    expect(body.languageFlags).toEqual([{ type: "vague", label: clean, detail: clean, turnNumber: 2 }]);
     expect(body.planAdherence).toEqual({ score: 40, assessment: clean, stuckTo: [clean], deviations: [clean] });
     expect(JSON.stringify(body)).not.toContain("555-123-4567");
   });
 
-  it("redacts PII nested in non-string entries the model returns", async () => {
+  it("drops annotations that are not strings", async () => {
     mockCreate.mockResolvedValue(
-      text(JSON.stringify({ ...DEBRIEF_JSON, annotations: [{ text: "Turn 1: call 555-123-4567" }] }))
+      text(JSON.stringify({ ...DEBRIEF_JSON, annotations: [{ text: "Turn 1: call 555-123-4567" }, "Turn 2: b"] }))
     );
     const body = await (await POST(makeRequest(debriefBody()))).json();
-    expect(body.annotations).toEqual([{ text: "Turn 1: call [PHONE_REDACTED]" }]);
+    expect(body.annotations).toEqual(["Turn 2: b"]);
   });
 
   it("does not count a rejected debrief against the request budget", async () => {
@@ -1068,7 +1146,7 @@ describe("every client-supplied message is validated", () => {
     );
     expect(res.status).toBe(200);
     const evasive = getServerStrategyById("evasive")!;
-    expect(callArgs()[0].system).toContain(`The opponent was using the "${evasive.label}" strategy: ${evasive.description}`);
+    expect(callArgs()[0].system).toContain(`The other side was played with the "${evasive.label}" approach: ${evasive.description}`);
     expect(callArgs()[0].system).not.toContain(strategyLabel);
     expect(callArgs()[0].system).not.toContain(strategyDescription);
     const json = await res.json();
@@ -1118,7 +1196,7 @@ describe("route-level rate limiting", () => {
   it("turn, debrief and drill requests share one per-IP request budget", async () => {
     mockCreate.mockImplementation(async (args: CreateArgs) => {
       if (args.temperature === 0.3) return text(JSON.stringify(DRILL_JSON));
-      if (args.max_tokens === 1000) return text(JSON.stringify(DEBRIEF_JSON));
+      if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
       return text(args.max_tokens === 50 ? '{"score":50}' : '{"message":"No."}');
     });
     const ip = "198.51.100.33";
@@ -1260,7 +1338,7 @@ describe("model response handling", () => {
     mockCreate.mockResolvedValue(afterOtherBlock(JSON.stringify(DEBRIEF_JSON)));
     const res = await POST(makeRequest(debriefBody()));
     expect(res.status).toBe(200);
-    expect((await res.json()).overallScore).toBe(DEBRIEF_JSON.overallScore);
+    expect((await res.json()).overallScore).toBe(DEBRIEF_OVERALL);
   });
 
   it("debrief: a truncated reply takes the parse-failure path, even when it would parse", async () => {
@@ -1489,7 +1567,7 @@ describe("sealed sessions", () => {
   function mockAll(reply = "No.") {
     mockCreate.mockImplementation(async (args: CreateArgs) => {
       if (args.max_tokens === 50) return text('{"score":50}');
-      if (args.max_tokens === 1000) return text(JSON.stringify(DEBRIEF_JSON));
+      if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
       return text(JSON.stringify({ message: reply }));
     });
   }

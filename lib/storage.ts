@@ -5,6 +5,15 @@
 
 import { type Difficulty } from "@/lib/difficulty";
 import { STRATEGIES } from "@/lib/strategies";
+import { RUBRIC_VERSION, overallFromLevels } from "@/lib/rubric";
+import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
+
+/**
+ * Session record versions. 1 (or absent): the legacy debrief, a model-given 0–100 score plus
+ * prose. 2: the evidence scorecard, with the score computed from its levels (null when too
+ * little was observed). Both render; new games are saved as 2.
+ */
+export const SESSION_SCHEMA_VERSION = 2;
 
 export interface Annotation {
   turnNumber: number;
@@ -31,6 +40,8 @@ export interface StrategyGuess {
 }
 
 export interface SessionResult {
+  /** 2 for scorecard sessions; absent or 1 for legacy sessions. */
+  schemaVersion?: 1 | 2;
   id: string;
   timestamp: string;
   scenario: {
@@ -58,9 +69,19 @@ export interface SessionResult {
   curveballTurn?: number;
   /** Random-strategy games only: the player's guess before the reveal. Absent if skipped. */
   strategyGuess?: StrategyGuess;
-  score: number;
+  /**
+   * 0–100. Legacy sessions: the grader's number. Scorecard sessions: computed from the levels
+   * (lib/rubric.ts overallFromLevels), or null when fewer than 2 competencies were observed.
+   */
+  score: number | null;
   momentum: number[];
   turns: TurnRecord[];
+  /** Scorecard sessions only (schemaVersion 2). Verified against `turns` on every read. */
+  scorecard?: Scorecard;
+  /**
+   * Legacy prose. Scorecard sessions keep `annotations`, put the next-time line in `summary`
+   * and `keyTakeaway`, and leave the other lists empty.
+   */
   debrief: {
     summary: string;
     annotations: Annotation[];
@@ -69,6 +90,19 @@ export interface SessionResult {
     languageFlags: LanguageFlag[];
     keyTakeaway: string;
   };
+}
+
+/** A session that has an overall score. */
+export type ScoredSession = SessionResult & { score: number };
+
+/**
+ * Sessions with an overall score, in the given order. Scorecard sessions with too little
+ * evidence have none and are left out of averages, bests, trends and score patterns.
+ */
+export function scoredSessions(sessions: readonly SessionResult[]): ScoredSession[] {
+  return sessions.filter(
+    (s): s is ScoredSession => !!s && typeof s.score === "number" && Number.isFinite(s.score)
+  );
 }
 
 export interface DrillResult {
@@ -247,14 +281,31 @@ function objArray(value: unknown): Obj[] {
   return Array.isArray(value) ? value.filter(isObj) : [];
 }
 
-/** Rebuild a session from untrusted input, or null if a required field is missing or invalid. */
+/**
+ * Rebuild a session from untrusted input, or null if a required field is missing or invalid.
+ * A session with a scorecard is re-verified against its own turns (every quote must be in the
+ * turn it cites) and its score recomputed from the levels; a stored score is never trusted.
+ * A scorecard that fails the check falls back to the legacy shape if the session has a valid
+ * legacy score, and is dropped otherwise.
+ */
 export function sanitizeSession(raw: unknown): SessionResult | null {
   if (!isObj(raw)) return null;
   const { id, timestamp, score, turns } = raw;
   if (typeof id !== "string" || !id) return null;
   if (typeof timestamp !== "string" || Number.isNaN(Date.parse(timestamp))) return null;
-  if (!isScore(score)) return null;
   if (!Array.isArray(turns)) return null;
+
+  const turnRecords = objArray(turns).map((t, i) => ({
+    turnNumber: num(t.turnNumber, i + 1),
+    userMessage: str(t.userMessage),
+    aiResponse: str(t.aiResponse),
+    momentum: num(t.momentum, 50),
+  }));
+  const scorecard =
+    isObj(raw.scorecard) && raw.scorecard.rubricVersion === RUBRIC_VERSION
+      ? verifyScorecard(raw.scorecard, turnRecords.map((t) => t.userMessage))?.scorecard ?? null
+      : null;
+  if (!scorecard && !isScore(score)) return null;
 
   const scenario = isObj(raw.scenario) ? raw.scenario : {};
   const strategy = isObj(raw.strategy) ? raw.strategy : {};
@@ -272,16 +323,11 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
       id: str(strategy.id, "unknown"),
       name: str(strategy.name, "Unknown"),
     },
-    score,
+    score: scorecard ? overallFromLevels(scorecard.competencies).score : (score as number),
     momentum: Array.isArray(raw.momentum)
       ? raw.momentum.filter((m): m is number => typeof m === "number" && Number.isFinite(m))
       : [],
-    turns: objArray(turns).map((t, i) => ({
-      turnNumber: num(t.turnNumber, i + 1),
-      userMessage: str(t.userMessage),
-      aiResponse: str(t.aiResponse),
-      momentum: num(t.momentum, 50),
-    })),
+    turns: turnRecords,
     debrief: {
       summary: str(debrief.summary),
       annotations: objArray(debrief.annotations)
@@ -299,6 +345,12 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
     },
   };
 
+  if (scorecard) {
+    result.schemaVersion = SESSION_SCHEMA_VERSION;
+    result.scorecard = scorecard;
+  } else if (raw.schemaVersion === 1) {
+    result.schemaVersion = 1;
+  }
   if (DIFFICULTY_VALUES.includes(raw.difficulty as Difficulty)) {
     result.difficulty = raw.difficulty as Difficulty;
   }

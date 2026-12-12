@@ -77,6 +77,7 @@ npm run build  # production build
 npm run lint   # linting (next lint — deprecated, removed in Next 16); covers app, components, lib, tests
 npm test       # vitest run — unit + API-contract tests, no network, no API key needed
 npm audit      # dependency advisories; currently clean
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs  # 375px UI regression walk, API stubbed (needs dev server + global Playwright)
 ```
 
 ## Coding preferences

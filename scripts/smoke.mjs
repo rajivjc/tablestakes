@@ -1,0 +1,207 @@
+// Regression smoke test: walks every screen at 375x812 in Chromium with /api/negotiate
+// stubbed in the browser (no API key, no real model calls), checks horizontal overflow and
+// console errors, and saves full-page screenshots.
+// Usage: start the app (npx next dev -p 3100), then
+//   SMOKE_BASE=http://127.0.0.1:3100 [SMOKE_OUT=/some/dir] node scripts/smoke.mjs
+// Needs Playwright with Chromium available globally (it is not a project dependency).
+import { createRequire } from 'module';
+const require_ = createRequire(import.meta.url);
+const { chromium } = require_('playwright');
+import fs from 'fs';
+
+const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:3100';
+import os from 'os';
+import path from 'path';
+const OUT = process.env.SMOKE_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'tablestakes-smoke-'));
+fs.mkdirSync(OUT, { recursive: true });
+
+const log = [], consoleErrors = [], overflows = [], apiCalls = [];
+const rec = s => { console.log(s); log.push(s); };
+
+const turnReplies = [
+  "That's below what we budgeted. Make a stronger case.",
+  "I hear you, but the number still doesn't work for me.",
+  "Interesting. What would you do if we held firm?",
+  "Our CFO just froze mid-year increases. That changes things.",
+  "We could move on timing, not on base. Thoughts?",
+  "Alright. Give me your final number and I'll take it upstairs.",
+];
+const debriefPayload = {
+  overallScore: 74, strategy: 'hardball', strategyLabel: 'Hardball',
+  annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: You anchored clearly but conceded a little early.`),
+  keyTakeaway: 'You held your anchor for four turns, then gave ground without asking for anything back.',
+  tacticsUsed: ['Anchoring high', 'Naming the BATNA', 'Silence after a demand'],
+  missedOpportunities: ['Never tested the budget freeze claim', 'Did not trade timing for base'],
+  languageFlags: [
+    { type: 'assertive', phrase: 'I need 170 to say yes', note: 'Clear and specific.' },
+    { type: 'hedging', phrase: 'maybe we could possibly consider something around there', note: 'Softens your ask.' },
+  ],
+};
+const debriefWithPrep = { ...debriefPayload, planAdherence: { score: 68, assessment: 'You mostly stuck to the plan but drifted past your walk-away point on turn 5.', stuckTo: ['Opened at 170K as planned', 'Cited the competing offer'], deviations: ['Accepted 148K, below your stated 150K floor'] } };
+const drillPayload = { score: 71, verdict: 'Solid anchor, weak justification.', whatWorked: ['You named a specific number first', 'You tied it to an outside benchmark'], whatToImprove: ['Stop talking after the number', 'Do not pre-negotiate against yourself'] };
+
+const seedSessions = JSON.stringify([
+  { id: 'seed-1', timestamp: '2026-12-01T10:00:00.000Z', scenario: { title: 'Salary Negotiation', description: 'You are negotiating a raise.', isCustom: false }, strategy: { id: 'hardball', name: 'Hardball' }, difficulty: 'medium', score: 68, momentum: [52,58,61,55,63,68], turns: Array.from({length:6},(_,i)=>({turnNumber:i+1,userMessage:`My move ${i+1}`,aiResponse:`Their move ${i+1}`,momentum:50+i*3})), debrief: { summary:'Decent anchoring.', annotations: Array.from({length:6},(_,i)=>({turnNumber:i+1,text:'Reasonable move.'})), tacticsUsed:['Anchoring'], missedOpportunities:['No BATNA named'], languageFlags:[{type:'hedging',phrase:'kind of',note:'Weakens the ask.'}], keyTakeaway:'Decent anchoring.' } },
+  { id: 'seed-2', timestamp: '2026-12-05T10:00:00.000Z', scenario: { title: 'Custom Scenario', description: 'A long custom scenario description that should wrap on a narrow mobile viewport without pushing the layout sideways.', isCustom: true }, strategy: { id: 'collaborative', name: 'Collaborative' }, difficulty: 'hard', curveballLabel: 'Budget freeze', curveballTurn: 3, score: 81, momentum: [50,55,48,60,72,81], turns: Array.from({length:6},(_,i)=>({turnNumber:i+1,userMessage:`Move ${i+1}`,aiResponse:`Reply ${i+1}`,momentum:50+i*5})), debrief: { summary:'Strong recovery after the curveball.', annotations: Array.from({length:6},(_,i)=>({turnNumber:i+1,text:'Good adaptation.'})), tacticsUsed:['Reframing','Trading concessions'], missedOpportunities:[], languageFlags:[], keyTakeaway:'Strong recovery after the curveball.' } },
+  { id: 'seed-3', timestamp: '2026-12-08T10:00:00.000Z', scenario: { title: 'Vendor Pricing', description: 'Renewal talks.', isCustom: false }, strategy: { id: 'evasive', name: 'Evasive' }, difficulty: 'easy', score: 55, momentum: [50,45,44,50,52,55], turns: Array.from({length:6},(_,i)=>({turnNumber:i+1,userMessage:`M${i+1}`,aiResponse:`R${i+1}`,momentum:50})), debrief: { summary:'Too many concessions.', annotations: Array.from({length:6},(_,i)=>({turnNumber:i+1,text:'Conceded.'})), tacticsUsed:[], missedOpportunities:['Anchor first'], languageFlags:[], keyTakeaway:'Too many concessions.' } },
+]);
+const seedDrills = JSON.stringify([
+  { id:'d1', timestamp: Date.now()-86400000, type:'anchoring', scenarioId:'anchor-1', scenarioTitle:'Opening offer on a used car', userResponse:'I was thinking 9,500.', score:64, verdict:'Anchored, but low.', whatWorked:['Named a number first'], whatToImprove:['Anchor higher'] },
+  { id:'d2', timestamp: Date.now()-3600000, type:'walking-away', scenarioId:'walk-2', scenarioTitle:'Vendor renewal', userResponse:'We will move to another vendor.', score:88, verdict:'Credible walk-away.', whatWorked:['Specific alternative','Calm tone'], whatToImprove:['Leave a door open'] },
+]);
+
+const browser = await chromium.launch({ args: ['--no-sandbox'] });
+const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
+const page = await ctx.newPage();
+page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
+
+let turnIdx = 0, usePrepDebrief = false;
+await page.route('**/api/negotiate', async route => {
+  const b = JSON.parse(route.request().postData() || '{}');
+  if (b.type === 'turn') {
+    apiCalls.push(`turn ${b.turnNumber}/${b.totalTurns} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballInstruction ? 'YES' : '-'}`);
+    const i = Math.min(turnIdx++, turnReplies.length - 1);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: 40 + b.turnNumber * 6 }) });
+  }
+  if (b.type === 'debrief') {
+    apiCalls.push(`debrief diff=${b.difficulty} prepPlan=${b.prepPlan ? 'YES' : '-'} curveballLabel=${b.curveballLabel || '-'}`);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(usePrepDebrief ? debriefWithPrep : debriefPayload) });
+  }
+  if (b.type === 'drill') {
+    apiCalls.push(`drill scenarioId=${b.scenarioId} respLen=${b.userResponse.length}`);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(drillPayload) });
+  }
+  return route.fulfill({ status: 400, body: '{}' });
+});
+
+async function check(label) {
+  const r = await page.evaluate(() => {
+    const d = document.documentElement, off = [];
+    for (const el of document.querySelectorAll('*')) {
+      const b = el.getBoundingClientRect();
+      if (b.width > 0 && (b.right > window.innerWidth + 1 || b.left < -1)) off.push(el.tagName + '.' + String(el.className).slice(0, 40) + ' right=' + Math.round(b.right));
+    }
+    return { s: d.scrollWidth, c: d.clientWidth, off: off.slice(0, 5) };
+  });
+  const bad = r.s > r.c + 1;
+  rec(`  [375px] ${label}: scrollW=${r.s} clientW=${r.c} ${bad ? '!! OVERFLOW' : 'ok'}${r.off.length ? ' | off-viewport: ' + r.off.join(' ; ') : ''}`);
+  if (bad) overflows.push(label);
+}
+const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png`, fullPage: true });
+async function reset() { await page.getByRole('button', { name: 'TableStakes' }).click(); await page.waitForTimeout(400); }
+
+async function play6(tag) {
+  for (let t = 1; t <= 6; t++) {
+    const ta = page.locator('textarea');
+    await ta.last().fill(`Turn ${t}: I need 170K base. Market data for this scope puts it between 165 and 185, and I have a competing offer at 160.`);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(850);
+    if (t === 1) { await check(`${tag} / negotiation turn 1`); await shot(`${tag}-negotiation-t1`); }
+    if (t === 4) { await check(`${tag} / negotiation turn 4`); await shot(`${tag}-negotiation-t4`); }
+  }
+  await page.waitForTimeout(2200);
+}
+
+// ── Setup ──
+rec('── 1. Setup screen ──');
+await page.goto(BASE, { waitUntil: 'networkidle' });
+await page.evaluate(([s, d]) => { localStorage.setItem('tablestakes_sessions', s); localStorage.setItem('tablestakes-drills', d); }, [seedSessions, seedDrills]);
+await page.reload({ waitUntil: 'networkidle' });
+rec('  title: ' + await page.title());
+rec('  tagline: ' + await page.getByText('Practice tough negotiations.').isVisible());
+rec('  history badge: ' + (await page.getByRole('button', { name: /History/ }).first().textContent()));
+await check('setup'); await shot('01-setup');
+
+// ── History both tabs ──
+rec('── 2. History dashboard ──');
+await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(700);
+rec('  negotiations rows: ' + await page.getByText(/Salary Negotiation|Vendor Pricing/).count());
+rec('  score trend chart: ' + await page.locator('svg').count() + ' svg elements');
+await check('history / negotiations'); await shot('02-history-negotiations');
+await page.getByRole('button', { name: 'Negotiations', exact: true }).isVisible();
+await page.getByText('Salary Negotiation').first().click(); await page.waitForTimeout(600);
+await check('history / expanded card'); await shot('02b-history-expanded');
+await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(600);
+rec('  drill rows: ' + await page.getByText(/Opening offer on a used car|Vendor renewal/).count());
+await check('history / drills'); await shot('02c-history-drills');
+await page.getByRole('button', { name: /New Session/i }).click(); await page.waitForTimeout(500);
+
+// ── Medium negotiation, skip prep ──
+rec('── 3. Medium negotiation (skip prep) → debrief → download ──');
+await page.getByRole('button', { name: 'Salary Negotiation' }).click(); await page.waitForTimeout(250);
+await page.getByRole('button', { name: 'Hardball' }).click(); await page.waitForTimeout(250);
+await page.getByRole('button', { name: 'Skip to Negotiation' }).click(); await page.waitForTimeout(700);
+rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
+await play6('03-medium');
+rec('  debrief score 74 visible: ' + await page.getByText('74', { exact: false }).first().isVisible().catch(() => false));
+rec('  key takeaway visible: ' + await page.getByText(/held your anchor/).isVisible().catch(() => false));
+rec('  annotations: ' + await page.getByText(/anchored clearly/).count());
+rec('  language flags: ' + await page.getByText(/Softens your ask/).count());
+await check('debrief (no prep)'); await shot('03-debrief');
+const dl = page.getByRole('button', { name: /^(Download|Saving\.\.\.)$/ });
+rec('  download button: ' + await dl.isVisible());
+const dlP = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+await dl.click();
+const d1 = await dlP;
+rec('  download event: ' + (d1 ? d1.suggestedFilename() : 'NONE'));
+await page.waitForTimeout(400); await check('debrief after download');
+rec('  session saved to history: ' + await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length) + ' sessions');
+await reset();
+
+// ── Prep mode ──
+rec('── 4. Prep mode → negotiation → debrief with plan adherence ──');
+usePrepDebrief = true; turnIdx = 0;
+await page.getByRole('button', { name: 'Client Pushback' }).click(); await page.waitForTimeout(250);
+await page.getByRole('button', { name: 'Start with Prep' }).click(); await page.waitForTimeout(600);
+const tas = page.locator('textarea');
+rec('  prep screen textareas: ' + await tas.count());
+await check('prep screen'); await shot('04-prep');
+await tas.nth(0).fill('I have another retainer offer at $9K/month.');
+await tas.nth(1).fill("I won't go below $7.5K/month.");
+await tas.nth(2).fill('Open at $11K anchored to the extra scope they added.');
+await check('prep screen filled'); await shot('04b-prep-filled');
+await page.getByRole('button', { name: 'Start Negotiation' }).click(); await page.waitForTimeout(700);
+rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
+await play6('04-prep');
+rec('  plan adherence visible: ' + await page.getByText(/drifted past your walk-away/).isVisible().catch(() => false));
+await check('debrief (with prep plan)'); await shot('04c-debrief-prep');
+await reset();
+
+// ── Hard + curveball ──
+rec('── 5. Hard difficulty with curveball ──');
+usePrepDebrief = false; turnIdx = 0;
+await page.getByRole('button', { name: 'Vendor Pricing' }).click(); await page.waitForTimeout(250);
+await page.getByRole('button', { name: 'Hard', exact: true }).click(); await page.waitForTimeout(250);
+await page.getByRole('button', { name: 'Skip to Negotiation' }).click(); await page.waitForTimeout(700);
+await play6('05-hard');
+const cb = await page.getByText(/Curveball:/).count();
+rec('  curveball badge rendered: ' + (cb > 0));
+await check('debrief (hard + curveball)'); await shot('05-debrief-hard');
+await reset();
+
+// ── Drill ──
+rec('── 6. Quick Drill ──');
+await page.getByRole('button', { name: 'Quick Drill' }).click(); await page.waitForTimeout(600);
+rec('  drill picker buttons: ' + JSON.stringify((await page.getByRole('button').allTextContents()).filter(t => t && t !== 'TableStakes')));
+await check('drill picker'); await shot('06-drill-picker');
+await page.getByRole('button', { name: /Anchoring/i }).first().click(); await page.waitForTimeout(700);
+await check('drill active (prompt)'); await shot('06b-drill-active');
+await page.locator('textarea').last().fill('The number I need is $11,000 a month. That reflects the extra two workstreams you added in October.');
+await page.waitForTimeout(200);
+const submit = page.getByRole('button', { name: /Submit|Grade|Send/i }).first();
+rec('  submit button found: ' + await submit.isVisible().catch(() => false));
+await submit.click(); await page.waitForTimeout(2000);
+rec('  drill score visible: ' + await page.getByText(/71/).first().isVisible().catch(() => false));
+rec('  drill verdict visible: ' + await page.getByText(/Solid anchor/).isVisible().catch(() => false));
+await check('drill result'); await shot('06c-drill-result');
+rec('  drills saved: ' + await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]').length));
+
+await browser.close();
+rec('');
+rec('── API calls intercepted (' + apiCalls.length + ') ──');
+apiCalls.forEach(c => rec('  ' + c));
+rec('── Console errors (' + consoleErrors.length + ') ──');
+[...new Set(consoleErrors)].slice(0, 20).forEach(e => rec('  ' + e));
+rec('── 375px overflow failures: ' + (overflows.length ? overflows.join('; ') : 'NONE') + ' ──');
+fs.writeFileSync(OUT + '/run.log', log.join('\n'));

@@ -52,3 +52,16 @@ describe("sitemap", () => {
     expect(urls).toEqual(["/", "/about", "/privacy", "/terms"]);
   });
 });
+
+describe("operator link", () => {
+  it("names the operator in full and links the name to their LinkedIn profile on both pages", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { default: Privacy } = await import("@/app/privacy/page");
+    const { default: Terms } = await import("@/app/terms/page");
+    for (const Page of [Privacy, Terms]) {
+      const html = renderToStaticMarkup(<Page />);
+      expect(html).toContain("Rajiv Jacob Cheriyan");
+      expect(html).toContain('href="https://www.linkedin.com/in/rajivjacobcheriyan/"');
+    }
+  });
+});

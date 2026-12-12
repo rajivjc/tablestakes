@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CONTACT_EMAIL, GOVERNING_LAW, LEGAL_UPDATED, MIN_AGE, OPERATOR_NAME } from "@/lib/legal";
+import { CONTACT_EMAIL, GOVERNING_LAW, LEGAL_UPDATED, MIN_AGE, OPERATOR_NAME, OPERATOR_URL } from "@/lib/legal";
 
 export const metadata: Metadata = {
   title: "Terms — TableStakes",
@@ -63,7 +63,11 @@ export default function TermsPage() {
           <section className="space-y-3">
             <SectionLabel index="01">Who runs it</SectionLabel>
             <p className="text-sm text-gray-400 leading-relaxed">
-              TableStakes is run by {OPERATOR_NAME} in {GOVERNING_LAW}. Contact:{" "}
+              TableStakes is run by{" "}
+              <a href={OPERATOR_URL} className={linkClass}>
+                {OPERATOR_NAME}
+              </a>{" "}
+              in {GOVERNING_LAW}. Contact:{" "}
               <a href={`mailto:${CONTACT_EMAIL}`} className={linkClass}>
                 {CONTACT_EMAIL}
               </a>

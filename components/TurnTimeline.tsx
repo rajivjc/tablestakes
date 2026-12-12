@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDelta } from "@/lib/momentum";
+import { cleanStanceReason, formatDelta } from "@/lib/momentum";
 import type { Mode } from "@/lib/modes";
 
 export interface TurnDetail {
@@ -10,6 +10,8 @@ export interface TurnDetail {
   them: string;
   /** Momentum change over the turn (m[N] − m[N−1]), or null if unknown. */
   delta: number | null;
+  /** The observer's short reason for this turn's reading; null or absent renders nothing. */
+  reason?: string | null;
   /** True when the curveball landed on this turn. */
   curveball?: boolean;
 }
@@ -45,6 +47,7 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
           // Extract turn number prefix if present
           const text = annotation.replace(/^Turn\s*\d+:\s*/i, "");
           const detail = details[i];
+          const reason = detail ? cleanStanceReason(detail.reason) : null;
           const isOpen = expanded.includes(turn);
           const panelId = `turn-detail-${turn}`;
 
@@ -120,6 +123,12 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
                       >
                         {formatDelta(detail.delta)}
                       </span>
+                      {reason && (
+                        <span data-testid={`turn-reason-${turn}`} className="font-sans text-xs text-gray-400">
+                          {" · "}
+                          {reason}
+                        </span>
+                      )}
                     </p>
                   )}
                 </div>

@@ -1874,7 +1874,7 @@ describe("sealed sessions", () => {
     mockAll("Let's keep talking.");
     const game = await play(3);
     saveInProgress({
-      v: 3,
+      v: 4,
       savedAt: Date.now(),
       mode: "personal",
       packId: null,
@@ -1885,6 +1885,7 @@ describe("sealed sessions", () => {
       prepPlan: null,
       messages: game.messages,
       momentumHistory: [50, 50, 50, 50],
+      stanceReasons: [null, null, null],
       turnNumber: 3,
       sessionToken: game.token,
       replyMacs: game.macs,

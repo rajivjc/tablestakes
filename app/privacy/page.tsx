@@ -88,8 +88,8 @@ export default function PrivacyPage() {
             <SectionLabel index="02">What stays in your browser</SectionLabel>
             <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
               <p>
-                Your game history (up to 50 games), drill results (up to 100) and your setup choices (Plan first, and
-                Client conversations or Personal mode) are saved in this browser&apos;s localStorage under{" "}
+                Your game history (up to 50 games), drill results (up to 100) and your setup choices (Plan first,
+                Client conversations or Personal mode, and which mode History shows) are saved in this browser&apos;s localStorage under{" "}
                 <Code>tablestakes_sessions</Code>, <Code>tablestakes-drills</Code> and{" "}
                 <Code>tablestakes-prefs</Code>. A game in progress is kept in this tab&apos;s
                 sessionStorage under <Code>tablestakes-inprogress</Code> so a reload can resume it.

@@ -24,6 +24,11 @@ import {
   saveDrillResult,
   saveSession,
   scoredSessions,
+  sessionModeOf,
+  sessionsForMode,
+  scoringMethodOf,
+  currentMethodSessions,
+  earlierScoringSessions,
   type DrillResult,
   type SessionResult,
 } from "@/lib/storage";
@@ -911,5 +916,119 @@ describe("scorecard sessions (schemaVersion 2)", () => {
   it("scoredSessions leaves out sessions without an overall score", () => {
     const thin = { ...scorecardSession("thin"), score: null };
     expect(scoredSessions([session("a", 40), thin, session("b", 60)]).map((s) => s.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("stance reasons kept in saved turns", () => {
+  function withReasons(id: string, reasons: unknown[]): SessionResult {
+    const base = session(id);
+    return {
+      ...base,
+      turns: reasons.map((r, i) => ({
+        turnNumber: i + 1,
+        userMessage: `Move ${i + 1}`,
+        aiResponse: `Reply ${i + 1}`,
+        momentum: 50 + i,
+        ...(r === undefined ? {} : { stanceReason: r as string }),
+      })),
+    };
+  }
+
+  it("keeps a clean reason and returns an equal object", () => {
+    const s = withReasons("r1", ["Heard the value, still worried about the budget.", undefined]);
+    expect(sanitizeSession(s)).toEqual(s);
+  });
+
+  it("an older session without reasons reads unchanged, with no reason field added", () => {
+    const old = session("old");
+    const out = sanitizeSession(old)!;
+    expect(out).toEqual(old);
+    expect(out.turns[0]).not.toHaveProperty("stanceReason");
+  });
+
+  it("strips anything not text, cleans and caps the reason at 12 words", () => {
+    const long = "one two three four five six seven eight nine ten eleven twelve thirteen";
+    const out = sanitizeSession(
+      withReasons("r2", [42, { text: "x" }, "<b>bold</b>", "  - Client  asked\n for proof. ", long, "", "—"])
+    )!;
+    expect(out.turns.map((t) => t.stanceReason)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "Client asked for proof.",
+      "one two three four five six seven eight nine ten eleven twelve\u2026",
+      undefined,
+      undefined,
+    ]);
+    for (const t of out.turns) {
+      if (!t.stanceReason) expect(t).not.toHaveProperty("stanceReason");
+    }
+  });
+
+  it("round-trips through save, read, export and import", () => {
+    const s = withReasons("r3", ["Named a number first.", undefined, "Asked what finance needs."]);
+    saveSession(s);
+    expect(getSessions()[0]).toEqual(s);
+    const file = JSON.stringify(buildHistoryExport());
+    clearSessions();
+    expect(getSessions()).toEqual([]);
+    expect(importHistory(file)).toEqual({ ok: true, sessions: 1, drills: 0, skipped: 0 });
+    expect(getSessions()[0]).toEqual(s);
+    expect(getSessions()[0].turns[2].stanceReason).toBe("Asked what finance needs.");
+  });
+});
+
+describe("mode and scoring-method helpers", () => {
+  const scorecardLike = (id: string, score: number | null, mode?: "client" | "personal"): SessionResult => ({
+    ...session(id, 0),
+    score,
+    schemaVersion: 2,
+    ...(mode ? { mode } : {}),
+    scorecard: { rubricVersion: 1, competencies: [], rewrites: [], nextTime: "", languageFlags: [] },
+  });
+
+  it("reads a session without a mode as Personal", () => {
+    expect(sessionModeOf(session("a"))).toBe("personal");
+    expect(sessionModeOf({ ...session("b"), mode: "client" })).toBe("client");
+    const all = [session("p1"), { ...session("c1"), mode: "client" as const }, { ...session("p2"), mode: "personal" as const }];
+    expect(sessionsForMode(all, "personal").map((s) => s.id)).toEqual(["p1", "p2"]);
+    expect(sessionsForMode(all, "client").map((s) => s.id)).toEqual(["c1"]);
+  });
+
+  it("separates scorecard sessions from Earlier scoring", () => {
+    const list = [scorecardLike("sc1", 60), session("legacy", 70), scorecardLike("thin", null), scorecardLike("sc2", 40)];
+    expect(scoringMethodOf(list[0])).toBe("scorecard");
+    expect(scoringMethodOf(list[1])).toBe("earlier");
+    expect(currentMethodSessions(list).map((s) => s.id)).toEqual(["sc1", "sc2"]);
+    expect(earlierScoringSessions(list).map((s) => s.id)).toEqual(["legacy"]);
+  });
+});
+
+describe("clearing one mode", () => {
+  it("clearSessions(mode) keeps the other mode's sessions; older sessions are Personal", () => {
+    saveSession(session("p-old"));
+    saveSession({ ...session("c1"), mode: "client" });
+    saveSession({ ...session("p1"), mode: "personal" });
+    clearSessions("personal");
+    expect(getSessions().map((s) => s.id)).toEqual(["c1"]);
+    clearSessions("client");
+    expect(getSessions()).toEqual([]);
+    expect(storage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  it("clearDrillResults(mode) keeps the other mode's drills; drills without a mode are Personal", () => {
+    saveDrillResult(drill("d-old"));
+    saveDrillResult({ ...drill("d-client"), schemaVersion: 2, mode: "client", type: "discovery", scenarioId: "client-discovery-1" });
+    clearDrillResults("personal");
+    expect(getDrillResults().map((d) => d.id)).toEqual(["d-client"]);
+    clearDrillResults("client");
+    expect(storage.getItem(DRILL_KEY)).toBeNull();
+  });
+
+  it("clear without a mode still clears everything", () => {
+    saveSession({ ...session("c1"), mode: "client" });
+    saveSession(session("p1"));
+    clearSessions();
+    expect(getSessions()).toEqual([]);
   });
 });

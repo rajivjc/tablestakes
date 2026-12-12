@@ -160,8 +160,25 @@ for (const [name, viewport] of [['375', { width: 375, height: 812 }], ['1280', {
   // Client mode with Personal history only: no client evidence, so no radar
   const { browser, page } = await open({ width: 375, height: 812 }, { sessions, drills }, { mode: 'client' });
   expectTrue('Client mode, Personal history only: no radar', (await page.getByTestId('skill-radar').count()) === 0);
-  const note = ((await page.getByTestId('skill-radar-mode-note').textContent()) || '').trim();
-  expectTrue('Client mode, Personal history only: a note points to Personal', note === 'The radar shows client sessions and drills. Switch to Personal for your earlier games.', note);
+  const note = ((await page.getByTestId('history-other-mode').textContent()) || '').trim();
+  expectTrue('Client mode, Personal history only: History opens on Client and says where the Personal sessions are', note === `${sessions.length} sessions under Personal.`, note);
+  await page.getByTestId('history-mode').getByRole('button', { name: 'Personal', exact: true }).click(); await page.waitForTimeout(400);
+  const radar = page.getByTestId('skill-radar');
+  expectTrue('switching History to Personal shows the four-skill radar from that history', (await radar.count()) === 1 && (await radar.getAttribute('data-axes')) !== '6');
+  await browser.close();
+}
+{
+  // Both modes in storage: each History view's radar reads its own mode only
+  const { browser, page } = await open({ width: 375, height: 812 }, { sessions: [...clientSeed.sessions, ...sessions], drills: clientSeed.drills }, { mode: 'client' });
+  const clientLabel = (await page.getByTestId('skill-radar').locator('svg[role="img"]').getAttribute('aria-label')) || '';
+  await page.getByTestId('history-mode').getByRole('button', { name: 'Personal', exact: true }).click(); await page.waitForTimeout(400);
+  const personalLabel = (await page.getByTestId('skill-radar').locator('svg[role="img"]').getAttribute('aria-label')) || '';
+  // Personal history alone (the drills-and-sessions seed above) gives the same Personal radar
+  const { browser: b2, page: p2 } = await open({ width: 375, height: 812 }, { sessions, drills }, { mode: 'personal' });
+  const personalOnly = (await p2.getByTestId('skill-radar').locator('svg[role="img"]').getAttribute('aria-label')) || '';
+  expectTrue('mixed history: Client shows six competencies; Personal shows the same radar as Personal history alone (client sessions not read)',
+    /Discovery \d+/.test(clientLabel) && /Anchoring/.test(personalLabel) && personalLabel === personalOnly, JSON.stringify({ clientLabel, personalLabel, personalOnly }));
+  await b2.close();
   await browser.close();
 }
 

@@ -10,6 +10,7 @@ import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
 import { isMode, type Mode } from "@/lib/modes";
 import { getPackById } from "@/lib/packs";
 import { isDrillType, isPersonalDrillType, type DrillType } from "@/lib/drillScenarios";
+import { cleanStanceReason } from "@/lib/momentum";
 
 /**
  * Session record versions. 1 (or absent): the legacy debrief, a model-given 0–100 score plus
@@ -35,6 +36,12 @@ export interface TurnRecord {
   userMessage: string;
   aiResponse: string;
   momentum: number;
+  /**
+   * The stance (Client) or momentum (Personal) observer's short reason for this turn's reading,
+   * cleaned with cleanStanceReason (one line, at most 12 words). Absent on sessions saved before
+   * reasons were kept, and on turns where the observer gave none.
+   */
+  stanceReason?: string;
 }
 
 export interface StrategyGuess {
@@ -114,6 +121,38 @@ export function scoredSessions(sessions: readonly SessionResult[]): ScoredSessio
   return sessions.filter(
     (s): s is ScoredSession => !!s && typeof s.score === "number" && Number.isFinite(s.score)
   );
+}
+
+/** A session's mode: sessions saved before modes existed are Personal. */
+export function sessionModeOf(s: Pick<SessionResult, "mode">): Mode {
+  return s?.mode === "client" ? "client" : "personal";
+}
+
+/** The sessions of one mode, in the given order. */
+export function sessionsForMode<T extends Pick<SessionResult, "mode">>(sessions: readonly T[], mode: Mode): T[] {
+  return sessions.filter((s) => !!s && sessionModeOf(s) === mode);
+}
+
+/**
+ * How a session's score was given. "scorecard": computed from the evidence scorecard's levels
+ * (the current method). "earlier": a legacy session, scored by the earlier single-number grader
+ * (schema 1, or a scorecard that could not be read). The two are not on one scale: averages,
+ * trends, bests, patterns and comparison deltas never mix them.
+ */
+export type ScoringMethod = "scorecard" | "earlier";
+
+export function scoringMethodOf(s: Pick<SessionResult, "scorecard">): ScoringMethod {
+  return s?.scorecard ? "scorecard" : "earlier";
+}
+
+/** Scorecard sessions with an overall number, in the given order: what averages and trends read. */
+export function currentMethodSessions(sessions: readonly SessionResult[]): ScoredSession[] {
+  return scoredSessions(sessions).filter((s) => scoringMethodOf(s) === "scorecard");
+}
+
+/** Legacy sessions (Earlier scoring), in the given order. Every one carries a number. */
+export function earlierScoringSessions(sessions: readonly SessionResult[]): ScoredSession[] {
+  return scoredSessions(sessions).filter((s) => scoringMethodOf(s) === "earlier");
 }
 
 /**
@@ -206,10 +245,20 @@ export function getSession(id: string): SessionResult | null {
   }
 }
 
-export function clearSessions(): void {
+/**
+ * Delete saved sessions: all of them, or only one mode's (History clears the mode it shows and
+ * keeps the other mode's sessions).
+ */
+export function clearSessions(mode?: Mode): void {
   try {
     if (!isStorageAvailable()) return;
-    localStorage.removeItem(STORAGE_KEY);
+    if (!mode) {
+      localStorage.removeItem(STORAGE_KEY);
+      return;
+    }
+    const kept = getSessions().filter((s) => sessionModeOf(s) !== mode);
+    if (kept.length === 0) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
   } catch {
     // Fail silently
   }
@@ -245,10 +294,17 @@ export function getDrillResults(): DrillResult[] {
   }
 }
 
-export function clearDrillResults(): void {
+/** Delete saved drill results: all of them, or only one mode's (older results are Personal). */
+export function clearDrillResults(mode?: Mode): void {
   try {
     if (!isStorageAvailable()) return;
-    localStorage.removeItem(DRILL_STORAGE_KEY);
+    if (!mode) {
+      localStorage.removeItem(DRILL_STORAGE_KEY);
+      return;
+    }
+    const kept = getDrillResults().filter((d) => drillModeOf(d) !== mode);
+    if (kept.length === 0) localStorage.removeItem(DRILL_STORAGE_KEY);
+    else localStorage.setItem(DRILL_STORAGE_KEY, JSON.stringify(kept));
   } catch {
     // Fail silently
   }
@@ -320,12 +376,17 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   if (typeof timestamp !== "string" || Number.isNaN(Date.parse(timestamp))) return null;
   if (!Array.isArray(turns)) return null;
 
-  const turnRecords = objArray(turns).map((t, i) => ({
-    turnNumber: num(t.turnNumber, i + 1),
-    userMessage: str(t.userMessage),
-    aiResponse: str(t.aiResponse),
-    momentum: num(t.momentum, 50),
-  }));
+  const turnRecords: TurnRecord[] = objArray(turns).map((t, i) => {
+    // Text only, one line, at most 12 words; anything else (or nothing left) is no reason
+    const stanceReason = cleanStanceReason(t.stanceReason);
+    return {
+      turnNumber: num(t.turnNumber, i + 1),
+      userMessage: str(t.userMessage),
+      aiResponse: str(t.aiResponse),
+      momentum: num(t.momentum, 50),
+      ...(stanceReason ? { stanceReason } : {}),
+    };
+  });
   // TODO(rubric v2): a scorecard from another rubric version is ignored here, so its session
   // falls back to the stored legacy score, or is dropped when that score is null. Before a new
   // rubric version ships, keep older scorecards readable (docs/STATUS.md §5).

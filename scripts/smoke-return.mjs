@@ -31,6 +31,14 @@ const session = (id, day, score, extra = {}) => ({
   debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: 'Seeded takeaway.' },
   ...extra,
 });
+// A Personal scorecard session (the current scoring method): six competency levels quoting its own
+// turns; the overall is recomputed from the levels on read (all 1 → 33; one 2 → 39; two 2s → 44)
+const scTurns = Array.from({ length: 6 }, (_, i) => ({ turnNumber: i + 1, userMessage: `Move ${i + 1}`, aiResponse: 'No.', momentum: 50 }));
+const scSession = (id, day, levels, extra = {}) => ({
+  ...session(id, day, 0, extra), mode: 'personal', schemaVersion: 2, turns: scTurns,
+  scorecard: { rubricVersion: 1, competencies: ['discovery', 'listening', 'value', 'objections', 'positions', 'closing'].map((cid, i) => ({ id: cid, level: levels[i],
+    evidence: levels[i] ? [{ turn: i + 1, quote: `Move ${i + 1}` }] : [], why: levels[i] ? 'Seen.' : 'Not observed in this conversation.' })), rewrites: [], nextTime: 'x', languageFlags: [] },
+});
 const drill = (id, type, score, ago) => ({ id, timestamp: Date.now() - ago, type, scenarioId: `${type}-1`, scenarioTitle: 'x', userResponse: 'x', score, verdict: 'x', whatWorked: [], whatToImprove: [] });
 
 async function open(seed) {
@@ -103,7 +111,7 @@ console.log('── 2. Recommendation from debriefs (Personal) ──');
 // 3. One session
 console.log('── 3. One session ──');
 {
-  const { browser, page, errors } = await open({ sessions: [session('one', 3, 61, { debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: LONG_TAKEAWAY } })] });
+  const { browser, page, errors } = await open({ sessions: [scSession('one', 3, [2, 2, 1, 1, 0, 0], { debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: LONG_TAKEAWAY } })], mode: 'personal' });
   await openHistory(page);
   await page.waitForTimeout(1200);
   const trend = page.locator('div', { has: page.getByRole('heading', { name: 'Score Trend' }) }).last();
@@ -208,9 +216,10 @@ console.log('── Client conversations: recommendation, stats and the recommen
 // Pattern insights: weakness first (display order only)
 console.log('── Insight order ──');
 {
-  // Improving scores (30 → 35 → 40) against Hardball, average 35: detectPatterns returns improvement, then weakness
-  const sessions = [session('p3', 9, 40), session('p2', 8, 35), session('p1', 7, 30)];
-  const { browser, page } = await open({ sessions });
+  // Improving scorecard scores (33 → 39 → 44) against Hardball, average 39: detectPatterns returns improvement,
+  // then weakness. A legacy 95 in between is Earlier scoring and does not join the run or the average.
+  const sessions = [scSession('p3', 9, [2, 2, 1, 1, 1, 1]), session('legacy', 8, 95), scSession('p2', 8, [2, 1, 1, 1, 1, 1]), scSession('p1', 7, [1, 1, 1, 1, 1, 1])];
+  const { browser, page } = await open({ sessions, mode: 'personal' });
   await openHistory(page);
   const items = await page.locator('h3', { hasText: 'Pattern Insights' }).locator('xpath=..').locator(':scope > div').allTextContents();
   const first = items.find((t) => /struggle|on a roll/.test(t)) || '';

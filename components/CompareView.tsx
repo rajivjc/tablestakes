@@ -63,6 +63,7 @@ export function ComparePicker({ sessions, selectedIds, onToggle, onCompare, onCa
                   <span className="block text-sm text-gray-200 truncate">{s.scenario?.title ?? "Untitled scenario"}</span>
                   <span className="block text-xs text-muted truncate">
                     {shortDate(s.timestamp)} · {s.strategy?.name ?? "Unknown"} · {difficultyLabel(s.difficulty)}
+                    {!s.scorecard && " · Earlier scoring"}
                   </span>
                 </span>
                 <span className="text-lg font-display italic text-gray-100 shrink-0">{s.score ?? "—"}</span>
@@ -159,28 +160,36 @@ function ItemList({ items, empty }: { items: ComparedItem[]; empty: string }) {
   );
 }
 
-/** One comparison row: a heading and two cells, side by side at ≥640px, stacked (older first) below. */
-function Row({ title, older, newer, olderLabel, newerLabel }: { title: string; older: ReactNode; newer: ReactNode; olderLabel: string; newerLabel: string }) {
+/**
+ * One comparison row: a heading and two cells, side by side at ≥640px, stacked (older first)
+ * below. A side passed as null is left out (a row that applies to one session only).
+ */
+function Row({ title, older, newer, olderLabel, newerLabel, testId }: { title: string; older: ReactNode | null; newer: ReactNode | null; olderLabel: string; newerLabel: string; testId?: string }) {
   return (
-    <section className="space-y-2">
+    <section className="space-y-2" data-testid={testId}>
       <h4 className="text-xs font-mono text-muted tracking-wider uppercase">{title}</h4>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div className="bg-surface-overlay/40 rounded-lg px-3 py-2">
-          <p className="text-[10px] font-mono text-muted tracking-wider uppercase mb-1">{olderLabel}</p>
-          {older}
-        </div>
-        <div className="bg-surface-overlay/40 rounded-lg px-3 py-2">
-          <p className="text-[10px] font-mono text-muted tracking-wider uppercase mb-1">{newerLabel}</p>
-          {newer}
-        </div>
+      {/* One side only (a mixed pair): its cell takes the full width */}
+      <div className={`grid grid-cols-1 gap-2 ${older !== null && newer !== null ? "sm:grid-cols-2" : ""}`}>
+        {older !== null && (
+          <div className="bg-surface-overlay/40 rounded-lg px-3 py-2">
+            <p className="text-[10px] font-mono text-muted tracking-wider uppercase mb-1">{olderLabel}</p>
+            {older}
+          </div>
+        )}
+        {newer !== null && (
+          <div className="bg-surface-overlay/40 rounded-lg px-3 py-2">
+            <p className="text-[10px] font-mono text-muted tracking-wider uppercase mb-1">{newerLabel}</p>
+            {newer}
+          </div>
+        )}
       </div>
     </section>
   );
 }
 
-/** Level per competency for a scorecard session; older sessions have none. */
+/** Level per competency for a scorecard session; a legacy session has none (its cell is left out). */
 function LevelList({ session }: { session: SessionResult }) {
-  if (!session.scorecard) return <p className="text-xs text-muted">Not rated by competency</p>;
+  if (!session.scorecard) return null;
   return (
     <ul className="space-y-1" data-testid="compare-levels">
       {session.scorecard.competencies.map((c) => (
@@ -198,6 +207,11 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
   const olderLabel = `Earlier · ${shortDate(c.older.timestamp)}`;
   const newerLabel = `Later · ${shortDate(c.newer.timestamp)}`;
   const num = (v: number | null) => <span className="text-2xl font-display italic text-gray-100">{v ?? "—"}</span>;
+  // A scorecard session beside a legacy one: two scoring methods, so no delta, and the
+  // competency and legacy-list rows show only the side that has them
+  const mixed = c.methods === "different";
+  const method = (s: SessionResult) =>
+    mixed ? <span className="block text-[11px] text-muted">{s.scorecard ? "Scorecard" : "Earlier scoring"}</span> : null;
 
   return (
     <div className="space-y-5" data-testid="compare-view">
@@ -218,14 +232,21 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
       </p>
 
       <Row
-        title="Score"
+        title={mixed ? "Different scoring methods" : "Score"}
+        testId="compare-score-row"
         olderLabel={olderLabel}
         newerLabel={newerLabel}
-        older={num(c.score.older)}
+        older={
+          <p>
+            {num(c.score.older)}
+            {method(c.older)}
+          </p>
+        }
         newer={
           <p>
             {num(c.score.newer)}
             <DeltaBadge d={c.score} />
+            {method(c.newer)}
           </p>
         }
       />
@@ -277,10 +298,11 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
       {(c.older.scorecard || c.newer.scorecard) && (
         <Row
           title="Competencies"
+          testId="compare-competency-row"
           olderLabel={olderLabel}
           newerLabel={newerLabel}
-          older={<LevelList session={c.older} />}
-          newer={<LevelList session={c.newer} />}
+          older={c.older.scorecard ? <LevelList session={c.older} /> : null}
+          newer={c.newer.scorecard ? <LevelList session={c.newer} /> : null}
         />
       )}
 
@@ -290,16 +312,16 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
             title="Tactics used"
             olderLabel={olderLabel}
             newerLabel={newerLabel}
-            older={<ItemList items={c.tactics.older} empty="None recorded" />}
-            newer={<ItemList items={c.tactics.newer} empty="None recorded" />}
+            older={c.older.scorecard ? null : <ItemList items={c.tactics.older} empty="None recorded" />}
+            newer={c.newer.scorecard ? null : <ItemList items={c.tactics.newer} empty="None recorded" />}
           />
 
           <Row
             title="Missed opportunities"
             olderLabel={olderLabel}
             newerLabel={newerLabel}
-            older={<ItemList items={c.missed.older} empty="None recorded" />}
-            newer={<ItemList items={c.missed.newer} empty="None recorded" />}
+            older={c.older.scorecard ? null : <ItemList items={c.missed.older} empty="None recorded" />}
+            newer={c.newer.scorecard ? null : <ItemList items={c.missed.newer} empty="None recorded" />}
           />
         </>
       )}

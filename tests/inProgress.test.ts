@@ -27,7 +27,7 @@ const TOKEN = "s1." + "A".repeat(300);
 const MAC = "B".repeat(43);
 
 const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
-  v: 3,
+  v: 4,
   savedAt: Date.now(),
   mode: "personal",
   packId: null,
@@ -41,6 +41,7 @@ const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
     { role: "assistant", content: "That's not in the budget." },
   ],
   momentumHistory: [50, 46],
+  stanceReasons: ["Raise asked before any case was made."],
   turnNumber: 1,
   sessionToken: TOKEN,
   replyMacs: [MAC],
@@ -66,6 +67,7 @@ describe("isValidInProgress", () => {
       turnNumber: 3,
       messages: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `m${i}` })),
       momentumHistory: [50, 52, 48, 55],
+      stanceReasons: ["Named a number.", null, "Asked about their budget."],
       replyMacs: [MAC, MAC, MAC],
     };
     expect(isValidInProgress(game({ ...threeTurns, curveballId: "budget-cut", curveballTurn: 3, difficulty: "hard" }))).toBe(true);
@@ -89,12 +91,57 @@ describe("isValidInProgress", () => {
     expect(isValidInProgress({ ...game(), ...over })).toBe(false);
   });
 
-  it("reads a v2 snapshot (from before modes) as a Personal game", () => {
+  it("reads a v2 snapshot (from before modes) as a Personal game with no reasons", () => {
     const rest: Record<string, unknown> = { ...game() };
     delete rest.mode;
     delete rest.packId;
+    delete rest.stanceReasons;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 2 }));
-    expect(loadInProgress()).toMatchObject({ v: 3, mode: "personal", packId: null, scenario: "You're asking for a raise." });
+    expect(loadInProgress()).toMatchObject({ v: 4, mode: "personal", packId: null, scenario: "You're asking for a raise.", stanceReasons: [null] });
+  });
+
+  it("reads a v3 snapshot (from before reasons were kept) with no reasons", () => {
+    const rest: Record<string, unknown> = { ...game({ mode: "client", packId: "fee-objection" }) };
+    delete rest.stanceReasons;
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 3 }));
+    const loaded = loadInProgress();
+    expect(loaded).toMatchObject({ v: 4, mode: "client", packId: "fee-objection", stanceReasons: [null] });
+    expect(loaded?.messages).toEqual(game().messages);
+  });
+
+  it("does not upgrade a v3 snapshot that already claims reasons", () => {
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game(), v: 3 }));
+    expect(loadInProgress()).toBeNull();
+  });
+
+  it("cleans each stored reason on read: text only, one line, at most 12 words", () => {
+    const threeTurns = {
+      turnNumber: 3,
+      messages: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `m${i}` })),
+      momentumHistory: [50, 52, 48, 55],
+      replyMacs: [MAC, MAC, MAC],
+    };
+    const long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+    session.setItem(
+      IN_PROGRESS_KEY,
+      JSON.stringify({ ...game(threeTurns), stanceReasons: ["  - Client  heard\n the value. ", { html: "<b>x</b>" }, long] })
+    );
+    const loaded = loadInProgress();
+    expect(loaded?.stanceReasons).toEqual([
+      "Client heard the value.",
+      null,
+      "one two three four five six seven eight nine ten eleven twelve\u2026",
+    ]);
+    // Markup or braces are never a reason
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game(), stanceReasons: ["<script>x</script>"] }));
+    expect(loadInProgress()?.stanceReasons).toEqual([null]);
+  });
+
+  it("keeps the game when the reasons list does not match the turns, with no reasons", () => {
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game(), stanceReasons: ["a", "b"] }));
+    expect(loadInProgress()).toMatchObject({ turnNumber: 1, stanceReasons: [null] });
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game(), stanceReasons: "Named a number." }));
+    expect(loadInProgress()).toMatchObject({ turnNumber: 1, stanceReasons: [null] });
   });
 
   it("does not upgrade a v2 snapshot that already claims a mode", () => {
@@ -129,6 +176,11 @@ describe("isValidInProgress", () => {
     ["an unknown curveball", game({ curveballId: "meteor", curveballTurn: 3 })],
     ["a curveball without a turn", game({ curveballId: "budget-cut", curveballTurn: null })],
     ["a malformed prep plan", { ...game(), prepPlan: { batna: 1 } }],
+    ["a v3 snapshot passed without upgrading", { ...game(), v: 3 }],
+    ["no reasons list", { ...game(), stanceReasons: undefined }],
+    ["a reasons list longer than the turns", game({ stanceReasons: ["a", "b"] })],
+    ["a reason that is not text", { ...game(), stanceReasons: [42] }],
+    ["an empty reason", game({ stanceReasons: [""] })],
   ])("rejects %s", (_label, value) => {
     expect(isValidInProgress(value)).toBe(false);
   });

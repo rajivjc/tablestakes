@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { SCENARIOS, CUSTOM_COUNTERPART_ROLE } from "@/lib/scenarios";
 import { CLIENT_PACKS, packBriefing, packCounterpartLabel, type ClientPack } from "@/lib/packs";
-import { MODE_LABELS, MODES, PREFS_KEY, parsePrefs, serializePrefs, type Mode } from "@/lib/modes";
+import { MODE_LABELS, MODES, PREFS_KEY, parsePrefs, updatePrefs, type Mode } from "@/lib/modes";
 import { cleanStanceReason } from "@/lib/momentum";
 import { STRATEGIES } from "@/lib/strategies";
 import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
@@ -23,7 +23,7 @@ import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
 import { type DrillType } from "@/lib/drillScenarios";
 import { buildCardUrl } from "@/lib/shareCard";
 import { CURVEBALLS, type Curveball } from "@/lib/curveballs";
-import { clearInProgress, loadInProgress, saveInProgress, type InProgressGame } from "@/lib/inProgress";
+import { IN_PROGRESS_VERSION, clearInProgress, loadInProgress, saveInProgress, type InProgressGame } from "@/lib/inProgress";
 import MomentumMeter from "@/components/MomentumMeter";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import ScoreDial, { prefersReducedMotion } from "@/components/ScoreDial";
@@ -279,8 +279,9 @@ export default function Home() {
   const [turnNumber, setTurnNumber] = useState(0);
   const [momentum, setMomentum] = useState(50);
   const [momentumHistory, setMomentumHistory] = useState<number[]>([50]);
-  // The evaluator's short reason for the latest reading (not kept across a reload)
-  const [stanceReason, setStanceReason] = useState<string | null>(null);
+  // The evaluator's short reason for each completed turn's reading (null where none), kept in
+  // the in-progress snapshot and the saved session; the meter shows the latest
+  const [stanceReasons, setStanceReasons] = useState<(string | null)[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [userInput, setUserInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -308,6 +309,7 @@ export default function Home() {
   // Latest momentum history for the session save (read after async work), and a
   // once-per-game guard so a session is saved exactly once, on debrief success.
   const momentumHistoryRef = useRef<number[]>([50]);
+  const stanceReasonsRef = useRef<(string | null)[]>([]);
 
   // Sealed session: the opaque token from turn 1 and one reply MAC per completed turn,
   // sent back on every later request so the server can verify the transcript.
@@ -391,25 +393,18 @@ export default function Home() {
     setDrillRec(sessions.length > 0 || drills.length > 0 ? recommendDrill(sessions, drills, mode) : null);
   }, [screen, storageAvailable, mode]);
 
-  const savePrefs = (next: { planFirst: boolean; mode: Mode }) => {
-    try {
-      localStorage.setItem(PREFS_KEY, serializePrefs(next));
-    } catch {
-      // ignore
-    }
-  };
-
   const togglePlanFirst = () => {
     const next = !planFirst;
     setPlanFirst(next);
-    savePrefs({ planFirst: next, mode });
+    updatePrefs({ planFirst: next });
   };
 
   // Switch mode on setup: a preset selection moves to the new mode's default; custom text stays.
   const changeMode = (next: Mode) => {
     if (next === mode) return;
     setMode(next);
-    savePrefs({ planFirst, mode: next });
+    // History opens on the new mode again (its own choice applied to the old one)
+    updatePrefs({ mode: next, historyMode: null });
     if (!isCustomScenario) {
       const preset = defaultPresetFor(next);
       setSelectedPreset(preset.id);
@@ -433,13 +428,18 @@ export default function Home() {
     momentumHistoryRef.current = momentumHistory;
   }, [momentumHistory]);
 
+  useEffect(() => {
+    stanceReasonsRef.current = stanceReasons;
+  }, [stanceReasons]);
+
   // Mirror the game to sessionStorage after each completed turn (never mid-request)
   useEffect(() => {
     if (screen !== "negotiation" || isLoading || isAnalyzing || !sessionToken) return;
     if (turnNumber < 1 || messages.length !== turnNumber * 2) return;
     if (momentumHistory.length !== turnNumber + 1 || replyMacs.length !== turnNumber) return;
+    if (stanceReasons.length !== turnNumber) return;
     saveInProgress({
-      v: 3,
+      v: IN_PROGRESS_VERSION,
       savedAt: Date.now(),
       mode,
       packId: activePack?.id ?? null,
@@ -450,13 +450,14 @@ export default function Home() {
       prepPlan,
       messages,
       momentumHistory,
+      stanceReasons,
       turnNumber,
       sessionToken,
       replyMacs,
       curveballId: curveball?.id ?? null,
       curveballTurn: curveball ? curveballTurn : null,
     });
-  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn, mode, activePack]);
+  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, stanceReasons, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn, mode, activePack]);
 
   // Bring the debrief failure card into view
   useEffect(() => {
@@ -535,7 +536,7 @@ export default function Home() {
     setTurnNumber(0);
     setMomentum(50);
     setMomentumHistory([50]);
-    setStanceReason(null);
+    setStanceReasons([]);
     setError(null);
     setDebriefFailed(false);
     setLimitMessage(null);
@@ -553,7 +554,7 @@ export default function Home() {
 
   // Save session to localStorage
   const saveCurrentSession = useCallback(
-    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[]) => {
+    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[], reasons: (string | null)[]) => {
       if (!storageAvailable) return;
       // Who played the other side: the strategy (Personal), or the client profile, filed under
       // the pack id (or the strategy id for a custom client scenario)
@@ -585,11 +586,13 @@ export default function Home() {
         const aiMsg = finalMessages[i + 1];
         if (userMsg && aiMsg) {
           const turnIdx = Math.floor(i / 2);
+          const reason = reasons[turnIdx];
           turns.push({
             turnNumber: turnIdx + 1,
             userMessage: userMsg.content,
             aiResponse: aiMsg.content,
             momentum: momHistory[turnIdx + 1] ?? 50,
+            ...(reason ? { stanceReason: reason } : {}),
           });
         }
       }
@@ -735,7 +738,8 @@ export default function Home() {
       }
       setMomentum(data.momentum);
       setMomentumHistory((prev) => [...prev, data.momentum]);
-      setStanceReason(cleanStanceReason(data.reason));
+      const reason = cleanStanceReason(data.reason);
+      setStanceReasons((prev) => [...prev.slice(0, currentTurn - 1), reason]);
 
       // Check if negotiation is complete
       if (currentTurn >= TOTAL_TURNS) {
@@ -829,7 +833,7 @@ export default function Home() {
     setResumable(null);
     if (!sessionSavedRef.current) {
       sessionSavedRef.current = true;
-      saveCurrentSession(data, finalMessages, momentumHistoryRef.current);
+      saveCurrentSession(data, finalMessages, momentumHistoryRef.current, stanceReasonsRef.current);
     }
   };
 
@@ -878,11 +882,12 @@ export default function Home() {
         user: user.content,
         them: them.content,
         delta: typeof prev === "number" && typeof cur === "number" ? cur - prev : null,
+        reason: stanceReasons[n - 1] ?? null,
         curveball: !!curveball && curveballTurn === n,
       });
     }
     return out;
-  }, [messages, momentumHistory, curveball, curveballTurn]);
+  }, [messages, momentumHistory, stanceReasons, curveball, curveballTurn]);
 
   const toggleTurn = (turn: number) =>
     setExpandedTurns((open) => (open.includes(turn) ? open.filter((t) => t !== turn) : [...open, turn]));
@@ -909,7 +914,7 @@ export default function Home() {
         : presetByBriefing(g.mode, g.scenario);
     // The game keeps the mode it was started in (and setup shows it afterwards)
     setMode(g.mode);
-    savePrefs({ planFirst, mode: g.mode });
+    updatePrefs(g.mode === mode ? { mode: g.mode } : { mode: g.mode, historyMode: null });
     setScenario(preset ? preset.briefing : g.scenario);
     setSelectedPreset(preset ? preset.id : null);
     setIsCustomScenario(g.isCustom);
@@ -922,7 +927,9 @@ export default function Home() {
     setMomentumHistory(g.momentumHistory);
     momentumHistoryRef.current = g.momentumHistory;
     setMomentum(g.momentumHistory[g.momentumHistory.length - 1]);
-    setStanceReason(null);
+    // The meter shows the last turn's reason again (an older snapshot has none)
+    setStanceReasons(g.stanceReasons);
+    stanceReasonsRef.current = g.stanceReasons;
     setTurnNumber(g.turnNumber);
     setCurveball(g.curveballId ? CURVEBALLS.find((c) => c.id === g.curveballId) ?? null : null);
     setCurveballTurn(g.curveballId ? g.curveballTurn : null);
@@ -1056,7 +1063,7 @@ export default function Home() {
     setTurnNumber(0);
     setMomentum(50);
     setMomentumHistory([50]);
-    setStanceReason(null);
+    setStanceReasons([]);
     setDebrief(null);
     setSessionToken(null);
     setReplyMacs([]);
@@ -1675,7 +1682,7 @@ export default function Home() {
                 totalTurns={TOTAL_TURNS}
                 pulse={meterPulse}
                 mode={mode}
-                reason={stanceReason}
+                reason={stanceReasons[stanceReasons.length - 1] ?? null}
               />
             </div>
 

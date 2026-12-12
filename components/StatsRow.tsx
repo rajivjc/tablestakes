@@ -1,23 +1,27 @@
-import { readAccuracy, scoredSessions, type SessionResult } from "@/lib/storage";
+import { readAccuracy, type SessionResult } from "@/lib/storage";
+import { historyStats } from "@/lib/history";
 
 interface StatsRowProps {
+  /** One mode's sessions. */
   sessions: SessionResult[];
 }
 
 export default function StatsRow({ sessions }: StatsRowProps) {
-  const count = sessions.length;
-  // Average and best over sessions with an overall score only
-  const scores = scoredSessions(sessions).map((s) => s.score);
-  const avg = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
-  const best = scores.length > 0 ? Math.max(...scores) : 0;
+  // Average and best over scorecard sessions with a number only; Earlier scoring is never averaged in
+  const st = historyStats(sessions);
   // Shown once at least 3 sessions carry a strategy guess
   const accuracy = readAccuracy(sessions);
 
   const stats = [
-    { label: "Sessions", value: count.toString() },
-    { label: "Avg Score", value: scores.length > 0 ? avg.toString() : "—" },
-    { label: "Best Score", value: scores.length > 0 ? best.toString() : "—" },
+    { label: "Sessions", value: st.sessions.toString() },
+    { label: "Avg Score", value: st.average !== null ? st.average.toString() : "—" },
+    { label: "Best Score", value: st.best !== null ? st.best.toString() : "—" },
   ];
+  // Say what the average counts when it is not every session
+  const note =
+    st.scored === st.sessions
+      ? null
+      : `${st.scored} scored${st.earlier > 0 ? `. ${st.earlier} with earlier scoring, not averaged.` : "."}`;
 
   return (
     <div className="space-y-2">
@@ -36,6 +40,11 @@ export default function StatsRow({ sessions }: StatsRowProps) {
         </div>
       ))}
     </div>
+    {note && (
+      <p data-testid="stats-scored" className="text-xs text-muted">
+        {note}
+      </p>
+    )}
     {accuracy && (
       <p
         data-testid="read-accuracy"

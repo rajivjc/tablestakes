@@ -24,9 +24,9 @@ const config: Config = {
         subtle: "#3a3a44",
       },
       fontFamily: {
-        display: ['"Instrument Serif"', "Georgia", "serif"],
-        body: ['"DM Sans"', "system-ui", "sans-serif"],
-        mono: ['"JetBrains Mono"', "monospace"],
+        display: ["var(--font-instrument-serif)", "Georgia", "serif"],
+        body: ["var(--font-dm-sans)", "system-ui", "sans-serif"],
+        mono: ["var(--font-jetbrains-mono)", "monospace"],
       },
     },
   },

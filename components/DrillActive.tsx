@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { type DrillScenario, type DrillType, getRandomDrillScenario, DRILL_TYPES } from "@/lib/drillScenarios";
 import { saveDrillResult, isStorageAvailable } from "@/lib/storage";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
+import { track, trackApiFailure, scoreBucket } from "@/lib/analytics";
 
 interface DrillActiveProps {
   drillType: DrillType;
@@ -77,11 +78,13 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        trackApiFailure("drill", res.status);
         throw new Error(data.error || "Failed to grade response");
       }
 
       const data: DrillDebrief = await res.json();
       setDebrief(data);
+      track("drill_completed", { type: scenario.type, score_bucket: scoreBucket(data.score) });
 
       // Save to localStorage
       if (isStorageAvailable()) {

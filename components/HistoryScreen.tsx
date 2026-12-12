@@ -17,6 +17,7 @@ import StatsRow from "./StatsRow";
 import PatternInsights from "./PatternInsights";
 import SessionCard from "./SessionCard";
 import DrillHistory from "./DrillHistory";
+import { track } from "@/lib/analytics";
 
 interface HistoryScreenProps {
   onBack: () => void;
@@ -44,6 +45,14 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
     setSessions(getSessions());
   }, []);
 
+  // Once per mount; the ref keeps StrictMode's double effect from logging twice
+  const openedTracked = useRef(false);
+  useEffect(() => {
+    if (openedTracked.current) return;
+    openedTracked.current = true;
+    track("history_opened", {});
+  }, []);
+
   const handleClear = () => {
     clearSessions();
     setSessions([]);
@@ -52,6 +61,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
 
   const handleExport = () => {
     exportHistory();
+    track("history_exported", {});
     setTransferStatus(null);
   };
 

@@ -122,7 +122,11 @@ export function getSessions(): SessionResult[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     // Valid JSON that is not an array (e.g. a hand-edited value) is treated as empty
-    return Array.isArray(parsed) ? (parsed as SessionResult[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    // Same validation as import: invalid entries are dropped, malformed nested fields repaired,
+    // so hand-edited or outdated storage cannot crash the history views. Valid entries are
+    // returned unchanged (sanitizeSession rebuilds an equal object).
+    return parsed.map(sanitizeSession).filter((s): s is SessionResult => s !== null);
   } catch {
     return [];
   }
@@ -168,7 +172,9 @@ export function getDrillResults(): DrillResult[] {
     const raw = localStorage.getItem(DRILL_STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as DrillResult[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    // Same validation as import (see getSessions)
+    return parsed.map(sanitizeDrill).filter((d): d is DrillResult => d !== null);
   } catch {
     return [];
   }

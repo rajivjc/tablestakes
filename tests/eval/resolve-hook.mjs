@@ -12,7 +12,11 @@ function tryTs(url) {
   return null;
 }
 
+// lib/server/* import "server-only", which Next resolves itself; here it is a no-op.
+const SERVER_ONLY_STUB = new URL("node_modules/next/dist/compiled/server-only/empty.js", ROOT).href;
+
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === "server-only") return { url: SERVER_ONLY_STUB, shortCircuit: true, format: "commonjs" };
   let target = null;
   if (specifier.startsWith("@/")) {
     target = new URL(specifier.slice(2), ROOT);

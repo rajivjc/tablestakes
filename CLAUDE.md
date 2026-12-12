@@ -44,14 +44,14 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/compare.ts` — `compareSessions(a, b)`: deltas, shared "both" items and a ≤14-word summary for the History comparison view
 - `lib/skills.ts` — `skillProfile(sessions, drills)` for the History skill radar (drill averages blended with debrief keyword evidence via `SKILL_KEYWORDS` from `lib/patterns.ts`), `weakestSkill`, `hasSkillEvidence`
 - `lib/tone.ts` — lexical tone and confidence scoring of the user's messages (`toneProfile`, `toneSummary`, `toneForSession`); deterministic, English only, no model call
-- `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys); history export/import with per-entry validation (`sanitizeSession`/`sanitizeDrill`)
+- `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys); every read and every import goes through `sanitizeSession`/`sanitizeDrill` (invalid entries dropped, nested fields repaired); history export/import
 - `lib/patterns.ts` — 8 pattern detection checks for negotiation history; `recommendDrill(sessions, drills)` rule-based next-drill pick with a ≤12-word reason (rules documented at the function)
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/security.ts` — injection detection, PII redaction, input validation
 - `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation. Separate bucket for `/card` share images: 60 renders/hour per IP
 - `lib/shareCard.ts` — strict `/card` query parsing (`parseCardParams`) and its inverse `buildCardUrl(session)`; ids, integers and flags only, never free text
 - `app/card/route.tsx` — `GET /card` share image (1080×1350 PNG, `ShareCard` from `lib/ogCard.tsx`), immutable cache, plain-text 400 on bad input
-- `lib/server/*` — server-only prompt data (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria); never import from client code
+- `lib/server/*` — server-only prompt data (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria); never import from client code. Each starts with `import "server-only"` (resolved by Next itself; a client import fails the build; Vitest and the eval hook map it to an empty module)
 - `lib/server/debrief.ts` — debrief model id, `max_tokens` and message shaping, shared by the route and the eval
 - `tests/eval/` — debrief grader reliability eval (`debrief.eval.ts`, synthetic fixtures, README); not run by `npm test`
 - `app/api/negotiate/route.ts` — single POST endpoint (turn, debrief, drill handlers)

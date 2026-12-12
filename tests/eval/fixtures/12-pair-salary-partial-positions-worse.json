@@ -1,0 +1,65 @@
+{
+  "id": "pair-salary-partial-positions-worse",
+  "synthetic": true,
+  "tier": "mediocre",
+  "scenarioId": "salary",
+  "strategyId": "collaborative",
+  "difficulty": "medium",
+  "rationale": "Turn 3 accepts the first offer instead of countering at 15%.",
+  "pair": {
+    "base": "salary-mediocre-partial",
+    "competency": "positions",
+    "direction": "worse",
+    "turn": 3
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hi, thanks for meeting. I've been here three years, and I think my contributions justify a 20% raise. I've taken on a lot more responsibility recently."
+    },
+    {
+      "role": "assistant",
+      "content": "I appreciate you raising this. What responsibilities are you thinking of specifically? And what matters most to you here, base pay or something else?"
+    },
+    {
+      "role": "user",
+      "content": "Mainly base pay. I've been running the on-call rotation and I led the API redesign. I also checked a few salary sites and 20% seems about right."
+    },
+    {
+      "role": "assistant",
+      "content": "Those are real contributions. Our budget for adjustments is limited this year. I could see something around 10%, plus we revisit in six months."
+    },
+    {
+      "role": "user",
+      "content": "Okay, 10% is fine. I don't want to make this difficult."
+    },
+    {
+      "role": "assistant",
+      "content": "I hear you. Let me see. I could stretch to 12% now, and we'd look at it again mid-year based on the redesign's impact."
+    },
+    {
+      "role": "user",
+      "content": "Okay, 12% is better. What would the mid-year review look at?"
+    },
+    {
+      "role": "assistant",
+      "content": "We'd look at how the API adoption goes and your leadership on the team. I don't want to promise a number, but it would be a genuine review."
+    },
+    {
+      "role": "user",
+      "content": "Alright. I guess 12% works for now. Can we at least make sure the review happens?"
+    },
+    {
+      "role": "assistant",
+      "content": "Of course. I'll put a note in the calendar for six months out. Is there anything else you'd want included?"
+    },
+    {
+      "role": "user",
+      "content": "No, I think that's it. Thanks for working with me on this."
+    },
+    {
+      "role": "assistant",
+      "content": "Thank you for bringing it up openly. I'll process the 12% this cycle."
+    }
+  ]
+}

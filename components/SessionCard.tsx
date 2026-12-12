@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { SessionResult } from "@/lib/storage";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
+import ScorecardView from "@/components/Scorecard";
 import { TOTAL_TURNS } from "@/lib/config";
 
 interface SessionCardProps {
@@ -22,10 +23,16 @@ function formatRelativeDate(iso: string): string {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function scoreColor(score: number): string {
+function scoreColor(score: number | null): string {
+  if (score === null) return "text-muted";
   if (score > 70) return "text-emerald-400";
   if (score >= 40) return "text-accent";
   return "text-red-400";
+}
+
+function difficultyName(d: SessionResult["difficulty"]): string | undefined {
+  if (!d) return undefined;
+  return d === "easy" ? "Easy" : d === "hard" ? "Hard" : "Medium";
 }
 
 const flagBadgeColor: Record<string, string> = {
@@ -47,7 +54,14 @@ export default function SessionCard({ session }: SessionCardProps) {
       >
         {/* Score */}
         <span className={`text-2xl font-display italic ${scoreColor(session.score)} min-w-[2.5rem]`}>
-          {session.score}
+          {session.score === null ? (
+            <>
+              <span aria-hidden="true">—</span>
+              <span className="sr-only">No overall score</span>
+            </>
+          ) : (
+            session.score
+          )}
         </span>
 
         {/* Info: strategy · difficulty · date, then the takeaway on one clamped line */}
@@ -57,7 +71,7 @@ export default function SessionCard({ session }: SessionCardProps) {
             {session.difficulty && (
               <>
                 {" · "}
-                {session.difficulty === "easy" ? "Easy" : session.difficulty === "hard" ? "Hard" : "Medium"}
+                {difficultyName(session.difficulty)}
               </>
             )}
             {" · "}
@@ -98,9 +112,33 @@ export default function SessionCard({ session }: SessionCardProps) {
         </span>
       </button>
 
-      {/* Expanded debrief */}
-      {expanded && (
-        <div className="px-4 pb-4 pt-1 space-y-4 border-t border-subtle/30">
+      {/* Expanded: the scorecard for scorecard sessions, the legacy debrief otherwise */}
+      {expanded && session.scorecard && (
+        <div className="px-4 pb-4 pt-3 space-y-4 border-t border-subtle/30" data-testid="session-scorecard">
+          <ScorecardView
+            scorecard={session.scorecard}
+            score={session.score}
+            difficultyLabel={difficultyName(session.difficulty)}
+          />
+          <TurnNotes annotations={session.debrief.annotations} />
+          {session.planAdherence && (
+            <div className="space-y-2 pt-2 border-t border-subtle">
+              <p className="text-xs font-mono text-muted tracking-wider uppercase">
+                Plan Adherence: <span className={scoreColor(session.planAdherence.score)}>{session.planAdherence.score}</span>
+              </p>
+              <p className="text-xs text-gray-400 leading-relaxed">{session.planAdherence.assessment}</p>
+            </div>
+          )}
+          {session.turns.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-mono text-muted tracking-wider uppercase">Delivery</p>
+              <ToneCard profile={toneForSession(session.turns)} turns={TOTAL_TURNS} />
+            </div>
+          )}
+        </div>
+      )}
+      {expanded && !session.scorecard && (
+        <div className="px-4 pb-4 pt-1 space-y-4 border-t border-subtle/30" data-testid="session-legacy">
           {/* Summary / Key Takeaway */}
           {session.debrief.keyTakeaway && (
             <div className="bg-surface-overlay border border-accent/20 rounded-lg p-3">
@@ -113,21 +151,7 @@ export default function SessionCard({ session }: SessionCardProps) {
             </div>
           )}
 
-          {/* Annotations */}
-          {session.debrief.annotations.length > 0 && (
-            <div>
-              <p className="text-xs font-mono text-muted tracking-wider uppercase mb-2">
-                Turn-by-Turn
-              </p>
-              <div className="space-y-1.5">
-                {session.debrief.annotations.map((a, i) => (
-                  <p key={i} className="text-xs text-gray-400 leading-relaxed">
-                    {a.text}
-                  </p>
-                ))}
-              </div>
-            </div>
-          )}
+          <TurnNotes annotations={session.debrief.annotations} />
 
           {/* Tactics Used */}
           {session.debrief.tacticsUsed.length > 0 && (
@@ -212,6 +236,23 @@ export default function SessionCard({ session }: SessionCardProps) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The stored turn-by-turn notes, shown in both the scorecard and the legacy view. */
+function TurnNotes({ annotations }: { annotations: SessionResult["debrief"]["annotations"] }) {
+  if (annotations.length === 0) return null;
+  return (
+    <div data-testid="session-turn-notes">
+      <p className="text-xs font-mono text-muted tracking-wider uppercase mb-2">Turn-by-Turn</p>
+      <div className="space-y-1.5">
+        {annotations.map((a, i) => (
+          <p key={i} className="text-xs text-gray-400 leading-relaxed">
+            {a.text}
+          </p>
+        ))}
+      </div>
     </div>
   );
 }

@@ -128,6 +128,48 @@ console.log('── 1 session: no Compare entry ──');
   await browser.close();
 }
 
+console.log('── Scorecard session beside a legacy one ──');
+{
+  // A schema-2 session: six competency ratings quoting its own user turns, score computed from the levels.
+  const rate = (id, level, turn) => ({ id, level, evidence: level ? [{ turn, quote: `Move ${turn}` }] : [], why: level ? 'Seen in the transcript.' : 'Not observed in this conversation.' });
+  const scorecard = { rubricVersion: 1, competencies: [rate('discovery', 0), rate('listening', 1, 2), rate('value', 2, 3), rate('objections', 0), rate('positions', 3, 1), rate('closing', 0)],
+    rewrites: [{ turn: 2, original: 'Move 2', better: 'What would make this work on your side?', competency: 'listening' }], nextTime: 'Ask before you counter.', languageFlags: [] };
+  const base = mk('s4', 9, 'Salary Negotiation', HARDBALL, 'medium', 99, [50, 52, 55, 58, 60, 62, 64], [], []);
+  const annotations = [{ turnNumber: 1, text: 'Opened with a number.' }, { turnNumber: 2, text: 'Asked about their constraint.' }];
+  const sc = { ...base, schemaVersion: 2, scorecard, debrief: { ...base.debrief, annotations } };
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.evaluate((s) => localStorage.setItem('tablestakes_sessions', s), JSON.stringify([sc, sessions[0]]));
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(600);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions'))[0]);
+  await page.locator('.session-card-enter').first().getByRole('button').first().click(); await page.waitForTimeout(400);
+  const card = page.getByTestId('session-scorecard');
+  const strip = await card.locator('[data-testid^="competency-"]:not([data-testid="competency-strip"])').count();
+  const dial = ((await card.locator('[data-testid="debrief-dial"] svg text').first().textContent().catch(() => '')) || '').trim();
+  expectTrue('history card renders the scorecard: 6 competencies, computed overall 67 (stored 99 ignored)', strip === 6 && dial === '67', JSON.stringify({ strip, dial, storedScore: stored.score }));
+  const notes = ((await card.getByTestId('session-turn-notes').textContent().catch(() => '')) || '');
+  expectTrue('history scorecard card shows the stored turn-by-turn notes', /Turn-by-Turn/.test(notes) && /Opened with a number\./.test(notes) && /Asked about their constraint\./.test(notes), notes.slice(0, 120));
+  await page.getByRole('button', { name: 'Compare', exact: true }).click(); await page.waitForTimeout(300);
+  const rows = page.getByTestId('compare-picker').getByRole('checkbox');
+  await rows.nth(0).click(); await rows.nth(1).click();
+  await page.getByTestId('compare-picker').getByRole('button', { name: 'Compare', exact: true }).click(); await page.waitForTimeout(400);
+  const lists = await page.getByTestId('compare-levels').allTextContents();
+  const legacyNote = await page.getByTestId('compare-view').getByText('Not rated by competency', { exact: true }).count();
+  expectTrue('comparison shows a Competencies row: legacy side "Not rated by competency", scorecard side lists six levels',
+    lists.length === 1 && legacyNote === 1 && /Strong/.test(lists[0]) && (await page.getByTestId('compare-levels').locator('li').count()) === 6, JSON.stringify({ lists: lists.map((t) => t.slice(0, 60)), legacyNote }));
+  const o = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, w: window.innerWidth }));
+  expectTrue('scorecard comparison: no horizontal overflow at 375px', o.s <= o.w, JSON.stringify(o));
+  await page.screenshot({ path: `${OUT}/compare-scorecard-375.png`, fullPage: true });
+  expectTrue('scorecard session: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`── ${results.length - failed.length}/${results.length} checks passed; screenshots in ${OUT} ──`);
 process.exit(failed.length ? 1 : 0);

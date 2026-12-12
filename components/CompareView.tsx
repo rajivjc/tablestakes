@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { compareSessions, type ComparedItem, type Delta } from "@/lib/compare";
 import type { SessionResult } from "@/lib/storage";
+import { LEVEL_LABELS, competencyInfo } from "@/lib/rubric";
 
 // ── Selection list ──
 
@@ -64,7 +65,7 @@ export function ComparePicker({ sessions, selectedIds, onToggle, onCompare, onCa
                     {shortDate(s.timestamp)} · {s.strategy?.name ?? "Unknown"} · {difficultyLabel(s.difficulty)}
                   </span>
                 </span>
-                <span className="text-lg font-display italic text-gray-100 shrink-0">{s.score}</span>
+                <span className="text-lg font-display italic text-gray-100 shrink-0">{s.score ?? "—"}</span>
               </button>
             </li>
           );
@@ -177,6 +178,21 @@ function Row({ title, older, newer, olderLabel, newerLabel }: { title: string; o
   );
 }
 
+/** Level per competency for a scorecard session; older sessions have none. */
+function LevelList({ session }: { session: SessionResult }) {
+  if (!session.scorecard) return <p className="text-xs text-muted">Not rated by competency</p>;
+  return (
+    <ul className="space-y-1" data-testid="compare-levels">
+      {session.scorecard.competencies.map((c) => (
+        <li key={c.id} className="flex justify-between gap-2 text-xs">
+          <span className="text-gray-400 truncate">{competencyInfo(c.id)?.short ?? c.id}</span>
+          <span className={c.level > 0 ? "text-gray-200 shrink-0" : "text-muted shrink-0"}>{LEVEL_LABELS[c.level]}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function CompareView({ a, b, onBack }: CompareViewProps) {
   const c = compareSessions(a, b);
   const olderLabel = `Earlier · ${shortDate(c.older.timestamp)}`;
@@ -258,21 +274,35 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
         newer={<Sparkline values={c.momentum.newer} label="Later" emphasis />}
       />
 
-      <Row
-        title="Tactics used"
-        olderLabel={olderLabel}
-        newerLabel={newerLabel}
-        older={<ItemList items={c.tactics.older} empty="None recorded" />}
-        newer={<ItemList items={c.tactics.newer} empty="None recorded" />}
-      />
+      {(c.older.scorecard || c.newer.scorecard) && (
+        <Row
+          title="Competencies"
+          olderLabel={olderLabel}
+          newerLabel={newerLabel}
+          older={<LevelList session={c.older} />}
+          newer={<LevelList session={c.newer} />}
+        />
+      )}
 
-      <Row
-        title="Missed opportunities"
-        olderLabel={olderLabel}
-        newerLabel={newerLabel}
-        older={<ItemList items={c.missed.older} empty="None recorded" />}
-        newer={<ItemList items={c.missed.newer} empty="None recorded" />}
-      />
+      {(!c.older.scorecard || !c.newer.scorecard) && (
+        <>
+          <Row
+            title="Tactics used"
+            olderLabel={olderLabel}
+            newerLabel={newerLabel}
+            older={<ItemList items={c.tactics.older} empty="None recorded" />}
+            newer={<ItemList items={c.tactics.newer} empty="None recorded" />}
+          />
+
+          <Row
+            title="Missed opportunities"
+            olderLabel={olderLabel}
+            newerLabel={newerLabel}
+            older={<ItemList items={c.missed.older} empty="None recorded" />}
+            newer={<ItemList items={c.missed.newer} empty="None recorded" />}
+          />
+        </>
+      )}
     </div>
   );
 }

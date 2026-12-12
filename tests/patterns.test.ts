@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { detectPatterns, recommendDrill, RECOMMENDATION_WINDOW, type DrillRecommendation } from "@/lib/patterns";
 import type { DrillResult, SessionResult } from "@/lib/storage";
+import { COMPETENCY_IDS, type CompetencyId } from "@/lib/rubric";
+import type { Scorecard } from "@/lib/scorecard";
+
+/** A scorecard session with the given levels (others not observed). Evidence is a placeholder. */
+function sc(levels: Partial<Record<CompetencyId, 0 | 1 | 2 | 3>>, score: number | null = 60): SessionResult {
+  const scorecard: Scorecard = {
+    rubricVersion: 1,
+    competencies: COMPETENCY_IDS.map((id) => {
+      const level = levels[id] ?? 0;
+      return { id, level, evidence: level ? [{ turn: 1, quote: "x" }] : [], why: "" };
+    }),
+    rewrites: [],
+    nextTime: "",
+    languageFlags: [],
+  };
+  return { ...session(0), schemaVersion: 2, score, scorecard };
+}
 
 let counter = 0;
 
@@ -465,6 +482,10 @@ describe("recommendDrill: reason lines", () => {
     ["late-slide", recommendDrill([rs({ momentum: SLIDE }), rs({ momentum: SLIDE })], [])],
     ["untried", recommendDrill([], [dr("anchoring", 90)])],
     ["weakest", recommendDrill([], allDrills(40))],
+    ...((["value", "objections", "positions"] as const).map((id) => [
+      "competency",
+      recommendDrill([sc({ [id]: 1, closing: 3 })], []),
+    ]) as [string, DrillRecommendation][]),
     ...(["No anchor", "Conceded early", "No BATNA", "Never reframed"].map((line) => [
       "missed",
       recommendDrill([rs({ missed: [line] }), rs({ missed: [line] })], []),
@@ -473,7 +494,7 @@ describe("recommendDrill: reason lines", () => {
 
   it("covers every rule", () => {
     expect(new Set(cases.map(([, r]) => r.rule))).toEqual(
-      new Set(["default", "plan", "missed", "hedging", "emotional", "late-slide", "untried", "weakest"])
+      new Set(["default", "plan", "competency", "missed", "hedging", "emotional", "late-slide", "untried", "weakest"])
     );
     expect(cases.map(([, r]) => r.rule)).toEqual(cases.map(([rule]) => rule));
   });
@@ -487,5 +508,52 @@ describe("recommendDrill: reason lines", () => {
   it("gives each missed skill its own reason", () => {
     const missed = cases.filter(([rule]) => rule === "missed").map(([, r]) => r.reason);
     expect(new Set(missed).size).toBe(4);
+  });
+});
+
+describe("recommendDrill: scorecard sessions (rule competency)", () => {
+  it("picks the drill for the lowest observed competency that has one", () => {
+    const r = recommendDrill([sc({ value: 3, objections: 1, positions: 2 })], []);
+    expect(r).toEqual({ type: "countering", rule: "competency", reason: expect.stringContaining("Objection handling") });
+  });
+
+  it("averages each competency over the recent scorecards it was observed in", () => {
+    // value: (1 + 3) / 2 = 2; positions: 2.5 in one, so value (reframing) is lowest
+    const r = recommendDrill([sc({ value: 1, positions: 2 }), sc({ value: 3, positions: 3 })], []);
+    expect(r.type).toBe("reframing");
+  });
+
+  it("skips competencies with no drill even when they are the lowest", () => {
+    const r = recommendDrill([sc({ discovery: 1, listening: 1, closing: 1, positions: 2 })], []);
+    expect(r).toMatchObject({ type: "anchoring", rule: "competency" });
+  });
+
+  it("does not fire when every drillable competency observed is strong, or none is observed", () => {
+    expect(recommendDrill([sc({ value: 3, objections: 3, discovery: 1 })], []).rule).toBe("default");
+    expect(recommendDrill([sc({ discovery: 1, closing: 2 })], []).rule).toBe("default");
+  });
+
+  it("ties go to rubric order (value framing first)", () => {
+    expect(recommendDrill([sc({ value: 2, objections: 2, positions: 2 })], []).type).toBe("reframing");
+  });
+
+  it("comes after the plan rule and before the legacy rules", () => {
+    const planned = { ...sc({ positions: 1, value: 3 }), planAdherence: { score: 20, assessment: "", stuckTo: [], deviations: [] } };
+    expect(recommendDrill([planned], []).rule).toBe("plan");
+    const legacyMiss = rs({ missed: ["Never reframed"] });
+    expect(recommendDrill([sc({ positions: 1, value: 3 }), legacyMiss, rs({ missed: ["Never reframed"] })], []).rule).toBe("competency");
+  });
+
+  it("skips a type the user just drilled well", () => {
+    const r = recommendDrill([sc({ objections: 1, positions: 2 })], [dr("countering", 90), dr("countering", 85)]);
+    expect(r).toMatchObject({ type: "anchoring", rule: "competency" });
+  });
+});
+
+describe("detectPatterns: sessions without an overall score", () => {
+  it("leaves unscored scorecard sessions out of the score patterns", () => {
+    const list = [session(80), sc({ value: 2 }, null), session(75), session(72)];
+    expect(detectPatterns(list).map((i) => i.message)).toContain(MESSAGES.highStreak);
+    expect(detectPatterns([session(80), sc({}, null), session(75)])).toEqual([]);
   });
 });

@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { SessionResult } from "@/lib/storage";
+import { scoredSessions, type SessionResult } from "@/lib/storage";
 
 interface ScoreTrendProps {
   sessions: SessionResult[];
 }
 
-export default function ScoreTrend({ sessions }: ScoreTrendProps) {
+export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
   const [animated, setAnimated] = useState(false);
+  // Sessions without an overall score (too little evidence) are not plotted
+  const sessions = scoredSessions(all);
 
   useEffect(() => {
     const timer = setTimeout(() => setAnimated(true), 100);

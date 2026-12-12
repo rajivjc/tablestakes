@@ -4,7 +4,7 @@
 > **Every session must end by updating `docs/STATUS.md`.**
 
 ## What is this
-Multi-turn negotiation simulator + targeted drill trainer. The user negotiates against an AI opponent playing a hidden (or chosen) strategy: 6 fixed turns, momentum tracking, then a debrief with score, annotations and a "Delivery" read of their wording. Quick Drills are 1-turn exercises on one skill (anchoring, countering, walking away, reframing). History, insight and sharing all run client-side.
+Multi-turn negotiation simulator + targeted drill trainer. The user negotiates against an AI opponent playing a hidden (or chosen) strategy: 6 fixed turns, momentum tracking, then a debrief: an evidence scorecard (six competencies rated 0–3, each citing the user's own words, checked verbatim), up to three rewrites, one thing to change next time, an overall score computed in code from the levels, annotations and a "Delivery" read of their wording. Quick Drills are 1-turn exercises on one skill (anchoring, countering, walking away, reframing). History, insight and sharing all run client-side.
 
 ## Stack
 (versions as of the 2026-12-12 refresh — `docs/STATUS.md` §3 has the full before/after table)
@@ -24,7 +24,7 @@ Multi-turn negotiation simulator + targeted drill trainer. The user negotiates a
 
 One AI route, `POST /api/negotiate`, dispatches on `type`:
 - `"turn"` — 2 parallel calls: negotiator (opponent in character) + momentum evaluator (0–100). On Hard a curveball (one of 6) is injected on turn 3 or 4. Turn 1 starts a sealed session (strategy `"random"` or an id, plus difficulty) and returns a `sessionToken`; every reply comes with a `replyMac`; later turns send the token and one MAC per completed turn.
-- `"debrief"` — 1 call after turn 6: score 0–100, 6 annotations, key takeaway, tactics, missed opportunities, language flags, plan adherence when prep was used. Verified like a later turn; the only response that names a Random strategy, and it scores the player's guess.
+- `"debrief"` — 1 call after turn 6 (temperature 0): scorecard against rubric v1 (competencies with turn-cited quotes and a short why, up to 3 rewrites, next-time line, client-conversation language flags), 6 annotations, plan adherence when prep was used. The model gives no score: quotes are verified verbatim (whitespace-normalised; curly quotes and dashes folded to ASCII for matching) by `verifyScorecard`, an unverified rating drops to 0, and the overall is `overallFromLevels` (mean observed level / 3 × 100; under 2 observed → no number). Difficulty is not graded in. Verified like a later turn; the only response that names a Random strategy, and it scores the player's guess.
 - `"drill"` — 1 call: score, verdict, what worked, what to improve.
 
 Strategies, difficulties, curveballs and drill scenarios are sent as ids and resolved server-side from `lib/server/*`; no prompt material reaches the client bundle. A Random strategy and the Hard curveball are picked by the server and sealed in the session token, so the browser cannot choose them or read them from the token; the stateless seal does not stop a hand-replayed debrief revealing a Random strategy early (`docs/STATUS.md` §5 #33). Difficulty modifies behaviour independently of strategy.
@@ -43,26 +43,28 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - `app/privacy/page.tsx`, `app/terms/page.tsx` — legal pages; operator name, LinkedIn URL, contact email, governing law and minimum age live in `lib/legal.ts`
 - `lib/config.ts` — the one place for `TOTAL_TURNS` (6); client-safe, no model settings
 - `lib/prompts.ts` — all system prompts (negotiator, momentum, debrief, drill); imports `server-only`, used only by the API route and the eval
-- `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `model` (the one place for the model id, every `max_tokens` ceiling, per-call timeouts, retries and the 55s overall deadline; shared with the eval), `debrief` (transcript and message shaping, shared with the eval), `modelText` (`readModelText`: first text block; `max_tokens`, context-window and refusal stops marked incomplete and never parsed). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
+- `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `model` (the one place for the model id, every `max_tokens` ceiling, per-call timeouts, retries and the 55s overall deadline; shared with the eval), `debrief` (transcript, message shaping and the debrief request body, shared with the eval), `rubric` (rubric v1 level anchors for the debrief prompt), `modelText` (`readModelText`: first text block; `max_tokens`, context-window and refusal stops marked incomplete and never parsed). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
 - `lib/strategies.ts`, `lib/difficulty.ts`, `lib/scenarios.ts`, `lib/curveballs.ts`, `lib/drillScenarios.ts` — client-safe ids, labels and display text (4 strategies, 3 tiers, 3 presets with stake and counterpart role, 6 curveballs, 16 drills)
 - `lib/security.ts` — injection detection, PII redaction, input validation
 - `lib/server/sessionSeal.ts` — sealed sessions: `newSessionClaims` (server picks Random strategy and Hard curveball), `sealSession`/`openSession` (AES-256-GCM token, 24h lifetime), `replyMac`/`verifyReplyMacs` (HMAC per turn over session id, turn, user message, reply). Key: `SESSION_SIGNING_KEY` (32+ chars), else derived from `SUPABASE_SECRET_KEY`, else dev-only random; production with neither → 503
 - `lib/rateLimit.ts` — limits and the in-memory fallback: sessions IP 15/day + global 500/day; requests IP 100/day + global 3,500/day, counted only after validation; separate `/card` bucket: 60 renders/hour per IP
 - `lib/server/sharedRateLimit.ts` — `takeUsage(ip, newSession)`: with `SUPABASE_URL` + `SUPABASE_SECRET_KEY` set, one call per valid request to the Supabase function `public.take_tokens` (atomic, UTC days, HMAC'd IP, rows kept ≤2 days, service role only); fails closed (429) if the store is unreachable; without the variables it uses the in-memory counters
-- `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
-- `lib/storage.ts` — localStorage history; every read and import goes through `sanitizeSession`/`sanitizeDrill`; export/import; `readAccuracy`
+- `lib/rubric.ts` — client-safe rubric v1: competency ids, labels, level labels, equal weights, `overallFromLevels`, `coverageLabel`, drill mapping
+- `lib/scorecard.ts` — scorecard types and `verifyScorecard` (route, client on receipt, and every stored read), word caps, `lowestObserved`
+- `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief → verified scorecard + computed overall, drill)
+- `lib/storage.ts` — localStorage history; sessions are schema 2 (`scorecard`, `score: number | null`) or legacy; every read and import goes through `sanitizeSession`/`sanitizeDrill` (scorecards re-verified, score recomputed); `scoredSessions`; export/import; `readAccuracy`
 - `lib/inProgress.ts` — refresh-safe game snapshot in sessionStorage (v2: token, MACs, `savedAt`), validated on read; v1 and over-24-hour snapshots are discarded
 - `lib/momentum.ts` — momentum bands, labels, signed delta format, monograms
-- `lib/patterns.ts` — 8 pattern checks; `recommendDrill` (ordered rules, ≤12-word reason); `SKILL_KEYWORDS`
-- `lib/skills.ts` — `skillProfile` for the skill radar; `lib/compare.ts` — `compareSessions` for the comparison view
-- `lib/tone.ts` — lexical tone/confidence scoring of the user's messages (`toneProfile`, `toneSummary`, `toneForSession`); deterministic, English only
+- `lib/patterns.ts` — 8 pattern checks; `recommendDrill` (ordered rules incl. lowest observed competency, ≤12-word reason); `SKILL_KEYWORDS`
+- `lib/skills.ts` — `skillProfile` for the skill radar (scorecard levels where present); `lib/compare.ts` — `compareSessions` for the comparison view
+- `lib/tone.ts` — lexical tone/confidence scoring of the user's messages (`toneProfile`, `toneSummary`, `toneForSession`); deterministic, English only; questions and reflections are not penalised
 - `lib/shareCard.ts` — strict `/card` params (`parseCardParams`) and `buildCardUrl(session)`; ids, integers and flags only
 - `lib/ogCard.tsx` — OG card, share card, dial, icon mark; fonts vendored in `lib/og-fonts/` (OFL)
 - `lib/analytics.ts` — `track(event, props)` over a typed, enum-only event set, re-validated at runtime and posted to `/api/events` (not under GPC/DNT); logs with `?debug_analytics=1`; never pass typed text, AI text, ids or timestamps
 - `app/api/events/route.ts` + `lib/server/analyticsStore.ts` — event endpoint and the `record_event` call; `components/PassOffer.tsx` — Week Pass interest test on the debrief (`PASS_PRICE_USD`), nothing sold
-- `components/` — PassOffer, PrepScreen, ChatBubble, MomentumMeter, TurnTimeline, ScoreDial, ToneCard, HistoryScreen, ScoreTrend, StatsRow, PatternInsights, SessionCard, SkillRadar, CompareView (+ ComparePicker), DrillPicker, DrillActive, DrillHistory
-- `tests/` — Vitest: one suite per `lib/` module, `api-negotiate.test.ts` (route contract), `card-route.test.ts`, `data.test.ts`, `manifest.test.ts`, server-render component tests in `*.test.tsx` (Oxc automatic JSX runtime set in `vitest.config.ts`)
-- `tests/eval/` — debrief grader reliability eval (`debrief.eval.ts`, synthetic fixtures, README); not run by `npm test`
+- `components/` — Scorecard (competency strip, next time, rewrites, language flags, overall), PassOffer, PrepScreen, ChatBubble, MomentumMeter, TurnTimeline, ScoreDial, ToneCard, HistoryScreen, ScoreTrend, StatsRow, PatternInsights, SessionCard, SkillRadar, CompareView (+ ComparePicker), DrillPicker, DrillActive, DrillHistory
+- `tests/` — Vitest: one suite per `lib/` module, `api-negotiate.test.ts` (route contract), `card-route.test.ts`, `data.test.ts`, `manifest.test.ts`, `debriefPrompt.test.ts` (prompt content and token budget), `scorecard.test.ts`, `rubric.test.ts`, shared fixtures in `tests/helpers/`, server-render component tests in `*.test.tsx` (Oxc automatic JSX runtime set in `vitest.config.ts`)
+- `tests/eval/` — scorecard grader reliability eval (`debrief.eval.ts`: level agreement, overall SD, Spearman rho, minimal pairs, verbatim-quote rate, parse failures; synthetic and minimal-pair fixtures, README); not run by `npm test`
 - `scripts/smoke*.mjs` — Playwright walks at 375px (and 1280 where layouts change), API stubbed
 - `docs/STATUS.md` — current state, roadmap, dependency versions, issues, session log
 

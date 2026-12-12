@@ -16,7 +16,7 @@ import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
-import { formatDebriefTranscript, buildDebriefUserMessage } from "@/lib/server/debrief";
+import { formatDebriefTranscript, debriefRequestBody, userMessagesOf } from "@/lib/server/debrief";
 import { readModelText } from "@/lib/server/modelText";
 import {
   newSessionClaims,
@@ -537,39 +537,42 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
   // Build conversation for debrief
   const conversationText = formatDebriefTranscript(body.messages);
 
-  const debriefResult = await client.messages.create({
-    model: MODEL_ID,
-    max_tokens: MAX_TOKENS.debrief,
-    system: buildDebriefPrompt(
-      body.scenario,
-      strategy.label,
-      strategy.description,
-      body.isCustomScenario === true,
-      difficulty.label,
-      hasPrepContent ? prepPlan : undefined,
-      curveball?.label
+  const debriefResult = await client.messages.create(
+    debriefRequestBody(
+      buildDebriefPrompt(
+        body.scenario,
+        strategy.label,
+        strategy.description,
+        body.isCustomScenario === true,
+        hasPrepContent ? prepPlan : undefined,
+        curveball?.label
+      ),
+      conversationText
     ),
-    messages: [
-      {
-        role: "user",
-        content: buildDebriefUserMessage(conversationText),
-      },
-    ],
-  }, {
-    timeout: MODEL_TIMEOUT_MS.debrief,
-    maxRetries: MODEL_MAX_RETRIES,
-    signal: AbortSignal.timeout(MODEL_DEADLINE_MS),
-  });
+    {
+      timeout: MODEL_TIMEOUT_MS.debrief,
+      maxRetries: MODEL_MAX_RETRIES,
+      signal: AbortSignal.timeout(MODEL_DEADLINE_MS),
+    }
+  );
 
-  // A truncated debrief reads as "" and takes the parse-failure path
+  // A truncated debrief reads as "" and takes the parse-failure path. Every quote is checked
+  // against the user's own messages; the overall score is computed from the verified levels.
   const debrief = readModelText(debriefResult);
   if (debrief.incomplete) console.error("API error: debrief reply incomplete");
-  const debriefParsed = parseDebriefResponse(debrief.text);
+  const debriefParsed = parseDebriefResponse(debrief.text, userMessagesOf(body.messages));
 
   if (!debriefParsed) {
     return NextResponse.json(
       { error: "Failed to analyze negotiation. Try again." },
       { status: 500 }
+    );
+  }
+  const { stats } = debriefParsed;
+  if (stats.verifiedQuotes < stats.quotes || stats.verifiedRewrites < stats.rewrites || stats.verifiedFlags < stats.flags) {
+    // Counts only: never the quotes themselves
+    console.error(
+      `debrief: dropped ${stats.quotes - stats.verifiedQuotes} quotes, ${stats.rewrites - stats.verifiedRewrites} rewrites, ${stats.flags - stats.verifiedFlags} flags; ${stats.downgraded} ratings set to not observed`
     );
   }
 
@@ -582,23 +585,27 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
       }
     : undefined;
 
+  // Model-written text is redacted; quotes and rewrite originals are the user's own verified words.
+  const { scorecard } = debriefParsed;
+  const redactedScorecard = {
+    ...scorecard,
+    competencies: scorecard.competencies.map((c) => ({ ...c, why: redactPII(c.why) })),
+    rewrites: scorecard.rewrites.map((r) => ({ ...r, better: redactPII(r.better) })),
+    nextTime: redactPII(scorecard.nextTime),
+    languageFlags: scorecard.languageFlags.map((f) => ({ ...f, issue: redactPII(f.issue) })),
+  };
+
   // The strategy is revealed here and only here; a Random game's guess is scored against the
   // token's strategy, never against anything the browser sent.
   return NextResponse.json({
-    overallScore: Math.max(0, Math.min(100, debriefParsed.overallScore)),
+    scorecard: redactedScorecard,
+    overallScore: debriefParsed.overall.score,
+    observed: debriefParsed.overall.observed,
     strategy: strategy.id,
     strategyLabel: strategy.label,
     ...(curveball ? { curveball: { id: curveball.id, turn: claims.curveballTurn } } : {}),
     ...(claims.hidden && guessedId ? { guess: { guessedId, correct: guessedId === strategy.id } } : {}),
     annotations: redactArray(debriefParsed.annotations),
-    keyTakeaway: redactPII(debriefParsed.keyTakeaway),
-    tacticsUsed: redactArray(debriefParsed.tacticsUsed),
-    missedOpportunities: redactArray(debriefParsed.missedOpportunities),
-    languageFlags: debriefParsed.languageFlags.map((f) => ({
-      ...f,
-      label: redactIfString(f.label),
-      detail: redactIfString(f.detail),
-    })),
     planAdherence,
   });
 }

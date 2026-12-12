@@ -10,6 +10,8 @@ interface ScoreDialProps {
   countUp?: boolean;
   /** Called once the count-up has finished, or straight away when it is skipped. */
   onCountEnd?: () => void;
+  /** The one-word band under the number ("Solid", "Strong"...). Off on the scorecard. */
+  showLabel?: boolean;
 }
 
 /** Matches the `.dial-animate` arc fill in globals.css. */
@@ -25,7 +27,7 @@ export function prefersReducedMotion(): boolean {
 // The dial renders its final state on the server and whenever motion is reduced.
 // The arc fill-in is a CSS animation (`.dial-animate`) gated on prefers-reduced-motion;
 // with `countUp`, the client also counts the number from 0 with requestAnimationFrame.
-export default function ScoreDial({ score, compact = false, countUp = false, onCountEnd }: ScoreDialProps) {
+export default function ScoreDial({ score, compact = false, countUp = false, onCountEnd, showLabel = true }: ScoreDialProps) {
   const [shown, setShown] = useState(score);
   const onEndRef = useRef(onCountEnd);
   onEndRef.current = onCountEnd;
@@ -139,12 +141,14 @@ export default function ScoreDial({ score, compact = false, countUp = false, onC
         </text>
       </svg>
 
-      <span
-        className={`${compact ? "text-xs" : "text-sm"} font-medium -mt-1 tracking-wide`}
-        style={{ color: scoreColor }}
-      >
-        {label}
-      </span>
+      {showLabel && (
+        <span
+          className={`${compact ? "text-xs" : "text-sm"} font-medium -mt-1 tracking-wide`}
+          style={{ color: scoreColor }}
+        >
+          {label}
+        </span>
+      )}
     </div>
   );
 }

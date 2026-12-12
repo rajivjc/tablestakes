@@ -106,6 +106,11 @@ describe("isValidEvent", () => {
     expect(isValidEvent(event, props)).toBe(true);
   });
 
+  it("accepts a debrief with no overall score as bucket none, and only for the debrief", () => {
+    expect(isValidEvent("debrief_viewed", { score_bucket: "none", difficulty: "medium" })).toBe(true);
+    expect(isValidEvent("drill_completed", { type: "anchoring", score_bucket: "none" })).toBe(false);
+  });
+
   it.each([
     ["unknown event", "page_view", {}],
     ["null props", "history_opened", null],

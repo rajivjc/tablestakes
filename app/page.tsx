@@ -12,9 +12,11 @@ import {
   getSessions,
   getDrillResults,
   type SessionResult,
-  type LanguageFlag,
   type Annotation,
+  SESSION_SCHEMA_VERSION,
 } from "@/lib/storage";
+import { overallFromLevels } from "@/lib/rubric";
+import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
 import { type DrillType } from "@/lib/drillScenarios";
 import { buildCardUrl } from "@/lib/shareCard";
 import { CURVEBALLS, type Curveball } from "@/lib/curveballs";
@@ -22,6 +24,7 @@ import { clearInProgress, loadInProgress, saveInProgress, type InProgressGame } 
 import MomentumMeter from "@/components/MomentumMeter";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import ScoreDial, { prefersReducedMotion } from "@/components/ScoreDial";
+import { CompetencyStrip, NextTime, Rewrites, ClientFlags, OverallScore } from "@/components/Scorecard";
 import TurnTimeline, { turnRowId, type TurnDetail } from "@/components/TurnTimeline";
 import HistoryScreen from "@/components/HistoryScreen";
 import DrillPicker from "@/components/DrillPicker";
@@ -38,7 +41,6 @@ const ANALYZING_MIN_MS = 800;
 const REPLY_MIN_MS = 600;
 const METER_PULSE_MS = 600;
 const ANALYZING_LINE_MS = 2500;
-const REVEAL_STEP_MS = 400;
 const ANALYZING_LINES = [
   "Reviewing your six moves.",
   "Checking what they were playing.",
@@ -138,20 +140,43 @@ interface PlanAdherenceData {
   deviations: string[];
 }
 
+/** The debrief as the page uses it, after the scorecard has been re-checked on arrival. */
 interface DebriefData {
-  overallScore: number;
+  scorecard: Scorecard;
+  /** Computed from the scorecard's levels; null with fewer than 2 observed. */
+  overallScore: number | null;
+  observed: number;
   strategy: string;
   strategyLabel: string;
   annotations: string[];
-  keyTakeaway: string;
-  tacticsUsed: string[];
-  missedOpportunities: string[];
-  languageFlags: LanguageFlag[];
   planAdherence?: PlanAdherenceData;
   /** The sealed curveball, revealed with the debrief (Hard games). */
   curveball?: { id: string; turn: number };
   /** Random games: the guess as the server scored it against the sealed strategy. */
   guess?: StrategyGuess;
+}
+
+/**
+ * Read the debrief response: the played strategy must be known and the scorecard must pass the
+ * same verification as the server and storage (quotes against this game's own messages). The
+ * overall score is recomputed here from the verified levels. Null on anything else.
+ */
+function readDebrief(raw: unknown, finalMessages: Message[]): DebriefData | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const d = raw as Record<string, unknown>;
+  if (typeof d.strategy !== "string" || !STRATEGIES.some((s) => s.id === d.strategy)) return null;
+  const userMessages = finalMessages.filter((m) => m.role === "user").map((m) => m.content);
+  const verified = verifyScorecard(d.scorecard, userMessages);
+  if (!verified) return null;
+  const overall = overallFromLevels(verified.scorecard.competencies);
+  return {
+    ...(d as unknown as DebriefData),
+    scorecard: verified.scorecard,
+    overallScore: overall.score,
+    observed: overall.observed,
+    strategyLabel: typeof d.strategyLabel === "string" ? d.strategyLabel : "",
+    annotations: Array.isArray(d.annotations) ? d.annotations.filter((a): a is string => typeof a === "string") : [],
+  };
 }
 
 type Screen = "setup" | "prep" | "negotiation" | "debrief" | "history" | "drill-picker" | "drill-active";
@@ -196,9 +221,6 @@ export default function Home() {
 
   // Debrief turn rows expanded (1-based turn numbers)
   const [expandedTurns, setExpandedTurns] = useState<number[]>([]);
-  // Staged reveal: 0 = dial counting, 1 = key takeaway shown, 2 = strategy line shown
-  const [revealStage, setRevealStage] = useState(0);
-  const revealTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   // Failure and limit states
   const [debriefFailed, setDebriefFailed] = useState(false);
@@ -241,7 +263,7 @@ export default function Home() {
   const [storageAvailable, setStorageAvailable] = useState(false);
   const [sessionCount, setSessionCount] = useState(0);
   // Return-visit strip on setup: the latest game and the recommended next drill
-  const [lastGame, setLastGame] = useState<{ score: number; strategyName: string } | null>(null);
+  const [lastGame, setLastGame] = useState<{ score: number | null; strategyName: string } | null>(null);
   const [drillRec, setDrillRec] = useState<DrillRecommendation | null>(null);
   const [showToast, setShowToast] = useState(false);
 
@@ -478,16 +500,18 @@ export default function Home() {
           ? { curveballLabel: playedCurveball.label, curveballTurn: debriefData.curveball.turn }
           : {}),
         ...(debriefData.guess ? { strategyGuess: debriefData.guess } : {}),
+        schemaVersion: SESSION_SCHEMA_VERSION,
         score: debriefData.overallScore,
         momentum: momentumValues,
         turns,
+        scorecard: debriefData.scorecard,
         debrief: {
-          summary: debriefData.keyTakeaway,
+          summary: debriefData.scorecard.nextTime,
           annotations,
-          tacticsUsed: debriefData.tacticsUsed || [],
-          missedOpportunities: debriefData.missedOpportunities || [],
-          languageFlags: debriefData.languageFlags || [],
-          keyTakeaway: debriefData.keyTakeaway,
+          tacticsUsed: [],
+          missedOpportunities: [],
+          languageFlags: [],
+          keyTakeaway: debriefData.scorecard.nextTime,
         },
       };
 
@@ -631,8 +655,8 @@ export default function Home() {
       if (!res.ok) trackApiFailure("debrief", res.status);
       if (!res.ok) throw new Error("Analysis failed");
 
-      const data: DebriefData = await res.json();
-      if (!STRATEGIES.some((s) => s.id === data.strategy)) throw new Error("Analysis failed");
+      const data = readDebrief(await res.json(), finalMessages);
+      if (!data) throw new Error("Analysis failed");
       await holdOverlay();
       showDebrief(data, finalMessages);
     } catch {
@@ -654,14 +678,16 @@ export default function Home() {
       setCurveball(landed);
       setCurveballTurn(data.curveball.turn);
     }
-    clearRevealTimers();
     setShareError(false);
     setExpandedTurns([]);
     setShowToast(false);
-    setRevealStage(0);
     setDebrief(data);
     setScreen("debrief");
-    track("debrief_viewed", { score_bucket: scoreBucket(data.overallScore), difficulty });
+    window.scrollTo({ top: 0 });
+    track("debrief_viewed", {
+      score_bucket: data.overallScore === null ? "none" : scoreBucket(data.overallScore),
+      difficulty,
+    });
     clearInProgress();
     setResumable(null);
     if (!sessionSavedRef.current) {
@@ -787,29 +813,6 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per resume, with that render's state
   }, [pendingDebrief, sessionToken]);
 
-  const clearRevealTimers = () => {
-    revealTimers.current.forEach(clearTimeout);
-    revealTimers.current = [];
-  };
-
-  // Called by the debrief ScoreDial when its count-up ends (or immediately with reduced motion)
-  const handleCountEnd = () => {
-    clearRevealTimers();
-    if (prefersReducedMotion()) {
-      setRevealStage(2);
-      return;
-    }
-    revealTimers.current = [
-      setTimeout(() => setRevealStage(1), REVEAL_STEP_MS),
-      setTimeout(() => setRevealStage(2), REVEAL_STEP_MS * 2),
-    ];
-  };
-
-  useEffect(() => {
-    const timers = revealTimers;
-    return () => timers.current.forEach(clearTimeout);
-  }, []);
-
   // Share
   const [copied, setCopied] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
@@ -903,8 +906,6 @@ export default function Home() {
     setConfirmNewGame(false);
     setExpandedTurns([]);
     setShowToast(false);
-    clearRevealTimers();
-    setRevealStage(0);
     setScreen("setup");
     setMessages([]);
     setTurnNumber(0);
@@ -944,15 +945,6 @@ export default function Home() {
       e.preventDefault();
       sendTurn();
     }
-  };
-
-  // Language flag badge colors
-  const flagBadgeColor: Record<string, string> = {
-    assertive: "bg-emerald-400/15 text-emerald-400",
-    specific: "bg-emerald-400/15 text-emerald-400",
-    hedging: "bg-amber-400/15 text-amber-400",
-    vague: "bg-amber-400/15 text-amber-400",
-    emotional: "bg-red-400/15 text-red-400",
   };
 
   return (
@@ -1085,7 +1077,9 @@ export default function Home() {
                 className="bg-surface-raised border border-subtle rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3"
               >
                 <p className="text-xs text-gray-300">
-                  Last time: {lastGame.score} vs {lastGame.strategyName}.
+                  {lastGame.score !== null
+                    ? `Last time: ${lastGame.score} vs ${lastGame.strategyName}.`
+                    : `Last time vs ${lastGame.strategyName}: not enough evidence for an overall score.`}
                 </p>
                 {drillRec && drillRec.rule !== "default" && (
                   <button
@@ -1111,17 +1105,16 @@ export default function Home() {
               </figcaption>
               <div className="mt-2 flex items-center gap-3">
                 <div aria-hidden="true" className="shrink-0">
-                  <ScoreDial score={74} compact />
+                  <ScoreDial score={74} compact showLabel={false} />
                 </div>
                 <div className="min-w-0 space-y-1.5">
                   <p className="text-xs text-muted">
-                    Your opponent was playing{" "}
-                    <span className="font-display text-sm text-accent italic">Hardball</span>
+                    Positions and concessions: <span className="text-red-400">Weak</span>
                   </p>
                   <p className="text-xs text-gray-400 leading-snug">
                     <span className="font-mono text-[11px] text-muted mr-1">Turn 2</span>
-                    You named a number, then explained it for three sentences. That
-                    gave them room to push back.
+                    You said &ldquo;I could maybe do 150.&rdquo; Stronger: &ldquo;165, based
+                    on the offer I already have.&rdquo;
                   </p>
                 </div>
               </div>
@@ -1318,9 +1311,10 @@ export default function Home() {
                   meter tracks who has the upper hand after each exchange.
                 </p>
                 <p>
-                  When the negotiation ends, you get a score, turn-by-turn
-                  analysis, and a key takeaway. If you chose Random, the
-                  opponent&apos;s strategy is revealed.
+                  When the negotiation ends, you get a scorecard of six
+                  competencies with your own words as evidence, rewrites of
+                  your weakest lines, and turn-by-turn notes. If you chose
+                  Random, the opponent&apos;s strategy is revealed.
                 </p>
                 <p>
                   Your sessions are saved locally so you can track your progress
@@ -1624,15 +1618,38 @@ export default function Home() {
         {/* ── SCREEN 3: DEBRIEF ── */}
         {screen === "debrief" && debrief && (
           <div className="screen-enter px-4 py-6 space-y-8 pb-24">
-            {/* Capturable area */}
+            <p data-testid="debrief-ai-line" className="text-[11px] font-mono text-muted">
+              AI assessment. Not professional advice.
+            </p>
             <div className="space-y-8">
-              {/* Score dial, with the plan score beside it in prep-mode games */}
-              <div className="relative pt-4" data-testid="debrief-dial">
-                <ScoreDial score={debrief.overallScore} countUp onCountEnd={handleCountEnd} />
+              {/* 1. Competencies: level, why, and the player's own words as evidence */}
+              <section className="space-y-3" aria-labelledby="scorecard-heading">
+                <h2 id="scorecard-heading" className="text-xs font-mono text-muted tracking-wider uppercase">
+                  Scorecard
+                </h2>
+                <CompetencyStrip scorecard={debrief.scorecard} onJumpToTurn={jumpToTurn} />
+              </section>
+
+              {/* 2. What to change next time */}
+              <NextTime text={debrief.scorecard.nextTime} />
+
+              {/* 3. Rewrites: You said / Stronger */}
+              <Rewrites rewrites={debrief.scorecard.rewrites} onJumpToTurn={jumpToTurn} />
+
+              {/* 4. Client-conversation language flags (practice aid, unscored) */}
+              <ClientFlags flags={debrief.scorecard.languageFlags} onJumpToTurn={jumpToTurn} />
+
+              {/* 5. Overall score, secondary; the plan score beside it in prep-mode games */}
+              <div className="relative">
+                <OverallScore
+                  score={debrief.overallScore}
+                  observed={debrief.observed}
+                  difficultyLabel={DIFFICULTIES.find((d) => d.id === difficulty)?.label}
+                />
                 {debrief.planAdherence && (
                   <span
                     data-testid="plan-chip"
-                    className={`absolute top-4 right-0 text-[11px] font-mono px-2 py-1 rounded border ${
+                    className={`absolute top-0 right-0 text-[11px] font-mono px-2 py-1 rounded border ${
                       debrief.planAdherence.score >= 70
                         ? "border-emerald-400/30 text-emerald-400"
                         : debrief.planAdherence.score >= 40
@@ -1643,29 +1660,10 @@ export default function Home() {
                     Plan {debrief.planAdherence.score}
                   </span>
                 )}
-                <p className="text-[11px] font-mono text-muted text-center mt-2">
-                  AI assessment. Not professional advice.
-                </p>
               </div>
 
-              {/* Key takeaway (fades in first after the count) */}
-              <section
-                data-testid="key-takeaway"
-                className={`bg-surface-raised border border-accent/20 rounded-lg p-4 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}
-              >
-                <p className="text-xs font-mono text-accent tracking-wider uppercase mb-2">
-                  Key Takeaway
-                </p>
-                <p className="text-sm text-gray-200 leading-relaxed">
-                  {debrief.keyTakeaway}
-                </p>
-              </section>
-
-              {/* Strategy reveal, with the guess line (fades in after the takeaway) */}
-              <div
-                data-testid="strategy-reveal"
-                className={`text-center space-y-1 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 2 ? "opacity-100" : "opacity-0"}`}
-              >
+              {/* 6. The rest: who they were, turn by turn, delivery, plan */}
+              <div data-testid="strategy-reveal" className="text-center space-y-1">
                 {strategyChoice === "random" ? (
                   <>
                     <p className="text-xs font-mono text-muted tracking-wider uppercase">
@@ -1696,60 +1694,14 @@ export default function Home() {
                     </p>
                   </>
                 )}
-                <div className="flex justify-center mt-2 gap-2">
-                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${
-                    difficulty === "easy"
-                      ? "bg-emerald-400/15 text-emerald-400"
-                      : difficulty === "hard"
-                        ? "bg-red-400/15 text-red-400"
-                        : "bg-amber-400/15 text-amber-400"
-                  }`}>
-                    {DIFFICULTIES.find((d) => d.id === difficulty)?.label}
-                  </span>
-                  {curveball && (
+                {curveball && (
+                  <div className="flex justify-center mt-2 gap-2">
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-red-400/15 text-red-400">
                       Curveball: {curveball.label}
                     </span>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
-
-              {/* What worked / Missed: two columns from sm up */}
-              {((debrief.tacticsUsed && debrief.tacticsUsed.length > 0) ||
-                (debrief.missedOpportunities && debrief.missedOpportunities.length > 0)) && (
-                <div data-testid="worked-missed" className="grid grid-cols-1 sm:grid-cols-2 gap-8 sm:gap-6">
-                  {debrief.tacticsUsed && debrief.tacticsUsed.length > 0 && (
-                    <section data-testid="worked" className="space-y-3">
-                      <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                        What worked
-                      </h2>
-                      <div className="space-y-2">
-                        {debrief.tacticsUsed.map((tactic, i) => (
-                          <div key={i} className="flex items-start gap-2 text-sm text-gray-300">
-                            <span className="text-accent mt-0.5 shrink-0">·</span>
-                            <span>{tactic}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-                  {debrief.missedOpportunities && debrief.missedOpportunities.length > 0 && (
-                    <section data-testid="missed" className="space-y-3">
-                      <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                        Missed
-                      </h2>
-                      <div className="space-y-2">
-                        {debrief.missedOpportunities.map((opp, i) => (
-                          <div key={i} className="flex items-start gap-2 text-sm text-gray-400">
-                            <span className="text-subtle mt-0.5 shrink-0">·</span>
-                            <span>{opp}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-                </div>
-              )}
 
               {/* Turn by turn (rows expand to You / Them / momentum delta) */}
               <section className="space-y-3">
@@ -1772,47 +1724,6 @@ export default function Home() {
                 <ToneCard profile={toneProfileForDebrief} turns={TOTAL_TURNS} />
               </section>
 
-              {/* Language Flags */}
-              {debrief.languageFlags && debrief.languageFlags.length > 0 && (
-                <section className="space-y-3">
-                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                    Language Analysis
-                  </h2>
-                  <div className="space-y-2.5">
-                    {debrief.languageFlags.map((flag, i) => (
-                      <div
-                        key={i}
-                        className="bg-surface-raised border border-subtle rounded-lg px-3 py-2.5 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${flagBadgeColor[flag.type] || "bg-subtle/50 text-muted"}`}
-                          >
-                            {flag.label}
-                          </span>
-                          {flag.turnNumber >= 1 && flag.turnNumber <= turnDetails.length ? (
-                            <button
-                              type="button"
-                              onClick={() => jumpToTurn(flag.turnNumber)}
-                              aria-label={`Show turn ${flag.turnNumber}`}
-                              className="-my-3 -mr-2 min-h-[44px] min-w-[44px] px-2 shrink-0 text-[10px] font-mono text-muted hover:text-accent underline decoration-subtle underline-offset-4 transition-colors"
-                            >
-                              Turn {flag.turnNumber}
-                            </button>
-                          ) : (
-                            <span className="text-[10px] font-mono text-muted shrink-0">
-                              Turn {flag.turnNumber}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-sm text-gray-300 leading-relaxed">
-                          {flag.detail}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
               {/* Plan adherence detail */}
               {debrief.planAdherence && (
                 <section data-testid="plan-detail" className="space-y-4">
@@ -1864,45 +1775,49 @@ export default function Home() {
 
             </div>
 
-            {/* Share buttons */}
+            {/* Share buttons: only with an overall score (the image is built around the number) */}
             <section className="space-y-3">
-              <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                Share your result
-              </h2>
-              <button
-                onClick={handleShareCard}
-                disabled={isSharing}
-                className="w-full min-h-[44px] rounded-lg border border-accent/50 text-sm text-accent hover:bg-accent/10 transition-colors disabled:opacity-60"
-              >
-                {isSharing ? "Making the image..." : "Share result"}
-              </button>
-              {shareError && (
-                <p role="alert" data-testid="share-error" className="text-xs text-red-400">
-                  Couldn&apos;t make the image. Try again.
-                </p>
+              {debrief.overallScore !== null && (
+                <>
+                <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                  Share your result
+                </h2>
+                <button
+                  onClick={handleShareCard}
+                  disabled={isSharing}
+                  className="w-full min-h-[44px] rounded-lg border border-accent/50 text-sm text-accent hover:bg-accent/10 transition-colors disabled:opacity-60"
+                >
+                  {isSharing ? "Making the image..." : "Share result"}
+                </button>
+                {shareError && (
+                  <p role="alert" data-testid="share-error" className="text-xs text-red-400">
+                    Couldn&apos;t make the image. Try again.
+                  </p>
+                )}
+                {/* Secondary text links from sm up; on phones the share sheet covers these */}
+                <div className="hidden sm:flex items-center gap-1 text-xs font-mono text-muted">
+                  <span className="mr-1">Or post:</span>
+                  <button
+                    onClick={() => handleShare("x")}
+                    className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+                  >
+                    X
+                  </button>
+                  <button
+                    onClick={() => handleShare("linkedin")}
+                    className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+                  >
+                    LinkedIn
+                  </button>
+                  <button
+                    onClick={() => handleShare("copy")}
+                    className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+                  >
+                    {copied ? "Copied" : "Copy text"}
+                  </button>
+                </div>
+                </>
               )}
-              {/* Secondary text links from sm up; on phones the share sheet covers these */}
-              <div className="hidden sm:flex items-center gap-1 text-xs font-mono text-muted">
-                <span className="mr-1">Or post:</span>
-                <button
-                  onClick={() => handleShare("x")}
-                  className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
-                >
-                  X
-                </button>
-                <button
-                  onClick={() => handleShare("linkedin")}
-                  className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
-                >
-                  LinkedIn
-                </button>
-                <button
-                  onClick={() => handleShare("copy")}
-                  className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
-                >
-                  {copied ? "Copied" : "Copy text"}
-                </button>
-              </div>
               {showToast && (
                 <p data-testid="session-saved" className="text-[11px] font-mono text-muted">
                   Session saved to history.

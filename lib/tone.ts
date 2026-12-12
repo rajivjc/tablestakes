@@ -15,14 +15,21 @@
  *   start at BASELINE 60
  *   + 8 per concrete anchor        (max +24)   numbers with currency, %, k/m, units; dates
  *   + 7 per direct ask             (max +21)   "I need", "my number is", imperatives
- *   − 5 per hedge                  (max −30)   "I think", "maybe", "just", …
+ *   − 5 per hedge                  (max −30)   "I think", "maybe", "just", … (not counted inside
+ *                                               a question or a reflection, see below)
  *   − 8 per apology                (max −16)   "sorry", "apologies", "I'm afraid"
  *   − 8 per permission request     (max −16)   "would it be possible", …
  *   − 10 per self-undercut         (max −20)   "I know this is a lot", …
- *   − 5 if more than half the sentences are questions
  *   − 5 if under 4 words (too terse to carry an ask) or over 120 words (rambling)
  *   clamped to 0–100 and rounded. A blank message scores null.
  * Overall confidence is the mean of the non-null per-message scores, rounded.
+ *
+ * Questions and reflections are not hedges. Asking ("Could you walk me through the budget?")
+ * and reflecting back what the other side said ("It sounds like timing matters more than
+ * price") are good client behaviour, so hedge words inside a sentence that ends in "?" or
+ * opens with a reflection (REFLECTION_OPENERS) are not counted, and a message made mostly of
+ * questions is not penalised. A question that names a number or date ("Maybe around $150k?")
+ * is a tentative offer, not a question about the other side, so its hedges still count.
  */
 
 export interface SignalCount {
@@ -72,7 +79,6 @@ export const TONE_WEIGHTS = {
   apology: { each: -8, max: -16 },
   permission: { each: -8, max: -16 },
   undercut: { each: -10, max: -20 },
-  mostlyQuestions: -5,
   length: -5,
 } as const;
 
@@ -98,6 +104,13 @@ const DIRECT_PHRASES = [
   "i need", "i want", "my number is", "i'm asking for", "i am asking for", "i expect", "i require",
   "i won't go below", "i will not go below", "my floor is", "my walk-away is",
 ];
+/** A sentence that opens with one of these reflects the other side's words back: not a hedge. */
+const REFLECTION_OPENERS = [
+  "it sounds like", "sounds like", "it sounds as if", "it seems like", "it seems that", "so what i'm hearing",
+  "what i'm hearing", "what i hear", "if i understand", "if i'm understanding", "if i heard you", "i hear you",
+  "i hear that", "you're saying", "you are saying", "you said", "i think you're saying", "i think what you're saying",
+  "i think you are saying", "so you're saying", "let me check i understand", "to make sure i understand",
+];
 /** A sentence that starts with one of these verbs counts as an imperative ask. */
 const IMPERATIVE_VERBS = [
   "give", "send", "agree", "confirm", "commit", "sign", "match", "pay", "put", "make", "offer", "move",
@@ -121,6 +134,7 @@ const APOLOGY_RE = phraseRegex(APOLOGIES);
 const PERMISSION_RE = phraseRegex(PERMISSION);
 const UNDERCUT_RE = phraseRegex(UNDERCUT);
 const DIRECT_RE = phraseRegex(DIRECT_PHRASES);
+const REFLECTION_RE = new RegExp(`^(?:so,?\\s+|and\\s+|ok(?:ay)?,?\\s+)?(?:${REFLECTION_OPENERS.map(escape).join("|")})(?![\\w'])`, "i");
 const IMPERATIVE_RE = new RegExp(`^(?:${IMPERATIVE_VERBS.map(escape).join("|")})(?![\\w'])`, "i");
 
 const MONTHS =
@@ -196,7 +210,6 @@ export function scoreSignals(s: ToneSignals): number {
   score += bounded(s.apologies.count, TONE_WEIGHTS.apology);
   score += bounded(s.permission.count, TONE_WEIGHTS.permission);
   score += bounded(s.undercut.count, TONE_WEIGHTS.undercut);
-  if (s.sentences > 0 && s.questionRatio > 0.5) score += TONE_WEIGHTS.mostlyQuestions;
   if (s.words < TERSE_WORDS || s.words > RAMBLING_WORDS) score += TONE_WEIGHTS.length;
   return Math.round(Math.max(0, Math.min(100, score)));
 }
@@ -212,8 +225,13 @@ export function messageSignals(message: unknown): ToneSignals {
     .map((s) => (s.match(IMPERATIVE_RE)?.[0] ?? "").toLowerCase());
   const direct = collect(DIRECT_RE, text);
   const questions = sentences.filter((s) => s.endsWith("?")).length;
+  // Hedge words count only in statements and offers: not in questions, not in reflections. A
+  // question that names a number ("maybe around $150k?") is an offer, so its hedges still count.
+  const statements = sentences
+    .filter((s) => !(s.endsWith("?") && !s.match(ANCHOR_RE)) && !REFLECTION_RE.test(s.replace(/^[^a-z]+/i, "")))
+    .join("\n");
   return {
-    hedges: collect(HEDGE_RE, text),
+    hedges: collect(HEDGE_RE, statements),
     apologies: collect(APOLOGY_RE, text),
     permission: collect(PERMISSION_RE, text),
     undercut: collect(UNDERCUT_RE, text),

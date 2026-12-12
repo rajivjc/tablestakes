@@ -8,8 +8,15 @@
  * Not part of `npm test` (vitest only picks up tests/**\/*.test.ts and excludes tests/eval).
  *
  * The request is built exactly as app/api/negotiate/route.ts builds it: same prompt builder,
- * same server-side strategy/difficulty lookup, same transcript formatting, same model and
- * max_tokens (shared constants in lib/server/model.ts), same text extraction, parser and score clamp.
+ * same server-side strategy lookup, same request body (model, max_tokens, temperature 0 from
+ * lib/server/debrief.ts debriefRequestBody), same text extraction, and the same parser and
+ * quote verification (parseDebriefResponse), with the overall score computed from the levels.
+ *
+ * Reports, per the rubric v1 scorecard: per-competency modal-level agreement across runs, the
+ * spread (SD) of the derived overall score, Spearman rho against the labelled order, weak-over-
+ * strong inversions, the verbatim-quote rate, parse failures, and minimal pairs (the same
+ * transcript with one user line improved or broken: did the targeted competency move the
+ * right way?).
  *
  * Env:
  *   EVAL_RUNS          runs per fixture (default 20)
@@ -26,21 +33,33 @@ import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { buildDebriefPrompt } from "@/lib/prompts";
 import { parseDebriefResponse } from "@/lib/parseResponse";
+import { COMPETENCY_IDS, isCompetencyId, type CompetencyId } from "@/lib/rubric";
 import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
-import { MODEL_ID, MAX_TOKENS } from "@/lib/server/model";
+import { DEBRIEF_TEMPERATURE, MODEL_ID, MAX_TOKENS } from "@/lib/server/model";
 import { readModelText } from "@/lib/server/modelText";
 import {
+  debriefRequestBody,
   formatDebriefTranscript,
-  buildDebriefUserMessage,
+  userMessagesOf,
   type DebriefTranscriptMessage,
 } from "@/lib/server/debrief";
 
 // ---------- types ----------
 
 type Tier = "strong" | "mediocre" | "weak";
+
+interface PairSpec {
+  /** id of the fixture this one varies */
+  base: string;
+  competency: CompetencyId;
+  /** the changed line should move the competency this way */
+  direction: "better" | "worse";
+  /** the one user turn that differs from the base */
+  turn: number;
+}
 
 interface Fixture {
   id: string;
@@ -49,15 +68,18 @@ interface Fixture {
   scenarioId: string;
   strategyId: string;
   difficulty: string;
-  expectedRank: number;
+  /** Ranked fixtures only (1 = best, unique). Minimal-pair variants have none. */
+  expectedRank?: number;
   rationale: string;
+  pair?: PairSpec;
   messages: DebriefTranscriptMessage[];
 }
 
 interface PreparedRequest {
   fixture: Fixture;
   system: string;
-  user: string;
+  conversationText: string;
+  userMessages: string[];
 }
 
 interface CallResult {
@@ -73,7 +95,16 @@ interface DebriefClient {
 interface RunRecord {
   fixtureId: string;
   run: number;
-  score: number | null; // null = parse failure or call error
+  /** false = parse failure or call error */
+  parsed: boolean;
+  /** derived overall score; null when unparsed or fewer than 2 competencies observed */
+  overall: number | null;
+  /** level per competency after verification; empty when unparsed */
+  levels: Partial<Record<CompetencyId, number>>;
+  quotes: number;
+  verifiedQuotes: number;
+  rewrites: number;
+  verifiedRewrites: number;
   parseFailure: boolean;
   callError: string | null;
   inputTokens: number;
@@ -131,7 +162,13 @@ function loadFixtures(): Fixture[] {
     const f = JSON.parse(readFileSync(join(FIXTURE_DIR, file), "utf8")) as Fixture;
     const where = `fixture ${file}`;
     if (!["strong", "mediocre", "weak"].includes(f.tier)) fail(`${where}: bad tier`);
-    if (!Number.isInteger(f.expectedRank)) fail(`${where}: expectedRank must be an integer`);
+    if (f.pair) {
+      if (f.expectedRank !== undefined) fail(`${where}: a minimal pair has no expectedRank`);
+      if (!isCompetencyId(f.pair.competency)) fail(`${where}: unknown pair competency`);
+      if (!["better", "worse"].includes(f.pair.direction)) fail(`${where}: pair direction must be better or worse`);
+    } else if (!Number.isInteger(f.expectedRank)) {
+      fail(`${where}: expectedRank must be an integer`);
+    }
     if (typeof f.rationale !== "string" || !f.rationale.trim()) fail(`${where}: missing rationale`);
     if (!Array.isArray(f.messages) || f.messages.length !== 12) fail(`${where}: needs 12 messages`);
     f.messages.forEach((m, i) => {
@@ -142,8 +179,18 @@ function loadFixtures(): Fixture[] {
     });
     return f;
   });
-  const ranks = new Set(fixtures.map((f) => f.expectedRank));
-  if (ranks.size !== fixtures.length) fail("expectedRank values must be unique");
+  const ranked = fixtures.filter((f) => !f.pair);
+  const ranks = new Set(ranked.map((f) => f.expectedRank));
+  if (ranks.size !== ranked.length) fail("expectedRank values must be unique");
+  // A minimal pair differs from its base in exactly one message: the stated user turn
+  for (const f of fixtures.filter((x) => x.pair)) {
+    const base = fixtures.find((x) => x.id === f.pair!.base && !x.pair);
+    if (!base) fail(`fixture ${f.id}: pair base ${f.pair!.base} not found`);
+    const diff = f.messages.map((m, i) => (m.content !== base.messages[i].content ? i : -1)).filter((i) => i >= 0);
+    if (diff.length !== 1 || diff[0] !== (f.pair!.turn - 1) * 2) {
+      fail(`fixture ${f.id}: must differ from ${base.id} in user turn ${f.pair!.turn} only`);
+    }
+  }
   return fixtures;
 }
 
@@ -153,19 +200,15 @@ function prepare(fixture: Fixture): PreparedRequest {
   if (!scenario) fail(`fixture ${fixture.id}: unknown scenarioId ${fixture.scenarioId}`);
   const strategy = getServerStrategyById(fixture.strategyId);
   if (!strategy) fail(`fixture ${fixture.id}: unknown strategyId ${fixture.strategyId}`);
-  const difficulty =
-    getServerDifficultyById(fixture.difficulty) ?? getServerDifficultyById("medium")!;
-  const system = buildDebriefPrompt(
-    scenario.briefing,
-    strategy.label,
-    strategy.description,
-    false,
-    difficulty.label,
-    undefined,
-    undefined
-  );
-  const user = buildDebriefUserMessage(formatDebriefTranscript(fixture.messages));
-  return { fixture, system, user };
+  // Difficulty is checked as the route checks the token's, but it is not in the grader's prompt
+  if (!getServerDifficultyById(fixture.difficulty)) fail(`fixture ${fixture.id}: unknown difficulty`);
+  const system = buildDebriefPrompt(scenario.briefing, strategy.label, strategy.description, false, undefined, undefined);
+  return {
+    fixture,
+    system,
+    conversationText: formatDebriefTranscript(fixture.messages),
+    userMessages: userMessagesOf(fixture.messages),
+  };
 }
 
 // ---------- clients ----------
@@ -179,12 +222,7 @@ function realClient(): DebriefClient {
   const client = new Anthropic();
   return {
     async create(req) {
-      const res = await client.messages.create({
-        model: MODEL_ID,
-        max_tokens: MAX_TOKENS.debrief,
-        system: req.system,
-        messages: [{ role: "user", content: req.user }],
-      });
+      const res = await client.messages.create(debriefRequestBody(req.system, req.conversationText));
       // Same extraction as the route: first text block; a truncated reply reads as "".
       return {
         text: readModelText(res).text,
@@ -217,28 +255,38 @@ function hash(text: string): number {
 }
 
 /**
- * Stub client: seeded pseudo-random debrief JSON. Scores drift with expectedRank plus noise,
- * and about 1 in 25 replies is malformed, so every part of the report is exercised. The
- * numbers say nothing about the real grader.
+ * Stub client: seeded pseudo-random scorecard JSON. Levels drift with the fixture's tier, a
+ * minimal pair moves its competency one level the labelled way, about 1 in 10 quotes is
+ * paraphrased (so verification drops it), and about 1 in 25 replies is malformed, so every part
+ * of the report is exercised. The numbers say nothing about the real grader.
  */
-function mockClient(fixtureCount: number): DebriefClient {
+function mockClient(): DebriefClient {
+  const centre: Record<Tier, number> = { strong: 2.6, mediocre: 1.8, weak: 1.1 };
   return {
     async create(req, runIndex) {
-      const rand = prng(SEED ^ hash(`${req.fixture.id}#${runIndex}`));
-      const inputTokens = estimateTokens(req.system) + estimateTokens(req.user);
+      const rand = prng(SEED ^ hash(`${req.fixture.pair?.base ?? req.fixture.id}#${runIndex}`));
+      const inputTokens = estimateTokens(req.system) + estimateTokens(req.conversationText);
       if (rand() < 0.04) {
         return { text: "Sorry, here is my analysis: {not valid json", inputTokens, outputTokens: 12 };
       }
-      const centre = 90 - ((req.fixture.expectedRank - 1) / Math.max(1, fixtureCount - 1)) * 65;
-      const noise = (rand() + rand() + rand() - 1.5) * 24;
-      const overallScore = Math.round(centre + noise);
+      const competencies = COMPETENCY_IDS.map((id, i) => {
+        let level = Math.round(centre[req.fixture.tier] + (rand() - 0.5) * 1.2);
+        if (rand() < 0.15) level = 0;
+        const pair = req.fixture.pair;
+        if (pair && pair.competency === id) level += pair.direction === "better" ? 1 : -1;
+        level = Math.max(0, Math.min(3, level));
+        const turn = (i % req.userMessages.length) + 1;
+        const words = req.userMessages[turn - 1].split(" ");
+        const quote = rand() < 0.1 ? "a paraphrase of what they said" : words.slice(0, Math.min(8, words.length)).join(" ");
+        return { id, level, evidence: level ? [{ turn, quote }] : [], why: "Mock rating." };
+      });
+      const first = req.userMessages[0].split(" ").slice(0, 6).join(" ");
       const body = {
-        overallScore,
-        annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: mock annotation.`),
-        keyTakeaway: "Mock takeaway.",
-        tacticsUsed: ["mock tactic"],
-        missedOpportunities: ["mock missed opportunity"],
+        competencies,
+        rewrites: [{ turn: 1, original: first, better: "A mock stronger line.", competency: "positions" }],
+        nextTime: "Mock next step.",
         languageFlags: [],
+        annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: mock annotation.`),
       };
       const text = rand() < 0.3 ? "```json\n" + JSON.stringify(body) + "\n```" : JSON.stringify(body);
       return { text, inputTokens, outputTokens: estimateTokens(text) };
@@ -257,6 +305,16 @@ function stdev(xs: number[]): number {
   if (xs.length < 2) return 0;
   const m = mean(xs);
   return Math.sqrt(xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1));
+}
+
+/** Share of values equal to the most common value (1 = every run agrees). */
+function modalShare(xs: number[]): { mode: number; share: number } | null {
+  if (xs.length === 0) return null;
+  const counts = new Map<number, number>();
+  for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1);
+  let mode = xs[0];
+  for (const [v, c] of counts) if (c > (counts.get(mode) ?? 0) || (c === counts.get(mode) && v < mode)) mode = v;
+  return { mode, share: (counts.get(mode) as number) / xs.length };
 }
 
 /** Ranks with ties averaged (1 = smallest). */
@@ -340,20 +398,25 @@ async function main() {
   const prepared = fixtures.map(prepare);
   const totalCalls = prepared.length * RUNS;
   const inputPerRound = prepared.reduce(
-    (a, p) => a + estimateTokens(p.system) + estimateTokens(p.user),
+    (a, p) => a + estimateTokens(p.system) + estimateTokens(p.conversationText),
     0
   );
   const estInput = inputPerRound * RUNS;
+  const estOutputTypical = 1_000 * totalCalls;
   const estOutputMax = MAX_TOKENS.debrief * totalCalls;
+  const estCostTypical = (estInput * PRICE_IN + estOutputTypical * PRICE_OUT) / 1_000_000;
   const estCostMax = (estInput * PRICE_IN + estOutputMax * PRICE_OUT) / 1_000_000;
+  const pairCount = fixtures.filter((f) => f.pair).length;
 
   console.log(`Debrief grader eval — ${MOCK ? "MOCK (stub client, no API calls)" : "LIVE"}`);
-  console.log(`  model ${MODEL_ID}, max_tokens ${MAX_TOKENS.debrief}`);
-  console.log(`  ${prepared.length} fixtures x ${RUNS} runs = ${totalCalls} calls, concurrency ${CONCURRENCY}`);
-  console.log(`  estimated input tokens  ~${estInput.toLocaleString("en-US")} (chars/4)`);
-  console.log(`  output tokens, upper bound ${estOutputMax.toLocaleString("en-US")} (max_tokens x calls)`);
+  console.log(`  model ${MODEL_ID}, max_tokens ${MAX_TOKENS.debrief}, temperature ${DEBRIEF_TEMPERATURE}`);
   console.log(
-    `  estimated cost, upper bound ~$${estCostMax.toFixed(2)} at $${PRICE_IN}/$${PRICE_OUT} per MTok in/out` +
+    `  ${prepared.length} fixtures (${prepared.length - pairCount} ranked, ${pairCount} minimal pairs) x ${RUNS} runs = ${totalCalls} calls, concurrency ${CONCURRENCY}`
+  );
+  console.log(`  estimated input tokens  ~${estInput.toLocaleString("en-US")} (chars/4)`);
+  console.log(`  output tokens: ~${estOutputTypical.toLocaleString("en-US")} typical (1,000 a call), ${estOutputMax.toLocaleString("en-US")} upper bound (max_tokens x calls)`);
+  console.log(
+    `  estimated cost ~$${estCostTypical.toFixed(2)} typical, ~$${estCostMax.toFixed(2)} upper bound, at $${PRICE_IN}/$${PRICE_OUT} per MTok in/out` +
       (MOCK ? " (mock run spends nothing)" : "")
   );
 
@@ -362,19 +425,25 @@ async function main() {
     return;
   }
 
-  const client = MOCK ? mockClient(prepared.length) : realClient();
+  const client = MOCK ? mockClient() : realClient();
   const startedAt = new Date();
 
   const tasks = prepared.flatMap((p) =>
     Array.from({ length: RUNS }, (_, run) => async (): Promise<RunRecord> => {
       try {
         const res = await client.create(p, run);
-        const parsed = parseDebriefResponse(res.text);
+        // Same parser and quote verification as the route; the overall comes from the levels.
+        const parsed = parseDebriefResponse(res.text, p.userMessages);
         return {
           fixtureId: p.fixture.id,
           run,
-          // Same clamp as the route.
-          score: parsed ? Math.max(0, Math.min(100, parsed.overallScore)) : null,
+          parsed: !!parsed,
+          overall: parsed ? parsed.overall.score : null,
+          levels: parsed ? Object.fromEntries(parsed.scorecard.competencies.map((c) => [c.id, c.level])) : {},
+          quotes: parsed ? parsed.stats.quotes : 0,
+          verifiedQuotes: parsed ? parsed.stats.verifiedQuotes : 0,
+          rewrites: parsed ? parsed.stats.rewrites : 0,
+          verifiedRewrites: parsed ? parsed.stats.verifiedRewrites : 0,
           parseFailure: !parsed,
           callError: null,
           inputTokens: res.inputTokens,
@@ -385,7 +454,13 @@ async function main() {
         return {
           fixtureId: p.fixture.id,
           run,
-          score: null,
+          parsed: false,
+          overall: null,
+          levels: {},
+          quotes: 0,
+          verifiedQuotes: 0,
+          rewrites: 0,
+          verifiedRewrites: 0,
           parseFailure: false,
           callError: message.slice(0, 200),
           inputTokens: 0,
@@ -400,36 +475,59 @@ async function main() {
   // Per-fixture summary
   const perFixture = fixtures.map((f) => {
     const rs = records.filter((r) => r.fixtureId === f.id);
-    const scores = rs.filter((r) => r.score !== null).map((r) => r.score as number);
+    const parsedRuns = rs.filter((r) => r.parsed);
+    const scores = parsedRuns.filter((r) => r.overall !== null).map((r) => r.overall as number);
+    const competencies = Object.fromEntries(
+      COMPETENCY_IDS.map((id) => {
+        const levels = parsedRuns.map((r) => r.levels[id] ?? 0);
+        const modal = modalShare(levels);
+        return [id, { mean: levels.length ? mean(levels) : null, mode: modal?.mode ?? null, agreement: modal?.share ?? null }];
+      })
+    ) as Record<CompetencyId, { mean: number | null; mode: number | null; agreement: number | null }>;
     return {
       id: f.id,
       tier: f.tier,
       scenarioId: f.scenarioId,
       strategyId: f.strategyId,
       difficulty: f.difficulty,
-      expectedRank: f.expectedRank,
+      expectedRank: f.expectedRank ?? null,
+      pair: f.pair ?? null,
       runs: rs.length,
+      parsedRuns: parsedRuns.length,
       scored: scores.length,
+      noOverall: parsedRuns.length - scores.length,
       parseFailures: rs.filter((r) => r.parseFailure).length,
       callErrors: rs.filter((r) => r.callError !== null).length,
       mean: scores.length ? mean(scores) : null,
       stdev: scores.length ? stdev(scores) : null,
       min: scores.length ? Math.min(...scores) : null,
       max: scores.length ? Math.max(...scores) : null,
+      competencies,
       scores,
     };
   });
 
-  // Spearman: expected order (rank 1 = best, so negate) vs mean score. +1 = perfect agreement.
-  const ranked = perFixture.filter((f) => f.mean !== null);
+  // Per-competency modal-level agreement: mean over fixtures of the share of runs at the modal level
+  const agreement = Object.fromEntries(
+    COMPETENCY_IDS.map((id) => {
+      const shares = perFixture.map((f) => f.competencies[id].agreement).filter((x): x is number => x !== null);
+      return [id, shares.length ? mean(shares) : null];
+    })
+  ) as Record<CompetencyId, number | null>;
+  const sds = perFixture.map((f) => f.stdev).filter((x): x is number => x !== null);
+  const meanSd = sds.length ? mean(sds) : null;
+  const maxSd = sds.length ? Math.max(...sds) : null;
+
+  // Spearman: expected order (rank 1 = best, so negate) vs mean overall, ranked fixtures only
+  const ranked = perFixture.filter((f) => f.pair === null && f.mean !== null);
   const rho = spearman(
-    ranked.map((f) => -f.expectedRank),
+    ranked.map((f) => -(f.expectedRank as number)),
     ranked.map((f) => f.mean as number)
   );
 
-  // Inversions: every (weak run, strong run) pair; share where the weak one scored higher.
-  const weakScores = perFixture.filter((f) => f.tier === "weak").flatMap((f) => f.scores);
-  const strongScores = perFixture.filter((f) => f.tier === "strong").flatMap((f) => f.scores);
+  // Inversions: every (weak run, strong run) pair of ranked fixtures; share where the weak one scored higher.
+  const weakScores = perFixture.filter((f) => f.pair === null && f.tier === "weak").flatMap((f) => f.scores);
+  const strongScores = perFixture.filter((f) => f.pair === null && f.tier === "strong").flatMap((f) => f.scores);
   let inversions = 0;
   let ties = 0;
   for (const w of weakScores) {
@@ -438,7 +536,37 @@ async function main() {
       else if (w === s) ties++;
     }
   }
-  const pairCount = weakScores.length * strongScores.length;
+  const inversionPairs = weakScores.length * strongScores.length;
+
+  // Minimal pairs: did the targeted competency's mean level move the labelled way (strictly)?
+  const pairs = perFixture
+    .filter((f) => f.pair !== null)
+    .map((f) => {
+      const pair = f.pair as PairSpec;
+      const base = perFixture.find((b) => b.id === pair.base)!;
+      const before = base.competencies[pair.competency].mean;
+      const after = f.competencies[pair.competency].mean;
+      const moved = before === null || after === null ? null : after - before;
+      const correct = moved === null ? null : pair.direction === "better" ? moved > 0 : moved < 0;
+      return {
+        id: f.id,
+        base: base.id,
+        competency: pair.competency,
+        direction: pair.direction,
+        levelBefore: before,
+        levelAfter: after,
+        overallBefore: base.mean,
+        overallAfter: f.mean,
+        correct,
+      };
+    });
+  const judged = pairs.filter((p) => p.correct !== null);
+  const pairAccuracy = judged.length ? judged.filter((p) => p.correct).length / judged.length : null;
+
+  const totalQuotes = records.reduce((a, r) => a + r.quotes, 0);
+  const totalVerified = records.reduce((a, r) => a + r.verifiedQuotes, 0);
+  const totalRewrites = records.reduce((a, r) => a + r.rewrites, 0);
+  const totalVerifiedRewrites = records.reduce((a, r) => a + r.verifiedRewrites, 0);
 
   const attempted = records.filter((r) => r.callError === null).length;
   const parseFailures = records.filter((r) => r.parseFailure).length;
@@ -454,6 +582,8 @@ async function main() {
     finishedAt: new Date().toISOString(),
     model: MODEL_ID,
     maxTokens: MAX_TOKENS.debrief,
+    temperature: DEBRIEF_TEMPERATURE,
+    rubricVersion: 1,
     runsPerFixture: RUNS,
     concurrency: CONCURRENCY,
     seed: MOCK ? SEED : undefined,
@@ -462,17 +592,26 @@ async function main() {
       callErrors,
       parseFailures,
       parseFailureRate: attempted ? parseFailures / attempted : null,
+      quotes: totalQuotes,
+      verifiedQuotes: totalVerified,
+      verbatimQuoteRate: totalQuotes ? totalVerified / totalQuotes : null,
+      rewrites: totalRewrites,
+      verifiedRewrites: totalVerifiedRewrites,
+      verbatimRewriteRate: totalRewrites ? totalVerifiedRewrites / totalRewrites : null,
       inputTokens: usage.input,
       outputTokens: usage.output,
       tokenCountsAreEstimates: MOCK,
     },
+    modalLevelAgreement: agreement,
+    overallScoreSd: { mean: meanSd, max: maxSd },
     spearmanVsExpectedRank: rho,
     weakOverStrong: {
-      pairs: pairCount,
+      pairs: inversionPairs,
       inversions,
       ties,
-      inversionRate: pairCount ? inversions / pairCount : null,
+      inversionRate: inversionPairs ? inversions / inversionPairs : null,
     },
+    minimalPairs: { judged: judged.length, accuracy: pairAccuracy, pairs },
     fixtures: perFixture,
     callErrorSamples: records.filter((r) => r.callError).slice(0, 5).map((r) => ({
       fixtureId: r.fixtureId,
@@ -485,23 +624,45 @@ async function main() {
   md.push(`# Debrief grader eval — ${summary.startedAt.slice(0, 10)}${MOCK ? " (MOCK)" : ""}`);
   md.push("");
   if (MOCK) {
-    md.push("> Mock run: scores come from a seeded stub, not the model. These figures test the pipeline only.");
+    md.push("> Mock run: ratings come from a seeded stub, not the model. These figures test the pipeline only.");
     md.push("");
   }
-  md.push(`Model \`${MODEL_ID}\`, max_tokens ${MAX_TOKENS.debrief}, ${RUNS} runs per fixture, concurrency ${CONCURRENCY}. Fixtures are synthetic.`);
+  md.push(
+    `Model \`${MODEL_ID}\`, max_tokens ${MAX_TOKENS.debrief}, temperature ${DEBRIEF_TEMPERATURE}, rubric v1, ${RUNS} runs per fixture, concurrency ${CONCURRENCY}. Fixtures are synthetic.`
+  );
   md.push("");
-  md.push("| Rank | Fixture | Tier | Scenario | Strategy | Difficulty | Mean | Stdev | Min | Max | Scored | Parse fail | Call err |");
-  md.push("|---:|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|");
+  md.push("| Rank | Fixture | Tier | Mean overall | SD | Min | Max | Scored | No overall | Parse fail | Call err | " + COMPETENCY_IDS.map((id) => `${id} (mode, agree)`).join(" | ") + " |");
+  md.push("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|" + COMPETENCY_IDS.map(() => "---").join("|") + "|");
   for (const f of perFixture) {
+    const comp = COMPETENCY_IDS.map((id) => {
+      const c = f.competencies[id];
+      return c.mode === null ? "n/a" : `${c.mode}, ${pct(c.agreement)}`;
+    }).join(" | ");
     md.push(
-      `| ${f.expectedRank} | ${f.id} | ${f.tier} | ${f.scenarioId} | ${f.strategyId} | ${f.difficulty} | ${fmt(f.mean)} | ${fmt(f.stdev)} | ${fmt(f.min, 0)} | ${fmt(f.max, 0)} | ${f.scored}/${f.runs} | ${f.parseFailures} | ${f.callErrors} |`
+      `| ${f.expectedRank ?? "pair"} | ${f.id} | ${f.tier} | ${fmt(f.mean)} | ${fmt(f.stdev)} | ${fmt(f.min, 0)} | ${fmt(f.max, 0)} | ${f.scored}/${f.runs} | ${f.noOverall} | ${f.parseFailures} | ${f.callErrors} | ${comp} |`
+    );
+  }
+  md.push("");
+  md.push("## Minimal pairs");
+  md.push("");
+  md.push("| Variant | Base | Competency | Expected | Level before → after | Overall before → after | Moved the right way |");
+  md.push("|---|---|---|---|---|---|---|");
+  for (const p of pairs) {
+    md.push(
+      `| ${p.id} | ${p.base} | ${p.competency} | ${p.direction} | ${fmt(p.levelBefore, 2)} → ${fmt(p.levelAfter, 2)} | ${fmt(p.overallBefore)} → ${fmt(p.overallAfter)} | ${p.correct === null ? "n/a" : p.correct ? "yes" : "no"} |`
     );
   }
   md.push("");
   md.push("## Summary");
   md.push("");
-  md.push(`- **Spearman rho (mean score vs expected order):** ${fmt(rho, 3)} — +1 means the grader orders fixtures exactly as labelled.`);
-  md.push(`- **Weak-over-strong inversions:** ${pct(summary.weakOverStrong.inversionRate)} of ${pairCount.toLocaleString("en-US")} (weak run, strong run) pairs; ties ${ties}.`);
+  md.push(
+    `- **Modal-level agreement per competency** (share of runs at each fixture's most common level, averaged over fixtures): ${COMPETENCY_IDS.map((id) => `${id} ${pct(agreement[id])}`).join(", ")}.`
+  );
+  md.push(`- **SD of the derived overall score:** mean ${fmt(meanSd)}, max ${fmt(maxSd)} points across fixtures.`);
+  md.push(`- **Spearman rho (mean overall vs expected order, ranked fixtures):** ${fmt(rho, 3)} — +1 means the grader orders fixtures exactly as labelled.`);
+  md.push(`- **Weak-over-strong inversions:** ${pct(summary.weakOverStrong.inversionRate)} of ${inversionPairs.toLocaleString("en-US")} (weak run, strong run) pairs; ties ${ties}.`);
+  md.push(`- **Minimal pairs moved the right way:** ${pct(pairAccuracy)} (${judged.filter((p) => p.correct).length} of ${judged.length}).`);
+  md.push(`- **Verbatim quote rate:** ${pct(summary.totals.verbatimQuoteRate)} (${totalVerified} of ${totalQuotes} quotes); rewrites kept ${pct(summary.totals.verbatimRewriteRate)}.`);
   md.push(`- **Parse-failure rate:** ${pct(summary.totals.parseFailureRate)} (${parseFailures} of ${attempted} completed calls).`);
   md.push(`- **Call errors:** ${callErrors} of ${records.length}.`);
   md.push(`- **Tokens${MOCK ? " (estimated)" : ""}:** ${usage.input.toLocaleString("en-US")} input, ${usage.output.toLocaleString("en-US")} output.`);

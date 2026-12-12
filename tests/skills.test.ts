@@ -8,6 +8,26 @@ import {
   type SkillProfile,
 } from "@/lib/skills";
 import type { DrillResult, SessionResult } from "@/lib/storage";
+import { COMPETENCY_IDS, type CompetencyId } from "@/lib/rubric";
+
+/** A scorecard session with the given levels; legacy prose that would match every keyword. */
+function scSession(levels: Partial<Record<CompetencyId, 0 | 1 | 2 | 3>>): SessionResult {
+  const base = session(["anchor", "counter", "walk away", "reframe"], ["anchor", "counter", "walk away", "reframe"]);
+  return {
+    ...base,
+    schemaVersion: 2,
+    scorecard: {
+      rubricVersion: 1,
+      competencies: COMPETENCY_IDS.map((id) => {
+        const level = levels[id] ?? 0;
+        return { id, level, evidence: level ? [{ turn: 1, quote: "x" }] : [], why: "" };
+      }),
+      rewrites: [],
+      nextTime: "",
+      languageFlags: [],
+    },
+  };
+}
 
 let n = 0;
 
@@ -190,5 +210,34 @@ describe("hasSkillEvidence", () => {
     [2, 4, true],
   ])("%i sessions, %i drills → %s", (s, d, expected) => {
     expect(hasSkillEvidence(s, d)).toBe(expected);
+  });
+});
+
+describe("skillProfile: scorecard sessions", () => {
+  const axis = (p: SkillProfile, type: string) => p.find((a) => a.type === type)!;
+
+  it("reads competency levels instead of prose: value → reframing, objections → countering, positions → anchoring", () => {
+    const p = skillProfile([scSession({ value: 3, objections: 1, positions: 2 })], []);
+    expect(axis(p, "reframing")).toMatchObject({ score: 100, n: 1, source: "debriefs" });
+    expect(axis(p, "countering")).toMatchObject({ score: 33, n: 1, source: "debriefs" });
+    expect(axis(p, "anchoring")).toMatchObject({ score: 67, n: 1, source: "debriefs" });
+    // No competency maps to walking away, and the session's prose is not read
+    expect(axis(p, "walking-away")).toMatchObject({ score: null, n: 0, source: null });
+  });
+
+  it("adds nothing for a competency that was not observed", () => {
+    const p = skillProfile([scSession({ discovery: 3 })], []);
+    expect(p.every((a) => a.score === null)).toBe(true);
+  });
+
+  it("blends levels with drills and legacy sessions, each counting once", () => {
+    // anchoring: drill 40, level 3 (100), legacy session with one positive mention (67)
+    const p = skillProfile([scSession({ positions: 3 }), session(["Strong anchor"])], [drill("anchoring", 40)]);
+    expect(axis(p, "anchoring")).toMatchObject({ score: Math.round((40 + 100 + (2 / 3) * 100) / 3), n: 3, source: "both" });
+  });
+
+  it("counts one level per scorecard session in the window", () => {
+    const list = Array.from({ length: SKILL_SESSION_WINDOW + 2 }, () => scSession({ value: 1 }));
+    expect(axis(skillProfile(list, []), "reframing")).toMatchObject({ score: 33, n: SKILL_SESSION_WINDOW });
   });
 });

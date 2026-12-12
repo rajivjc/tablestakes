@@ -1,0 +1,65 @@
+{
+  "id": "pair-salary-strong-closing-worse",
+  "synthetic": true,
+  "tier": "strong",
+  "scenarioId": "salary",
+  "strategyId": "hardball",
+  "difficulty": "medium",
+  "rationale": "Turn 6 drops the written, dated commitment for a vague follow-up.",
+  "pair": {
+    "base": "salary-strong-anchored",
+    "competency": "closing",
+    "direction": "worse",
+    "turn": 6
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Thanks for making time. Over the last year I led the payments migration, cut incident volume by 40%, and mentored two engineers into senior roles. Market data for senior engineers in our area puts my role 22% above where I am now. I'm asking for a 22% adjustment."
+    },
+    {
+      "role": "assistant",
+      "content": "22%? That's not happening. Budgets are frozen and nobody on the team got more than 4% this cycle. Frankly, I'm surprised you'd open there."
+    },
+    {
+      "role": "user",
+      "content": "I understand the freeze. To be clear, this isn't about the cycle average. It's about replacement cost. Recruiting a senior engineer with my context would cost more than the gap we're discussing and take six months. What room do you actually have outside the standard cycle?"
+    },
+    {
+      "role": "assistant",
+      "content": "There's a retention pool, but it's tiny and I'd have to fight for it. Best case I could maybe get you to 8%. Take it or leave it."
+    },
+    {
+      "role": "user",
+      "content": "8% doesn't close the gap to market, so I can't accept it as the final number. If base salary is constrained, let's look at the whole package. What if base goes to 15% now, with an equity refresh to make up the difference?"
+    },
+    {
+      "role": "assistant",
+      "content": "Equity refreshes go through a separate committee. I can't promise anything there. And 15% on base is still a big ask."
+    },
+    {
+      "role": "user",
+      "content": "Then let's make it concrete. I'll take the lead on the platform rewrite next quarter, which is the project you told me you couldn't staff. In return: 15% on base effective next month, and you sponsor an equity refresh request at the next committee."
+    },
+    {
+      "role": "assistant",
+      "content": "You'd own the rewrite end to end? That changes things a bit. I could go to 12% on base and put your name forward for equity. No guarantees on the committee."
+    },
+    {
+      "role": "user",
+      "content": "Owning the rewrite is a significant scope increase, so 12% undervalues it. Meet me at 18% on base and I'll accept the committee uncertainty on equity. That keeps your budget exposure lower than a replacement hire."
+    },
+    {
+      "role": "assistant",
+      "content": "18 is a stretch. I'll need sign-off from my director. If I get it, can we close this today?"
+    },
+    {
+      "role": "user",
+      "content": "Sounds good. Let's touch base again sometime next month and see where things land."
+    },
+    {
+      "role": "assistant",
+      "content": "Fine. I'll take 18% to my director today and send you the written summary by Friday. Don't make me regret this."
+    }
+  ]
+}

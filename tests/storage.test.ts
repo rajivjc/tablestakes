@@ -20,9 +20,12 @@ import {
   isStorageAvailable,
   saveDrillResult,
   saveSession,
+  scoredSessions,
   type DrillResult,
   type SessionResult,
 } from "@/lib/storage";
+import { verifyScorecard } from "@/lib/scorecard";
+import { OPPONENT_TURNS, USER_TURNS, graderReply } from "./helpers/debrief";
 
 const SESSION_KEY = "tablestakes_sessions";
 const DRILL_KEY = "tablestakes-drills";
@@ -699,5 +702,102 @@ describe("getSessions / getDrillResults validate stored data", () => {
       getDrillResults();
     }
     expect((performance.now() - t0) / 20).toBeLessThan(25);
+  });
+});
+
+describe("scorecard sessions (schemaVersion 2)", () => {
+  function scorecardSession(id: string, overrides: Partial<SessionResult> = {}): SessionResult {
+    const verified = verifyScorecard(graderReply(), USER_TURNS)!.scorecard;
+    return {
+      ...session(id),
+      schemaVersion: 2,
+      score: 89,
+      turns: USER_TURNS.map((u, i) => ({ turnNumber: i + 1, userMessage: u, aiResponse: OPPONENT_TURNS[i], momentum: 50 })),
+      scorecard: verified,
+      debrief: {
+        summary: verified.nextTime,
+        annotations: [],
+        tacticsUsed: [],
+        missedOpportunities: [],
+        languageFlags: [],
+        keyTakeaway: verified.nextTime,
+      },
+      ...overrides,
+    };
+  }
+
+  it("returns an equal object for a well-formed scorecard session", () => {
+    const s = scorecardSession("v2");
+    expect(sanitizeSession(s)).toEqual(s);
+  });
+
+  it("recomputes the score from the levels and never trusts the stored number", () => {
+    expect(sanitizeSession({ ...scorecardSession("v2"), score: 12 })?.score).toBe(89);
+    expect(sanitizeSession({ ...scorecardSession("v2"), score: "high" })?.score).toBe(89);
+  });
+
+  it("keeps a session with too little evidence, with a null score", () => {
+    const sc = scorecardSession("thin").scorecard!;
+    const thin = { ...sc, competencies: sc.competencies.map((c, i) => (i === 0 ? c : { ...c, level: 0 as const, evidence: [] })) };
+    const out = sanitizeSession({ ...scorecardSession("thin"), score: null, scorecard: thin });
+    expect(out?.score).toBeNull();
+    expect(out?.schemaVersion).toBe(2);
+  });
+
+  it("re-verifies stored quotes against the stored turns: an edited quote is dropped and its rating downgraded", () => {
+    const s = scorecardSession("edited");
+    const tampered = structuredClone(s.scorecard!);
+    tampered.competencies[2].evidence = [{ turn: 3, quote: "We guarantee a 40% saving." }];
+    const out = sanitizeSession({ ...s, scorecard: tampered });
+    expect(out?.scorecard?.competencies[2]).toEqual({ id: "value", level: 0, evidence: [], why: "Evidence could not be verified." });
+    // 5 observed: 2, 3, 2, 3, 3 → 13/5 = 2.6 → 87
+    expect(out?.score).toBe(87);
+  });
+
+  it("re-verifies when a stored turn is edited after the fact", () => {
+    const s = scorecardSession("turn-edit");
+    const turns = s.turns.map((t, i) => (i === 5 ? { ...t, userMessage: "Let's talk later." } : t));
+    const out = sanitizeSession({ ...s, turns });
+    expect(out?.scorecard?.competencies.find((c) => c.id === "closing")?.level).toBe(0);
+  });
+
+  it("falls back to the legacy shape when the scorecard is invalid and a legacy score exists", () => {
+    const out = sanitizeSession({ ...scorecardSession("bad"), score: 61, scorecard: { rubricVersion: 1, competencies: "x" } });
+    expect(out?.score).toBe(61);
+    expect(out?.scorecard).toBeUndefined();
+    expect(out?.schemaVersion).toBeUndefined();
+  });
+
+  it("drops a session whose scorecard is invalid and has no legacy score", () => {
+    expect(sanitizeSession({ ...scorecardSession("bad"), score: null, scorecard: { competencies: [] } })).toBeNull();
+    expect(sanitizeSession({ ...scorecardSession("bad"), score: null, scorecard: { ...scorecardSession("x").scorecard, rubricVersion: 2 } })).toBeNull();
+    expect(sanitizeSession({ ...scorecardSession("bad"), score: null, scorecard: undefined })).toBeNull();
+  });
+
+  it("keeps legacy sessions as they were, with no schemaVersion added", () => {
+    const legacy = session("legacy", 72);
+    const out = sanitizeSession(legacy);
+    expect(out).toEqual(legacy);
+    expect(out).not.toHaveProperty("schemaVersion");
+    expect(sanitizeSession({ ...legacy, schemaVersion: 1 })?.schemaVersion).toBe(1);
+    expect(sanitizeSession({ ...legacy, score: null })).toBeNull();
+  });
+
+  it("export then import round-trips both shapes", () => {
+    const legacy = session("legacy", 72);
+    const v2 = scorecardSession("v2");
+    saveSession(legacy);
+    saveSession(v2);
+    const file = JSON.stringify(buildHistoryExport());
+    clearSessions();
+    expect(importHistory(file)).toEqual({ ok: true, sessions: 2, drills: 0, skipped: 0 });
+    const byId = Object.fromEntries(getSessions().map((s) => [s.id, s]));
+    expect(byId.legacy).toEqual(legacy);
+    expect(byId.v2).toEqual(v2);
+  });
+
+  it("scoredSessions leaves out sessions without an overall score", () => {
+    const thin = { ...scorecardSession("thin"), score: null };
+    expect(scoredSessions([session("a", 40), thin, session("b", 60)]).map((s) => s.id)).toEqual(["a", "b"]);
   });
 });

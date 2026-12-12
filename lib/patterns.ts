@@ -6,6 +6,7 @@
 import { scoredSessions, type SessionResult, type DrillResult } from './storage';
 import { DRILL_TYPES, type DrillType } from './drillScenarios';
 import { COMPETENCIES, type CompetencyId } from './rubric';
+import { getPackById } from './packs';
 
 export interface PatternInsight {
   type: 'streak' | 'weakness' | 'strength' | 'improvement' | 'decline';
@@ -17,6 +18,11 @@ function stdDeviation(values: number[]): number {
   const mean = values.reduce((a, b) => a + b, 0) / values.length;
   const squaredDiffs = values.map((v) => (v - mean) ** 2);
   return Math.sqrt(squaredDiffs.reduce((a, b) => a + b, 0) / values.length);
+}
+
+/** A pack title in curly quotes, without doubling quotes the title already has. */
+function quoted(title: string): string {
+  return `\u201c${title.replace(/^["\u201c\u201d]+|["\u201c\u201d]+$/g, '')}\u201d`;
 }
 
 export function detectPatterns(allSessions: SessionResult[]): PatternInsight[] {
@@ -45,34 +51,55 @@ export function detectPatterns(allSessions: SessionResult[]): PatternInsight[] {
     });
   }
 
-  // 3. Strategy weakness — group by strategy
-  const strategyGroups = new Map<string, { name: string; scores: number[] }>();
+  // 3–4. Who played the other side, grouped by mode as well as id: a custom client scenario
+  // can carry a strategy id ("hardball") that a Personal session also uses, and the two must
+  // not share a group. Personal groups by strategy ("<label> counterparts"); Client
+  // conversations by pack, worded per pack. Custom client scenarios are each different, so
+  // they form no group.
+  const counterpartGroups = new Map<string, { label: string; client: boolean; scores: number[] }>();
   for (const s of sessions) {
-    const group = strategyGroups.get(s.strategy.id) || { name: s.strategy.name, scores: [] };
+    const mode = s.mode ?? 'personal';
+    let key: string;
+    let label: string;
+    if (mode === 'client') {
+      const pack = s.packId ? getPackById(s.packId) : undefined;
+      if (!pack) continue;
+      key = `client:${pack.id}`;
+      label = quoted(pack.title);
+    } else {
+      key = `personal:${s.strategy.id}`;
+      label = s.strategy.name;
+    }
+    const group = counterpartGroups.get(key) || { label, client: mode === 'client', scores: [] };
     group.scores.push(s.score);
-    strategyGroups.set(s.strategy.id, group);
+    counterpartGroups.set(key, group);
   }
 
-  for (const [, group] of strategyGroups) {
+  // 3. Weakness
+  for (const [, group] of counterpartGroups) {
     if (group.scores.length >= 3) {
       const avg = group.scores.reduce((a, b) => a + b, 0) / group.scores.length;
       if (avg < 45) {
         insights.push({
           type: 'weakness',
-          message: `You tend to struggle against ${group.name} opponents. Practice more against this style.`,
+          message: group.client
+            ? `Your reviews on ${group.label} average ${Math.round(avg)}. Worth another run.`
+            : `You tend to struggle against ${group.label} counterparts. Practice more against this style.`,
         });
       }
     }
   }
 
-  // 4. Strategy strength
-  for (const [, group] of strategyGroups) {
+  // 4. Strength
+  for (const [, group] of counterpartGroups) {
     if (group.scores.length >= 3) {
       const avg = Math.round(group.scores.reduce((a, b) => a + b, 0) / group.scores.length);
       if (avg > 70) {
         insights.push({
           type: 'strength',
-          message: `You handle ${group.name} opponents well — avg score ${avg}.`,
+          message: group.client
+            ? `Your reviews on ${group.label} average ${avg}.`
+            : `You handle ${group.label} counterparts well — avg score ${avg}.`,
         });
       }
     }

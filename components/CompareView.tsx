@@ -231,7 +231,7 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
       />
 
       <Row
-        title="Opponent"
+        title="Counterpart"
         olderLabel={olderLabel}
         newerLabel={newerLabel}
         older={<p className="text-sm text-gray-300">{c.strategy.older} · {difficultyLabel(c.difficulty.older)}</p>}

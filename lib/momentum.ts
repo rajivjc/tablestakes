@@ -1,6 +1,7 @@
 /**
  * Momentum display helpers. One threshold table drives both the meter's label and its
  * tone, so the two can never disagree. Values are the evaluator's 0-100 score, 50 = even.
+ * Personal mode reads it as momentum (Them / You); Client conversations as the client's stance.
  */
 
 export type MomentumTone = "them" | "even" | "you";
@@ -20,8 +21,45 @@ export const MOMENTUM_BANDS: readonly Band[] = [
   { below: Infinity, label: "You're dominating", tone: "you" },
 ];
 
+/**
+ * Client conversations mode: the same 0-100 reading shown as the client's stance, with
+ * neutral labels (no winning or losing). The thresholds match MOMENTUM_BANDS.
+ */
+export const STANCE_BANDS: readonly Band[] = [
+  { below: 30, label: "Resistant", tone: "them" },
+  { below: 45, label: "Guarded", tone: "them" },
+  { below: 55, label: "Neutral", tone: "even" },
+  { below: 70, label: "Open", tone: "you" },
+  { below: Infinity, label: "Receptive", tone: "you" },
+];
+
+function bandOf(bands: readonly Band[], score: number): Band {
+  return bands.find((b) => score < b.below) ?? bands[bands.length - 1];
+}
+
 export function momentumBand(score: number): Band {
-  return MOMENTUM_BANDS.find((b) => score < b.below) ?? MOMENTUM_BANDS[MOMENTUM_BANDS.length - 1];
+  return bandOf(MOMENTUM_BANDS, score);
+}
+
+export function stanceBand(score: number): Band {
+  return bandOf(STANCE_BANDS, score);
+}
+
+/** Longest stance reason shown under the meter, in words. */
+export const STANCE_REASON_MAX_WORDS = 12;
+
+/**
+ * The evaluator's short reason, cleaned for display: a single line, at most
+ * STANCE_REASON_MAX_WORDS words (longer ones are cut with an ellipsis), no braces or angle
+ * brackets (never raw JSON or markup). Null when there is nothing usable.
+ */
+export function cleanStanceReason(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const line = raw.replace(/\s+/g, " ").trim();
+  if (!line || /[{}<>]/.test(line)) return null;
+  const words = line.split(" ");
+  if (words.length <= STANCE_REASON_MAX_WORDS) return line.slice(0, 120);
+  return words.slice(0, STANCE_REASON_MAX_WORDS).join(" ").replace(/[,;:.!?-]+$/, "").slice(0, 118) + "\u2026";
 }
 
 /** "+6", "−4" (U+2212), "±0": the sign is always written out, never colour alone. */

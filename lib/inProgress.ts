@@ -3,7 +3,8 @@
  * (never localStorage) after every completed turn, so a reload can resume it.
  * Every access is wrapped in try/catch, and reads are validated; anything that
  * does not look exactly like a game in progress is discarded, including a snapshot
- * older than the server's 24-hour session window and any older (v1) snapshot.
+ * older than the server's 24-hour session window and any v1 snapshot. A v2 snapshot (from
+ * before modes) is read as a Personal game with no pack.
  *
  * The snapshot holds the sealed session (the opaque token and one reply MAC per
  * completed turn) exactly as the server issued it. It never holds a Random game's
@@ -13,6 +14,8 @@ import { STRATEGIES } from "./strategies";
 import { DIFFICULTIES, type Difficulty } from "./difficulty";
 import { CURVEBALLS } from "./curveballs";
 import { TOTAL_TURNS } from "./config";
+import { isMode, type Mode } from "./modes";
+import { getPackById } from "./packs";
 
 export const IN_PROGRESS_KEY = "tablestakes-inprogress";
 
@@ -34,12 +37,16 @@ const TOKEN_PATTERN = /^s1\.[A-Za-z0-9_-]{40,1000}$/;
 const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export interface InProgressGame {
-  v: 2;
+  v: 3;
   /** When the snapshot was written (ms since the epoch). */
   savedAt: number;
+  mode: Mode;
+  /** Client mode: the pack being played (the server knows its text from the id), else null. */
+  packId: string | null;
+  /** The scenario text as shown (a pack's briefing, or the text sent to the server). */
   scenario: string;
   isCustom: boolean;
-  /** What the player picked on setup: "random" or a strategy id. */
+  /** Personal: "random" or a strategy id. Client mode: always "random" (the server picks). */
   strategyChoice: string;
   difficulty: Difficulty;
   prepPlan: InProgressPrepPlan | null;
@@ -60,8 +67,25 @@ export interface InProgressGame {
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Validate a snapshot. Only v3 is a valid InProgressGame; readInProgress also upgrades v2. */
 export function isValidInProgress(v: unknown, now = Date.now()): v is InProgressGame {
-  if (!isObj(v) || v.v !== 2) return false;
+  if (!isObj(v) || v.v !== 3) return false;
+  if (!isMode(v.mode)) return false;
+  if (v.packId !== null) {
+    if (v.mode !== "client" || !getPackById(v.packId) || v.isCustom !== false) return false;
+  }
+  if (v.mode === "client" && v.strategyChoice !== "random") return false;
+  return isValidBody(v, now);
+}
+
+/** v2 snapshots (before modes) are Personal games: upgrade them so a reload can still resume. */
+export function upgradeInProgress(v: unknown): unknown {
+  if (!isObj(v) || v.v !== 2) return v;
+  if ("mode" in v || "packId" in v) return v;
+  return { ...v, v: 3, mode: "personal", packId: null };
+}
+
+function isValidBody(v: Record<string, unknown>, now: number): boolean {
   if (typeof v.savedAt !== "number" || !Number.isFinite(v.savedAt)) return false;
   if (v.savedAt > now + 60_000 || now - v.savedAt > IN_PROGRESS_MAX_AGE_MS) return false;
   if (typeof v.scenario !== "string" || !v.scenario.trim()) return false;
@@ -119,7 +143,7 @@ export function loadInProgress(): InProgressGame | null {
   try {
     const raw = sessionStorage.getItem(IN_PROGRESS_KEY);
     if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = upgradeInProgress(JSON.parse(raw));
     if (isValidInProgress(parsed)) return parsed;
     sessionStorage.removeItem(IN_PROGRESS_KEY);
     return null;

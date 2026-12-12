@@ -27,8 +27,10 @@ const TOKEN = "s1." + "A".repeat(300);
 const MAC = "B".repeat(43);
 
 const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
-  v: 2,
+  v: 3,
   savedAt: Date.now(),
+  mode: "personal",
+  packId: null,
   scenario: "You're asking for a raise.",
   isCustom: false,
   strategyChoice: "random",
@@ -69,6 +71,35 @@ describe("isValidInProgress", () => {
     expect(isValidInProgress(game({ ...threeTurns, curveballId: "budget-cut", curveballTurn: 3, difficulty: "hard" }))).toBe(true);
     expect(isValidInProgress(game({ prepPlan: { batna: "a", walkAway: "b", openingStrategy: "" } }))).toBe(true);
     expect(isValidInProgress(game({ strategyChoice: "hardball" }))).toBe(true);
+  });
+
+  it("accepts client games: a pack, or a custom scenario", () => {
+    expect(isValidInProgress(game({ mode: "client", packId: "fee-objection" }))).toBe(true);
+    expect(isValidInProgress(game({ mode: "client", packId: null, isCustom: true }))).toBe(true);
+  });
+
+  it.each<[string, Partial<InProgressGame> | Record<string, unknown>]>([
+    ["an unknown mode", { mode: "game" }],
+    ["a missing mode", { mode: undefined }],
+    ["a pack in personal mode", { mode: "personal", packId: "fee-objection" }],
+    ["an unknown pack", { mode: "client", packId: "nope" }],
+    ["a pack marked custom", { mode: "client", packId: "fee-objection", isCustom: true }],
+    ["a named strategy in client mode", { mode: "client", strategyChoice: "hardball" }],
+  ])("rejects a client/mode mismatch: %s", (_label, over) => {
+    expect(isValidInProgress({ ...game(), ...over })).toBe(false);
+  });
+
+  it("reads a v2 snapshot (from before modes) as a Personal game", () => {
+    const rest: Record<string, unknown> = { ...game() };
+    delete rest.mode;
+    delete rest.packId;
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 2 }));
+    expect(loadInProgress()).toMatchObject({ v: 3, mode: "personal", packId: null, scenario: "You're asking for a raise." });
+  });
+
+  it("does not upgrade a v2 snapshot that already claims a mode", () => {
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game({ mode: "client", packId: "fee-objection" }), v: 2 }));
+    expect(loadInProgress()).toBeNull();
   });
 
   it.each<[string, unknown]>([

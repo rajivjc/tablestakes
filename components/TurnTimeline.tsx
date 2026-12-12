@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDelta } from "@/lib/momentum";
+import type { Mode } from "@/lib/modes";
 
 export interface TurnDetail {
   /** What the player said that turn. */
@@ -20,13 +21,19 @@ interface TurnTimelineProps {
   /** Turn numbers (1-based) currently expanded. */
   expanded?: number[];
   onToggle?: (turn: number) => void;
+  /**
+   * "client": the other side is the client and the reading is their stance (neutral colours).
+   * "personal" (default): Them / Momentum, green or red.
+   */
+  mode?: Mode;
 }
 
 export function turnRowId(turn: number): string {
   return `turn-row-${turn}`;
 }
 
-export default function TurnTimeline({ annotations, details = [], expanded = [], onToggle }: TurnTimelineProps) {
+export default function TurnTimeline({ annotations, details = [], expanded = [], onToggle, mode = "personal" }: TurnTimelineProps) {
+  const client = mode === "client";
   return (
     <div className="relative pl-6">
       {/* Vertical connector line */}
@@ -95,15 +102,21 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
                     {detail.user}
                   </p>
                   <p className="text-sm text-gray-300 leading-relaxed">
-                    <span className="font-mono text-[11px] text-muted mr-1.5">Them:</span>
+                    <span className="font-mono text-[11px] text-muted mr-1.5">{client ? "Client:" : "Them:"}</span>
                     {detail.them}
                   </p>
                   {detail.delta !== null && (
                     <p className="text-[11px] font-mono text-muted">
-                      Momentum{" "}
+                      {client ? "Stance" : "Momentum"}{" "}
                       <span
                         data-testid={`turn-delta-${turn}`}
-                        className={detail.delta > 0 ? "text-emerald-400" : detail.delta < 0 ? "text-red-400" : "text-gray-300"}
+                        className={
+                          client || detail.delta === 0
+                            ? "text-gray-300"
+                            : detail.delta > 0
+                              ? "text-emerald-400"
+                              : "text-red-400"
+                        }
                       >
                         {formatDelta(detail.delta)}
                       </span>

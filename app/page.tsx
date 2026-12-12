@@ -3,6 +3,9 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { SCENARIOS, CUSTOM_COUNTERPART_ROLE } from "@/lib/scenarios";
+import { CLIENT_PACKS, packBriefing, packCounterpartLabel, type ClientPack } from "@/lib/packs";
+import { MODE_LABELS, MODES, PREFS_KEY, parsePrefs, serializePrefs, type Mode } from "@/lib/modes";
+import { cleanStanceReason } from "@/lib/momentum";
 import { STRATEGIES } from "@/lib/strategies";
 import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
 import {
@@ -41,11 +44,10 @@ const ANALYZING_MIN_MS = 800;
 const REPLY_MIN_MS = 600;
 const METER_PULSE_MS = 600;
 const ANALYZING_LINE_MS = 2500;
-const ANALYZING_LINES = [
-  "Reviewing your six moves.",
-  "Checking what they were playing.",
-  "Counting concessions.",
-];
+const ANALYZING_LINES: Record<Mode, string[]> = {
+  personal: ["Reviewing your six moves.", "Checking what they were playing.", "Counting concessions."],
+  client: ["Reading your six replies.", "Checking each quote against your words.", "Rating six competencies."],
+};
 
 // Full-column overlay while the debrief is requested. Only the main line is announced;
 // the rotating line is decorative and hidden from assistive tech.
@@ -58,13 +60,14 @@ interface GuessQuestion {
 // line is decorative and hidden from assistive tech. In Random games it first asks the player
 // to name the opponent's strategy: the analysis is requested only once they answer or skip,
 // because the debrief response is what reveals the strategy.
-function AnalyzingOverlay({ question, analyzing }: { question: GuessQuestion | null; analyzing: boolean }) {
+function AnalyzingOverlay({ question, analyzing, mode }: { question: GuessQuestion | null; analyzing: boolean; mode: Mode }) {
   const [line, setLine] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const lines = ANALYZING_LINES[mode];
   useEffect(() => {
-    const id = setInterval(() => setLine((i) => (i + 1) % ANALYZING_LINES.length), ANALYZING_LINE_MS);
+    const id = setInterval(() => setLine((i) => (i + 1) % lines.length), ANALYZING_LINE_MS);
     return () => clearInterval(id);
-  }, []);
+  }, [lines.length]);
   const asking = question !== null;
   // Move focus to the question when it appears
   useEffect(() => {
@@ -80,11 +83,17 @@ function AnalyzingOverlay({ question, analyzing }: { question: GuessQuestion | n
           <div className="w-8 h-8 mx-auto border-2 border-accent/30 border-t-accent rounded-full motion-safe:animate-spin" aria-hidden="true" />
         )}
         <p role="status" aria-live="polite" className="text-sm text-gray-200">
-          {analyzing ? "Analyzing your negotiation." : "Six moves played."}
+          {mode === "client"
+            ? analyzing
+              ? "Reviewing your conversation."
+              : "Six exchanges done."
+            : analyzing
+              ? "Analyzing your negotiation."
+              : "Six moves played."}
         </p>
         {analyzing && (
           <p data-testid="analyzing-line" aria-hidden="true" className="text-xs font-mono text-muted">
-            {ANALYZING_LINES[line]}
+            {lines[line % lines.length]}
           </p>
         )}
         {question && (
@@ -125,8 +134,42 @@ function AnalyzingOverlay({ question, analyzing }: { question: GuessQuestion | n
     </div>
   );
 }
-const DEFAULT_PRESET = SCENARIOS.find((s) => s.id === "salary") ?? SCENARIOS[0];
-const PREFS_KEY = "tablestakes-prefs";
+/** A scenario button on setup: a Personal preset or a client pack, in one shape. */
+interface SetupPreset {
+  id: string;
+  label: string;
+  stake: string;
+  /** The scenario text: shown on setup and pinned in the chat. */
+  briefing: string;
+  /** How the other side is named on chat bubbles (display only, never sent). */
+  counterpartRole: string;
+  pack?: ClientPack;
+}
+
+const PERSONAL_PRESETS: SetupPreset[] = SCENARIOS.map((s) => ({
+  id: s.id,
+  label: s.label,
+  stake: s.stake,
+  briefing: s.briefing,
+  counterpartRole: s.counterpartRole,
+}));
+const CLIENT_PRESETS: SetupPreset[] = CLIENT_PACKS.map((p) => ({
+  id: p.id,
+  label: p.title,
+  stake: p.stake,
+  briefing: packBriefing(p),
+  counterpartRole: packCounterpartLabel(p),
+  pack: p,
+}));
+const presetsFor = (mode: Mode): SetupPreset[] => (mode === "client" ? CLIENT_PRESETS : PERSONAL_PRESETS);
+const defaultPresetFor = (mode: Mode): SetupPreset =>
+  mode === "client" ? CLIENT_PRESETS[0] : PERSONAL_PRESETS.find((s) => s.id === "salary") ?? PERSONAL_PRESETS[0];
+/** The preset whose briefing is exactly this text, in this mode's list. */
+const presetByBriefing = (mode: Mode, text: string): SetupPreset | undefined =>
+  presetsFor(mode).find((p) => p.briefing === text);
+/** Name on the other side's bubbles for a custom scenario. */
+const customCounterpartRole = (mode: Mode) => (mode === "client" ? "Client" : CUSTOM_COUNTERPART_ROLE);
+const DEFAULT_PRESET = defaultPresetFor("client");
 
 interface Message {
   role: "user" | "assistant";
@@ -146,8 +189,13 @@ interface DebriefData {
   /** Computed from the scorecard's levels; null with fewer than 2 observed. */
   overallScore: number | null;
   observed: number;
-  strategy: string;
+  /** The strategy played (Personal, and custom client scenarios); absent for a client pack. */
+  strategy?: string;
   strategyLabel: string;
+  /** Client conversations: who the client was, revealed after the review. */
+  clientProfile?: { label: string; summary: string };
+  /** Client conversations: the pack played. */
+  packId?: string;
   annotations: string[];
   planAdherence?: PlanAdherenceData;
   /** The sealed curveball, revealed with the debrief (Hard games). */
@@ -157,24 +205,36 @@ interface DebriefData {
 }
 
 /**
- * Read the debrief response: the played strategy must be known and the scorecard must pass the
- * same verification as the server and storage (quotes against this game's own messages). The
- * overall score is recomputed here from the verified levels. Null on anything else.
+ * Read the debrief response. Personal: the played strategy must be known. Client: the client
+ * profile must be present, with this game's pack (or, for a custom scenario, a known strategy).
+ * The scorecard must pass the same verification as the server and storage (quotes against this
+ * game's own messages), and the overall score is recomputed here from the verified levels.
+ * Null on anything else.
  */
-function readDebrief(raw: unknown, finalMessages: Message[]): DebriefData | null {
+function readDebrief(raw: unknown, finalMessages: Message[], mode: Mode, packId: string | null): DebriefData | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const d = raw as Record<string, unknown>;
-  if (typeof d.strategy !== "string" || !STRATEGIES.some((s) => s.id === d.strategy)) return null;
+  const knownStrategy = typeof d.strategy === "string" && STRATEGIES.some((s) => s.id === d.strategy);
+  let clientProfile: DebriefData["clientProfile"];
+  if (mode === "client") {
+    const p = d.clientProfile as Record<string, unknown> | null | undefined;
+    if (!p || typeof p !== "object" || typeof p.label !== "string" || !p.label || typeof p.summary !== "string") return null;
+    if (packId ? d.packId !== packId : !knownStrategy) return null;
+    clientProfile = { label: p.label, summary: p.summary };
+  } else if (!knownStrategy) {
+    return null;
+  }
   const userMessages = finalMessages.filter((m) => m.role === "user").map((m) => m.content);
   const verified = verifyScorecard(d.scorecard, userMessages);
   if (!verified) return null;
   const overall = overallFromLevels(verified.scorecard.competencies);
   return {
     ...(d as unknown as DebriefData),
+    clientProfile,
     scorecard: verified.scorecard,
     overallScore: overall.score,
     observed: overall.observed,
-    strategyLabel: typeof d.strategyLabel === "string" ? d.strategyLabel : "",
+    strategyLabel: typeof d.strategyLabel === "string" ? d.strategyLabel : clientProfile?.label ?? "",
     annotations: Array.isArray(d.annotations) ? d.annotations.filter((a): a is string => typeof a === "string") : [],
   };
 }
@@ -191,6 +251,17 @@ export default function Home() {
   const [showStrategies, setShowStrategies] = useState(false);
   const [confirmNewGame, setConfirmNewGame] = useState(false);
   const [planFirst, setPlanFirst] = useState(false);
+  // Practice mode (saved with Plan first). A game keeps the mode it started in: the toggle
+  // is on setup only, and a resumed game restores its own.
+  const [mode, setMode] = useState<Mode>("client");
+  const isClient = mode === "client";
+  // The client pack in play (Client conversations with a pack selected), else null
+  const activePack: ClientPack | null =
+    isClient && !isCustomScenario ? CLIENT_PACKS.find((p) => p.id === selectedPreset) ?? null : null;
+  // A pack is sent by id (the server rebuilds its text); anything else is sent as text
+  const scenarioField = activePack ? { packId: activePack.id } : { scenario };
+  // The strategy guess is a Personal-mode game with a hidden (Random) opponent
+  const asksGuess = mode === "personal" && strategyChoice === "random";
 
   // Game state
   const [screen, setScreen] = useState<Screen>("setup");
@@ -208,6 +279,8 @@ export default function Home() {
   const [turnNumber, setTurnNumber] = useState(0);
   const [momentum, setMomentum] = useState(50);
   const [momentumHistory, setMomentumHistory] = useState<number[]>([50]);
+  // The evaluator's short reason for the latest reading (not kept across a reload)
+  const [stanceReason, setStanceReason] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [userInput, setUserInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -263,7 +336,7 @@ export default function Home() {
   const [storageAvailable, setStorageAvailable] = useState(false);
   const [sessionCount, setSessionCount] = useState(0);
   // Return-visit strip on setup: the latest game and the recommended next drill
-  const [lastGame, setLastGame] = useState<{ score: number | null; strategyName: string } | null>(null);
+  const [lastGame, setLastGame] = useState<{ score: number | null; strategyName: string; mode: Mode; title: string } | null>(null);
   const [drillRec, setDrillRec] = useState<DrillRecommendation | null>(null);
   const [showToast, setShowToast] = useState(false);
 
@@ -271,6 +344,8 @@ export default function Home() {
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scenarioInputRef = useRef<HTMLTextAreaElement>(null);
+  /** "Write your own" was pressed before the textarea existed; focus it once it mounts. */
+  const focusScenarioPending = useRef(false);
 
   // Check localStorage availability on mount
   useEffect(() => {
@@ -279,12 +354,15 @@ export default function Home() {
     setStorageAvailable(available);
     // A game in progress from before a reload (sessionStorage, validated on read)
     setResumable(loadInProgress());
-    // Setup preference: plan first. Skipped silently if storage is unavailable.
+    // Setup preferences: Plan first and the mode. Skipped silently if storage is unavailable.
     try {
-      const raw = localStorage.getItem(PREFS_KEY);
-      if (raw) {
-        const prefs = JSON.parse(raw);
-        if (prefs && typeof prefs.planFirst === "boolean") setPlanFirst(prefs.planFirst);
+      const prefs = parsePrefs(localStorage.getItem(PREFS_KEY));
+      setPlanFirst(prefs.planFirst);
+      if (prefs.mode !== "client") {
+        const preset = defaultPresetFor(prefs.mode);
+        setMode(prefs.mode);
+        setSelectedPreset(preset.id);
+        setScenario(preset.briefing);
       }
     } catch {
       // ignore
@@ -298,17 +376,42 @@ export default function Home() {
     const sessions = getSessions();
     const drills = getDrillResults();
     setSessionCount(sessions.length);
-    setLastGame(sessions[0] ? { score: sessions[0].score, strategyName: sessions[0].strategy.name } : null);
+    setLastGame(
+      sessions[0]
+        ? {
+            score: sessions[0].score,
+            strategyName: sessions[0].strategy.name,
+            mode: sessions[0].mode ?? "personal",
+            title: sessions[0].scenario.title,
+          }
+        : null
+    );
     setDrillRec(sessions.length > 0 || drills.length > 0 ? recommendDrill(sessions, drills) : null);
   }, [screen, storageAvailable]);
+
+  const savePrefs = (next: { planFirst: boolean; mode: Mode }) => {
+    try {
+      localStorage.setItem(PREFS_KEY, serializePrefs(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const togglePlanFirst = () => {
     const next = !planFirst;
     setPlanFirst(next);
-    try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ planFirst: next }));
-    } catch {
-      // ignore
+    savePrefs({ planFirst: next, mode });
+  };
+
+  // Switch mode on setup: a preset selection moves to the new mode's default; custom text stays.
+  const changeMode = (next: Mode) => {
+    if (next === mode) return;
+    setMode(next);
+    savePrefs({ planFirst, mode: next });
+    if (!isCustomScenario) {
+      const preset = defaultPresetFor(next);
+      setSelectedPreset(preset.id);
+      setScenario(preset.briefing);
     }
   };
 
@@ -334,11 +437,13 @@ export default function Home() {
     if (turnNumber < 1 || messages.length !== turnNumber * 2) return;
     if (momentumHistory.length !== turnNumber + 1 || replyMacs.length !== turnNumber) return;
     saveInProgress({
-      v: 2,
+      v: 3,
       savedAt: Date.now(),
+      mode,
+      packId: activePack?.id ?? null,
       scenario,
       isCustom: isCustomScenario,
-      strategyChoice,
+      strategyChoice: mode === "client" ? "random" : strategyChoice,
       difficulty,
       prepPlan,
       messages,
@@ -349,7 +454,7 @@ export default function Home() {
       curveballId: curveball?.id ?? null,
       curveballTurn: curveball ? curveballTurn : null,
     });
-  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn]);
+  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn, mode, activePack]);
 
   // Bring the debrief failure card into view
   useEffect(() => {
@@ -358,14 +463,14 @@ export default function Home() {
     }
   }, [debriefFailed, isAnalyzing]);
 
-  // Preset selection
+  // Preset (Personal) or pack (Client conversations) selection
   const selectPreset = (id: string) => {
-    const s = SCENARIOS.find((sc) => sc.id === id);
+    const s = presetsFor(mode).find((sc) => sc.id === id);
     if (s) {
       setSelectedPreset(id);
       setScenario(s.briefing);
       setIsCustomScenario(false);
-      track("scenario_selected", { kind: "preset" });
+      track("scenario_selected", { kind: mode === "client" ? "pack" : "preset" });
     }
   };
 
@@ -374,8 +479,18 @@ export default function Home() {
     setSelectedPreset(null);
     setScenario("");
     setIsCustomScenario(true);
-    scenarioInputRef.current?.focus();
+    // In Client conversations the textarea mounts only once the pack is cleared, so the focus
+    // waits for the render (effect below). In Personal it is already there.
+    if (scenarioInputRef.current) scenarioInputRef.current.focus();
+    else focusScenarioPending.current = true;
   };
+
+  useEffect(() => {
+    if (focusScenarioPending.current && scenarioInputRef.current) {
+      focusScenarioPending.current = false;
+      scenarioInputRef.current.focus();
+    }
+  }, [isCustomScenario, activePack]);
 
   // Primary CTA: plan first routes to prep, otherwise straight into the negotiation
   const startFromSetup = () => {
@@ -392,7 +507,7 @@ export default function Home() {
   const handleScenarioChange = (value: string) => {
     setScenario(value);
     // If user edits, check if it still matches a preset
-    const match = SCENARIOS.find((s) => s.briefing === value);
+    const match = presetByBriefing(mode, value);
     if (match) {
       setSelectedPreset(match.id);
       setIsCustomScenario(false);
@@ -407,8 +522,9 @@ export default function Home() {
   const startNegotiation = () => {
     if (!scenario.trim()) return;
 
-    // "random" or a named strategy; a Random one is picked and sealed by the server on turn 1
-    if (strategyChoice !== "random" && !STRATEGIES.some((s) => s.id === strategyChoice)) return;
+    // Personal: "random" or a named strategy; a Random one is picked and sealed by the server on
+    // turn 1. Client conversations send no strategy (the pack, or the server, decides).
+    if (mode === "personal" && strategyChoice !== "random" && !STRATEGIES.some((s) => s.id === strategyChoice)) return;
 
     setSessionToken(null);
     setReplyMacs([]);
@@ -417,6 +533,7 @@ export default function Home() {
     setTurnNumber(0);
     setMomentum(50);
     setMomentumHistory([50]);
+    setStanceReason(null);
     setError(null);
     setDebriefFailed(false);
     setLimitMessage(null);
@@ -436,19 +553,28 @@ export default function Home() {
   const saveCurrentSession = useCallback(
     (debriefData: DebriefData, finalMessages: Message[], momHistory: number[]) => {
       if (!storageAvailable) return;
+      // Who played the other side: the strategy (Personal), or the client profile, filed under
+      // the pack id (or the strategy id for a custom client scenario)
       const played = STRATEGIES.find((s) => s.id === debriefData.strategy);
-      if (!played) return;
+      let counterpart: { id: string; name: string } | null = null;
+      if (mode === "client" && debriefData.clientProfile) {
+        const id = debriefData.packId ?? played?.id;
+        if (id) counterpart = { id, name: debriefData.clientProfile.label };
+      } else if (mode === "personal" && played) {
+        counterpart = { id: played.id, name: played.label };
+      }
+      if (!counterpart) return;
       const playedCurveball = debriefData.curveball
         ? CURVEBALLS.find((c) => c.id === debriefData.curveball?.id)
         : undefined;
 
-      const presetMatch = SCENARIOS.find((s) => s.briefing === scenario);
+      const presetMatch = presetByBriefing(mode, scenario);
       const scenarioTitle = presetMatch
         ? presetMatch.label
         : "Custom Scenario";
       const scenarioDesc = isCustomScenario
         ? scenario.slice(0, 200)
-        : presetMatch?.briefing || scenario.slice(0, 200);
+        : presetMatch?.pack?.situation || presetMatch?.briefing || scenario.slice(0, 200);
 
       // Build turn records from messages
       const turns = [];
@@ -484,22 +610,21 @@ export default function Home() {
       const result: SessionResult = {
         id: crypto.randomUUID(),
         timestamp: new Date().toISOString(),
+        mode,
+        ...(mode === "client" && debriefData.packId ? { packId: debriefData.packId } : {}),
         scenario: {
           title: scenarioTitle,
           description: scenarioDesc,
           isCustom: isCustomScenario,
         },
-        strategy: {
-          id: played.id,
-          name: played.label,
-        },
+        strategy: counterpart,
         difficulty,
         ...(hasPrepContent ? { prepPlan } : {}),
         ...(debriefData.planAdherence ? { planAdherence: debriefData.planAdherence } : {}),
         ...(playedCurveball && debriefData.curveball
           ? { curveballLabel: playedCurveball.label, curveballTurn: debriefData.curveball.turn }
           : {}),
-        ...(debriefData.guess ? { strategyGuess: debriefData.guess } : {}),
+        ...(mode === "personal" && debriefData.guess ? { strategyGuess: debriefData.guess } : {}),
         schemaVersion: SESSION_SCHEMA_VERSION,
         score: debriefData.overallScore,
         momentum: momentumValues,
@@ -519,7 +644,7 @@ export default function Home() {
       setSessionCount((prev) => prev + 1);
       setShowToast(true);
     },
-    [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan]
+    [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan, mode]
   );
 
   // Send turn. `retryText` resends a move that failed (its bubble was removed on failure,
@@ -553,8 +678,16 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           currentTurn === 1
-            ? { type: "turn", scenario, strategyId: strategyChoice, difficulty, turnNumber: 1, messages: newMessages }
-            : { type: "turn", scenario, turnNumber: currentTurn, messages: newMessages, sessionToken, replyMacs }
+            ? {
+                type: "turn",
+                mode,
+                ...scenarioField,
+                ...(mode === "personal" ? { strategyId: strategyChoice } : {}),
+                difficulty,
+                turnNumber: 1,
+                messages: newMessages,
+              }
+            : { type: "turn", ...scenarioField, turnNumber: currentTurn, messages: newMessages, sessionToken, replyMacs }
         ),
       });
 
@@ -600,6 +733,7 @@ export default function Home() {
       }
       setMomentum(data.momentum);
       setMomentumHistory((prev) => [...prev, data.momentum]);
+      setStanceReason(cleanStanceReason(data.reason));
 
       // Check if negotiation is complete
       if (currentTurn >= TOTAL_TURNS) {
@@ -619,7 +753,7 @@ export default function Home() {
   // After the sixth move: a Random game asks for the guess first (the debrief response reveals
   // the strategy, so it is requested only once the player has answered or skipped).
   const finishGame = (finalMessages: Message[], macs: string[], token: string) => {
-    if (strategyChoice === "random" && guessRef.current === undefined) {
+    if (asksGuess && guessRef.current === undefined) {
       setAwaitingGuess({ finalMessages, macs });
       return;
     }
@@ -642,12 +776,12 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type: "debrief",
-          scenario,
+          ...scenarioField,
           isCustomScenario,
           messages: finalMessages,
           sessionToken: token,
           replyMacs: macs,
-          ...(strategyChoice === "random" ? { guess: guessRef.current ?? null } : {}),
+          ...(asksGuess ? { guess: guessRef.current ?? null } : {}),
           ...(prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim()) ? { prepPlan } : {}),
         }),
       });
@@ -655,7 +789,7 @@ export default function Home() {
       if (!res.ok) trackApiFailure("debrief", res.status);
       if (!res.ok) throw new Error("Analysis failed");
 
-      const data = readDebrief(await res.json(), finalMessages);
+      const data = readDebrief(await res.json(), finalMessages, mode, activePack?.id ?? null);
       if (!data) throw new Error("Analysis failed");
       await holdOverlay();
       showDebrief(data, finalMessages);
@@ -687,6 +821,7 @@ export default function Home() {
     track("debrief_viewed", {
       score_bucket: data.overallScore === null ? "none" : scoreBucket(data.overallScore),
       difficulty,
+      mode,
     });
     clearInProgress();
     setResumable(null);
@@ -718,9 +853,8 @@ export default function Home() {
 
   const toneProfileForDebrief = useMemo(() => toneForSession(messages), [messages]);
 
-  // Opponent's role on chat bubbles (display only, never sent)
-  const counterpartRole =
-    SCENARIOS.find((sc) => sc.briefing === scenario)?.counterpartRole ?? CUSTOM_COUNTERPART_ROLE;
+  // The other side's role on chat bubbles (display only, never sent)
+  const counterpartRole = presetByBriefing(mode, scenario)?.counterpartRole ?? customCounterpartRole(mode);
   const completedTurns = Math.max(0, momentumHistory.length - 1);
   const lastDelta =
     momentumHistory.length >= 2
@@ -766,8 +900,15 @@ export default function Home() {
   const resumeGame = () => {
     const g = resumable;
     if (!g) return;
-    const preset = SCENARIOS.find((sc) => sc.briefing === g.scenario);
-    setScenario(g.scenario);
+    const preset = g.packId
+      ? CLIENT_PRESETS.find((p) => p.id === g.packId)
+      : g.isCustom
+        ? undefined
+        : presetByBriefing(g.mode, g.scenario);
+    // The game keeps the mode it was started in (and setup shows it afterwards)
+    setMode(g.mode);
+    savePrefs({ planFirst, mode: g.mode });
+    setScenario(preset ? preset.briefing : g.scenario);
     setSelectedPreset(preset ? preset.id : null);
     setIsCustomScenario(g.isCustom);
     setStrategyChoice(g.strategyChoice);
@@ -779,6 +920,7 @@ export default function Home() {
     setMomentumHistory(g.momentumHistory);
     momentumHistoryRef.current = g.momentumHistory;
     setMomentum(g.momentumHistory[g.momentumHistory.length - 1]);
+    setStanceReason(null);
     setTurnNumber(g.turnNumber);
     setCurveball(g.curveballId ? CURVEBALLS.find((c) => c.id === g.curveballId) ?? null : null);
     setCurveballTurn(g.curveballId ? g.curveballTurn : null);
@@ -911,6 +1053,7 @@ export default function Home() {
     setTurnNumber(0);
     setMomentum(50);
     setMomentumHistory([50]);
+    setStanceReason(null);
     setDebrief(null);
     setSessionToken(null);
     setReplyMacs([]);
@@ -981,7 +1124,7 @@ export default function Home() {
                 aria-expanded={confirmNewGame}
                 className="-my-2 -mr-2 min-h-[44px] min-w-[44px] px-2 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
               >
-                New game
+                {isClient ? "New session" : "New game"}
               </button>
             )}
           </div>
@@ -996,7 +1139,9 @@ export default function Home() {
           >
             <div className="max-w-lg mx-auto px-4 py-3 space-y-3">
               <p id="confirm-new-game-title" className="text-sm text-gray-200">
-                Leave this negotiation? This game won&apos;t be saved.
+                {isClient
+                  ? "Leave this conversation? It won't be saved."
+                  : "Leave this negotiation? This game won't be saved."}
               </p>
               <div className="flex gap-2">
                 <button
@@ -1021,6 +1166,7 @@ export default function Home() {
       {/* Outside the screen containers: .screen-enter keeps a transform, which would trap position:fixed */}
       {(isAnalyzing || awaitingGuess) && (
         <AnalyzingOverlay
+          mode={mode}
           analyzing={isAnalyzing}
           question={
             awaitingGuess && !guessAnswered
@@ -1041,7 +1187,8 @@ export default function Home() {
                 className="bg-surface-raised border border-accent/30 rounded-lg p-4 space-y-3"
               >
                 <p className="text-sm text-gray-200">
-                  Resume your game (Move {Math.min(resumable.turnNumber + 1, TOTAL_TURNS)} of {TOTAL_TURNS})
+                  {resumable.mode === "client" ? "Resume your conversation" : "Resume your game"} (Move{" "}
+                  {Math.min(resumable.turnNumber + 1, TOTAL_TURNS)} of {TOTAL_TURNS})
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -1063,11 +1210,35 @@ export default function Home() {
             {/* Hero */}
             <div className="text-center space-y-2 pt-4">
               <p className="font-display text-2xl text-gray-100 italic">
-                Practice tough negotiations.
+                {isClient ? "Rehearse the client conversation before it happens." : "Practice tough negotiations."}
               </p>
               <p className="text-sm text-muted">
-                Six moves. Then the truth about how you did.
+                {isClient
+                  ? "Renewals, fee pushback, discount requests. Six exchanges with an AI client, then a scored review."
+                  : "Six moves. Then the truth about how you did."}
               </p>
+            </div>
+
+            {/* Mode: Client conversations (default) or Personal, saved with Plan first */}
+            <div
+              role="group"
+              aria-label="Practice mode"
+              data-testid="mode-toggle"
+              className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-subtle bg-surface-raised"
+            >
+              {MODES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => changeMode(m)}
+                  aria-pressed={mode === m}
+                  className={`min-h-[44px] rounded-md text-sm font-medium transition-colors ${
+                    mode === m ? "bg-accent text-surface" : "text-muted hover:text-gray-200"
+                  }`}
+                >
+                  {MODE_LABELS[m]}
+                </button>
+              ))}
             </div>
 
             {/* Return visit: last game and the recommended drill (hidden on the default rule) */}
@@ -1077,9 +1248,13 @@ export default function Home() {
                 className="bg-surface-raised border border-subtle rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3"
               >
                 <p className="text-xs text-gray-300">
-                  {lastGame.score !== null
-                    ? `Last time: ${lastGame.score} vs ${lastGame.strategyName}.`
-                    : `Last time vs ${lastGame.strategyName}: not enough evidence for an overall score.`}
+                  {lastGame.mode === "client"
+                    ? lastGame.score !== null
+                      ? `Last time: ${lastGame.score} on ${lastGame.title}.`
+                      : `Last time on ${lastGame.title}: not enough evidence for an overall score.`
+                    : lastGame.score !== null
+                      ? `Last time: ${lastGame.score} vs ${lastGame.strategyName}.`
+                      : `Last time vs ${lastGame.strategyName}: not enough evidence for an overall score.`}
                 </p>
                 {drillRec && drillRec.rule !== "default" && (
                   <button
@@ -1097,11 +1272,11 @@ export default function Home() {
 
             {/* Example debrief (static illustration, not a result) */}
             <figure
-              aria-label="Example debrief"
+              aria-label={isClient ? "Example review" : "Example debrief"}
               className="rounded-lg border border-dashed border-subtle px-4 py-3"
             >
               <figcaption className="text-[11px] font-mono text-muted tracking-wider uppercase">
-                Example debrief
+                {isClient ? "Example review" : "Example debrief"}
               </figcaption>
               <div className="mt-2 flex items-center gap-3">
                 <div aria-hidden="true" className="shrink-0">
@@ -1113,8 +1288,17 @@ export default function Home() {
                   </p>
                   <p className="text-xs text-gray-400 leading-snug">
                     <span className="font-mono text-[11px] text-muted mr-1">Turn 2</span>
-                    You said &ldquo;I could maybe do 150.&rdquo; Stronger: &ldquo;165, based
-                    on the offer I already have.&rdquo;
+                    {isClient ? (
+                      <>
+                        You said &ldquo;I suppose we could drop the rise.&rdquo; Stronger:
+                        &ldquo;The 9% covers two new sites. Which matters more to you?&rdquo;
+                      </>
+                    ) : (
+                      <>
+                        You said &ldquo;I could maybe do 150.&rdquo; Stronger: &ldquo;165, based
+                        on the offer I already have.&rdquo;
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1123,10 +1307,10 @@ export default function Home() {
             {/* Scenario Selection */}
             <section className="space-y-3">
               <label className="text-xs font-mono text-muted tracking-wider uppercase block">
-                Scenario
+                {isClient ? "Client conversation" : "Scenario"}
               </label>
               <div className="space-y-2">
-                {SCENARIOS.map((s) => (
+                {presetsFor(mode).map((s) => (
                   <button
                     key={s.id}
                     onClick={() => selectPreset(s.id)}
@@ -1159,12 +1343,36 @@ export default function Home() {
                   Write your own
                 </button>
               </div>
+              {activePack && (
+                <div
+                  data-testid="pack-details"
+                  className="bg-surface-raised border border-subtle rounded-lg px-4 py-3 space-y-2 text-sm"
+                >
+                  <p className="text-gray-300 leading-relaxed">
+                    <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">You</span>
+                    {activePack.userRole}
+                  </p>
+                  <p className="text-gray-300 leading-relaxed">
+                    <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">Client</span>
+                    {activePack.clientName}, {activePack.clientRole}
+                  </p>
+                  <p className="text-gray-400 leading-relaxed">{activePack.situation}</p>
+                  <p className="text-gray-300 leading-relaxed">
+                    <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">Goal</span>
+                    {activePack.goal}
+                  </p>
+                  <p className="text-xs text-muted">
+                    The client has a brief you can&apos;t see. Their profile is revealed after the review.
+                  </p>
+                </div>
+              )}
+              {!activePack && (
               <div className="relative">
                 <textarea
                   ref={scenarioInputRef}
                   value={scenario}
                   onChange={(e) => handleScenarioChange(e.target.value)}
-                  placeholder="Describe your own scenario..."
+                  placeholder={isClient ? "Describe the client conversation..." : "Describe your own scenario..."}
                   aria-label="Scenario briefing"
                   rows={3}
                   className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 pr-11 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
@@ -1188,12 +1396,16 @@ export default function Home() {
                   </button>
                 )}
               </div>
-              <p className="text-xs text-muted">
-                Don&apos;t use real names or confidential numbers.
-              </p>
+              )}
+              {!activePack && (
+                <p className="text-xs text-muted">
+                  Don&apos;t use real names or confidential numbers.
+                </p>
+              )}
             </section>
 
-            {/* Opponent Strategy */}
+            {/* Opponent strategy (Personal only: in Client conversations the pack sets the client) */}
+            {!isClient && (
             <section className="space-y-3">
               <label className="text-xs font-mono text-muted tracking-wider uppercase block">
                 Opponent Strategy
@@ -1270,6 +1482,7 @@ export default function Home() {
                 })()}
               </div>
             </section>
+            )}
 
             {/* Difficulty */}
             <section className="space-y-3">
@@ -1292,7 +1505,10 @@ export default function Home() {
                 ))}
               </div>
               <p className="text-xs text-muted">
-                {DIFFICULTIES.find((d) => d.id === difficulty)?.description}
+                {(() => {
+                  const d = DIFFICULTIES.find((x) => x.id === difficulty);
+                  return isClient ? d?.clientDescription : d?.description;
+                })()}
                 {difficulty === "hard" && " Expect one surprise."}
               </p>
             </section>
@@ -1306,16 +1522,34 @@ export default function Home() {
                 How this works
               </summary>
               <div className="mt-3 space-y-2 text-sm text-gray-400 pl-4 border-l border-subtle">
-                <p>
-                  You negotiate for {TOTAL_TURNS} rounds against an AI opponent. A momentum
-                  meter tracks who has the upper hand after each exchange.
-                </p>
-                <p>
-                  When the negotiation ends, you get a scorecard of six
-                  competencies with your own words as evidence, rewrites of
-                  your weakest lines, and turn-by-turn notes. If you chose
-                  Random, the opponent&apos;s strategy is revealed.
-                </p>
+                {isClient ? (
+                  <>
+                    <p>
+                      You have {TOTAL_TURNS} exchanges with an AI client who has a hidden brief: a
+                      real concern, limits and objections. A stance meter shows how open they are
+                      after each reply.
+                    </p>
+                    <p>
+                      At the end you get a scorecard of six competencies with your own words as
+                      evidence, rewrites of your weakest lines, and turn-by-turn notes. Then the
+                      client&apos;s profile is revealed. It is practice feedback, not a performance
+                      rating.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      You negotiate for {TOTAL_TURNS} rounds against an AI opponent. A momentum
+                      meter tracks who has the upper hand after each exchange.
+                    </p>
+                    <p>
+                      When the negotiation ends, you get a scorecard of six
+                      competencies with your own words as evidence, rewrites of
+                      your weakest lines, and turn-by-turn notes. If you chose
+                      Random, the opponent&apos;s strategy is revealed.
+                    </p>
+                  </>
+                )}
                 <p>
                   Your sessions are saved locally so you can track your progress
                   over time.
@@ -1351,7 +1585,9 @@ export default function Home() {
                     />
                   </span>
                   <span className="text-xs text-gray-400 leading-snug">
-                    Plan first: set your walk-away and BATNA, and we&apos;ll grade you against it
+                    {isClient
+                      ? "Plan first: set your fallback and your limit, and the review checks you against them"
+                      : "Plan first: set your walk-away and BATNA, and we'll grade you against it"}
                   </span>
                 </button>
                 <button
@@ -1359,11 +1595,11 @@ export default function Home() {
                   disabled={!scenario.trim()}
                   className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
                 >
-                  Start negotiation
+                  {isClient ? "Start conversation" : "Start negotiation"}
                 </button>
                 {!scenario.trim() && (
                   <p className="text-xs text-muted text-center">
-                    Write a scenario or pick one above.
+                    {isClient ? "Pick a client conversation or write your own." : "Write a scenario or pick one above."}
                   </p>
                 )}
               </div>
@@ -1374,7 +1610,9 @@ export default function Home() {
               onClick={startDrillPicker}
               className="w-full text-left px-4 py-3 rounded-lg border border-subtle hover:border-muted transition-colors flex items-center justify-between gap-3"
             >
-              <span className="text-sm text-gray-300">Short on time? One-move drills</span>
+              <span className="text-sm text-gray-300">
+                {isClient ? "Short on time? Practice one moment" : "Short on time? One-move drills"}
+              </span>
               <span className="text-muted" aria-hidden="true">&rarr;</span>
             </button>
 
@@ -1397,6 +1635,7 @@ export default function Home() {
         {/* ── SCREEN: PREP ── */}
         {screen === "prep" && (
           <PrepScreen
+            mode={mode}
             onStart={(plan) => {
               setPrepPlan(plan);
               startNegotiation();
@@ -1416,6 +1655,8 @@ export default function Home() {
                 completed={Math.min(completedTurns, TOTAL_TURNS)}
                 totalTurns={TOTAL_TURNS}
                 pulse={meterPulse}
+                mode={mode}
+                reason={stanceReason}
               />
             </div>
 
@@ -1425,10 +1666,10 @@ export default function Home() {
                 <div className="text-center py-12 space-y-2">
                   <p className="text-sm text-muted">You speak first.</p>
                   <p className="text-[11px] font-mono text-muted">
-                    You&apos;re negotiating with an AI.
+                    {isClient ? "You're talking to an AI client." : "You're negotiating with an AI."}
                   </p>
                   <p className="text-xs text-muted">
-                    Make your opening move.
+                    {isClient ? "Open the conversation." : "Make your opening move."}
                   </p>
                 </div>
               )}
@@ -1438,7 +1679,7 @@ export default function Home() {
                   data-testid="ai-disclosure-transcript"
                   className="text-[11px] font-mono text-muted text-center mb-4"
                 >
-                  You&apos;re negotiating with an AI.
+                  {isClient ? "You're talking to an AI client." : "You're negotiating with an AI."}
                 </p>
               )}
 
@@ -1452,7 +1693,7 @@ export default function Home() {
                 <summary className="min-h-[44px] px-3 flex items-center gap-2 cursor-pointer text-[11px] font-mono text-muted tracking-wider uppercase hover:text-gray-300 transition-colors">
                   <span aria-hidden="true" className="transition-transform group-open:rotate-90">▸</span>
                   Your brief
-                  <span className="normal-case tracking-normal text-muted">· vs {counterpartRole}</span>
+                  <span className="normal-case tracking-normal text-muted">· {isClient ? "with" : "vs"} {counterpartRole}</span>
                 </summary>
                 <div className="px-3 pb-3 space-y-2">
                   <p className="text-sm text-gray-300 leading-relaxed">{scenario}</p>
@@ -1460,13 +1701,13 @@ export default function Home() {
                     <dl className="text-xs space-y-1 border-t border-subtle/60 pt-2">
                       {prepPlan.batna.trim() && (
                         <div className="flex gap-2">
-                          <dt className="font-mono text-muted shrink-0">BATNA</dt>
+                          <dt className="font-mono text-muted shrink-0">{isClient ? "Fallback" : "BATNA"}</dt>
                           <dd className="text-gray-300">{prepPlan.batna}</dd>
                         </div>
                       )}
                       {prepPlan.walkAway.trim() && (
                         <div className="flex gap-2">
-                          <dt className="font-mono text-muted shrink-0">Walk-away</dt>
+                          <dt className="font-mono text-muted shrink-0">{isClient ? "Limit" : "Walk-away"}</dt>
                           <dd className="text-gray-300">{prepPlan.walkAway}</dd>
                         </div>
                       )}
@@ -1483,7 +1724,9 @@ export default function Home() {
                     turnLabel={
                       msg.role === "user"
                         ? `You · Turn ${Math.floor(i / 2) + 1}`
-                        : "Opponent"
+                        : isClient
+                          ? "Client"
+                          : "Opponent"
                     }
                     counterpartRole={counterpartRole}
                   />
@@ -1506,7 +1749,7 @@ export default function Home() {
                 </div>
               ))}
 
-              {isLoading && <TypingIndicator label="Considering your offer." />}
+              {isLoading && <TypingIndicator label={isClient ? "Thinking it over." : "Considering your offer."} />}
 
               {/* Debrief request failed after the last turn */}
               {!isAnalyzing && debriefFailed && (
@@ -1519,7 +1762,7 @@ export default function Home() {
                     The analysis didn&apos;t come back.
                   </p>
                   <p className="text-xs text-muted">
-                    Your six moves are kept. Nothing has been saved to history yet.
+                    {isClient ? "Your six replies are kept." : "Your six moves are kept."} Nothing has been saved to history yet.
                   </p>
                   <div className="flex gap-2">
                     <button
@@ -1594,7 +1837,9 @@ export default function Home() {
                     onKeyDown={handleKeyDown}
                     placeholder={
                       turnNumber === 0
-                        ? "Make your opening move..."
+                        ? isClient
+                          ? "Open the conversation..."
+                          : "Make your opening move..."
                         : "Your response..."
                     }
                     rows={2}
@@ -1607,7 +1852,7 @@ export default function Home() {
                     disabled={!userInput.trim() || isLoading}
                     className="btn-primary px-4 py-3 rounded-xl text-sm shrink-0 disabled:bg-none disabled:bg-subtle disabled:text-gray-300 disabled:!opacity-100"
                   >
-                    {turnNumber === TOTAL_TURNS - 1 ? "Final move" : "Send"}
+                    {turnNumber === TOTAL_TURNS - 1 ? (isClient ? "Final reply" : "Final move") : "Send"}
                   </button>
                 </div>
               </div>
@@ -1664,7 +1909,16 @@ export default function Home() {
 
               {/* 6. The rest: who they were, turn by turn, delivery, plan */}
               <div data-testid="strategy-reveal" className="text-center space-y-1">
-                {strategyChoice === "random" ? (
+                {isClient && debrief.clientProfile ? (
+                  <>
+                    <p className="text-xs font-mono text-muted tracking-wider uppercase">
+                      Client profile: {debrief.clientProfile.label}
+                    </p>
+                    {debrief.clientProfile.summary && (
+                      <p className="text-sm text-gray-400">{debrief.clientProfile.summary}</p>
+                    )}
+                  </>
+                ) : strategyChoice === "random" ? (
                   <>
                     <p className="text-xs font-mono text-muted tracking-wider uppercase">
                       Your opponent was playing
@@ -1703,7 +1957,7 @@ export default function Home() {
                 )}
               </div>
 
-              {/* Turn by turn (rows expand to You / Them / momentum delta) */}
+              {/* Turn by turn (rows expand to You / Them or Client / momentum or stance delta) */}
               <section className="space-y-3">
                 <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
                   Turn-by-Turn Analysis
@@ -1713,6 +1967,7 @@ export default function Home() {
                   details={turnDetails}
                   expanded={expandedTurns}
                   onToggle={toggleTurn}
+                  mode={mode}
                 />
               </section>
 
@@ -1775,9 +2030,10 @@ export default function Home() {
 
             </div>
 
-            {/* Share buttons: only with an overall score (the image is built around the number) */}
+            {/* Share buttons: Personal only, and only with an overall score (the image is built
+                around the number). Client conversations have no share card. */}
             <section className="space-y-3">
-              {debrief.overallScore !== null && (
+              {!isClient && debrief.overallScore !== null && (
                 <>
                 <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
                   Share your result
@@ -1831,7 +2087,7 @@ export default function Home() {
                 onClick={resetGame}
                 className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
               >
-                New Negotiation
+                {isClient ? "New session" : "New Negotiation"}
               </button>
               {storageAvailable && (
                 <button
@@ -1843,8 +2099,8 @@ export default function Home() {
               )}
             </div>
 
-            {/* Week Pass interest test: nothing is sold; see components/PassOffer.tsx */}
-            <PassOffer />
+            {/* Week Pass interest test (Personal only): nothing is sold; see components/PassOffer.tsx */}
+            {!isClient && <PassOffer />}
           </div>
         )}
 
@@ -1853,6 +2109,7 @@ export default function Home() {
           <DrillPicker
             onSelect={startDrill}
             onBack={resetGame}
+            mode={mode}
           />
         )}
 
@@ -1862,6 +2119,7 @@ export default function Home() {
             drillType={activeDrillType}
             onBack={() => setScreen("drill-picker")}
             onBackToDrills={() => setScreen("drill-picker")}
+            mode={mode}
           />
         )}
 

@@ -51,7 +51,7 @@ async function open(seed) {
   await page.reload({ waitUntil: 'networkidle' });
   return { browser, page, errors };
 }
-const openPicker = async (page) => { await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(600); };
+const openPicker = async (page) => { await page.getByRole('button', { name: /One-move drills|Practice one moment/ }).click(); await page.waitForTimeout(600); };
 const openHistory = async (page) => { await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(600); };
 const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 

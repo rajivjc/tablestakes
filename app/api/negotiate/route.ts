@@ -13,6 +13,9 @@ import { validateInput, redactPII } from "@/lib/security";
 import { type Difficulty } from "@/lib/difficulty";
 import { getStrategyById } from "@/lib/strategies";
 import { getServerStrategyById } from "@/lib/server/strategies";
+import { getServerPackById, packPromptFragment, packScenario, type ClientProfile } from "@/lib/server/packs";
+import { isMode, type Mode } from "@/lib/modes";
+import { cleanStanceReason } from "@/lib/momentum";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
@@ -21,9 +24,11 @@ import { readModelText } from "@/lib/server/modelText";
 import {
   newSessionClaims,
   openSession,
+  packScenarioRef,
   replyMac,
   scenarioRef,
   sealSession,
+  sessionMode,
   sessionsAvailable,
   verifyReplyMacs,
   type SessionClaims,
@@ -57,13 +62,19 @@ interface Message {
 }
 
 /**
- * Turn 1 starts a session: `strategyId` is "random" or a strategy id, plus `difficulty`.
- * Every later turn sends the `sessionToken` from turn 1 and one `replyMacs` entry per
- * completed turn; strategy, difficulty and curveball then come from the token only.
+ * Turn 1 starts a session: `mode` ("client" or "personal"; absent reads as personal) and
+ * `difficulty`, plus per mode:
+ * - personal: `scenario` text and `strategyId` ("random" or a strategy id);
+ * - client: `packId` (the server owns the pack's text) or a custom `scenario`; no strategy.
+ * Every later turn sends the same `packId` or `scenario`, the `sessionToken` from turn 1 and
+ * one `replyMacs` entry per completed turn; mode, strategy or pack, difficulty and curveball
+ * then come from the token only.
  */
 interface TurnRequest {
   type: "turn";
-  scenario: string;
+  scenario?: unknown;
+  packId?: unknown;
+  mode?: unknown;
   turnNumber: number;
   messages: Message[];
   strategyId?: unknown;
@@ -75,12 +86,13 @@ interface TurnRequest {
 /** The six-turn transcript, verified against the token and reply MACs like a later turn. */
 interface DebriefRequest {
   type: "debrief";
-  scenario: string;
+  scenario?: unknown;
+  packId?: unknown;
   isCustomScenario: boolean;
   messages: Message[];
   sessionToken?: unknown;
   replyMacs?: unknown;
-  /** Random games: the player's guess at the strategy (a strategy id), or null when skipped. */
+  /** Personal Random games: the player's guess at the strategy (a strategy id), or null when skipped. */
   guess?: unknown;
   prepPlan?: {
     batna?: unknown;
@@ -202,8 +214,8 @@ function redactArray<T>(values: T[]): T[] {
   return values.map(redactIfString);
 }
 
-const SESSION_INVALID = "This session could not be verified. Start a new game.";
-const SESSION_EXPIRED = "This session has expired. Start a new game.";
+const SESSION_INVALID = "This session could not be verified. Start a new session.";
+const SESSION_EXPIRED = "This session has expired. Start a new session.";
 const SESSIONS_UNAVAILABLE = "Sessions are unavailable right now. Try again later.";
 
 function sessionsUnavailable(): NextResponse {
@@ -212,12 +224,26 @@ function sessionsUnavailable(): NextResponse {
 }
 
 /**
- * Open the request's session token and check it against this request: same scenario, and one
- * valid reply MAC per completed turn of `messages` (already shape-checked). Returns the
- * token's claims, or the error response (400 on anything forged, swapped, missing or expired).
+ * The scenario a turn or debrief is about: a client pack's text (rebuilt here from its id;
+ * the browser never sends it) or the scenario text the browser sent. The POST handler has
+ * already checked that exactly one of the two is present and valid.
+ */
+function scenarioOf(body: { scenario?: unknown; packId?: unknown }): { text: string; packId?: string } {
+  if (body.packId !== undefined) {
+    const pack = getServerPackById(body.packId);
+    if (pack) return { text: packScenario(pack), packId: pack.id };
+  }
+  return { text: String(body.scenario) };
+}
+
+/**
+ * Open the request's session token and check it against this request: same scenario (or the
+ * same pack), and one valid reply MAC per completed turn of `messages` (already shape-checked).
+ * Returns the token's claims, or the error response (400 on anything forged, swapped, missing
+ * or expired).
  */
 function verifySession(
-  body: { scenario: string; sessionToken?: unknown; replyMacs?: unknown },
+  body: { scenario?: unknown; packId?: unknown; sessionToken?: unknown; replyMacs?: unknown },
   messages: Message[]
 ): { claims: SessionClaims } | { error: NextResponse } {
   const opened = openSession(body.sessionToken);
@@ -227,10 +253,41 @@ function verifySession(
     return { error: NextResponse.json({ error: message }, { status: 400 }) };
   }
   const { claims } = opened;
-  if (claims.scenarioRef !== scenarioRef(body.scenario) || !verifyReplyMacs(claims, messages, body.replyMacs)) {
+  const sameScenario = claims.packId
+    ? body.packId === claims.packId && claims.scenarioRef === packScenarioRef(claims.packId)
+    : body.packId === undefined && claims.scenarioRef === scenarioRef(String(body.scenario));
+  if (!sameScenario || !verifyReplyMacs(claims, messages, body.replyMacs)) {
     return { error: NextResponse.json({ error: SESSION_INVALID }, { status: 400 }) };
   }
   return { claims };
+}
+
+/** Who plays the other side, from the sealed claims: a pack's client or a strategy. */
+interface Counterpart {
+  /** The negotiator's behaviour block. */
+  fragment: string;
+  /** For the debrief context and the reveal. */
+  label: string;
+  description: string;
+  strategyId?: string;
+  packId?: string;
+}
+
+function counterpartOf(claims: SessionClaims): Counterpart | null {
+  const mode = sessionMode(claims);
+  if (claims.packId) {
+    const pack = getServerPackById(claims.packId);
+    if (!pack) return null;
+    return { fragment: packPromptFragment(pack), label: pack.profile.label, description: pack.profile.summary, packId: pack.id };
+  }
+  const strategy = getServerStrategyById(claims.strategyId);
+  if (!strategy) return null;
+  return {
+    fragment: strategy.promptFragment,
+    label: mode === "client" ? strategy.clientLabel : strategy.label,
+    description: mode === "client" ? strategy.clientDescription : strategy.description,
+    strategyId: strategy.id,
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -269,14 +326,21 @@ export async function POST(request: NextRequest) {
     }
     const body = parsedBody as unknown as NegotiateRequest;
 
-    // Validate scenario input (turn and debrief only — drills validate userResponse instead)
+    // Validate the scenario (turn and debrief only — drills validate userResponse instead):
+    // a known client pack id with no scenario text, or scenario text that passes validation
     if (body.type === "turn" || body.type === "debrief") {
-      const scenarioCheck = validateInput(body.scenario);
-      if (!scenarioCheck.valid) {
-        return NextResponse.json(
-          { error: scenarioCheck.reason },
-          { status: 400 }
-        );
+      if (body.packId !== undefined) {
+        if (body.scenario !== undefined || !getServerPackById(body.packId)) {
+          return NextResponse.json({ error: "Invalid scenario" }, { status: 400 });
+        }
+      } else {
+        const scenarioCheck = validateInput(body.scenario);
+        if (!scenarioCheck.valid) {
+          return NextResponse.json(
+            { error: scenarioCheck.reason },
+            { status: 400 }
+          );
+        }
       }
     }
 
@@ -339,16 +403,27 @@ async function handleTurn(body: TurnRequest, ip: string) {
   const historyError = validateConversation(body.messages, (turnNumber - 1) * 2 + 1);
   if (historyError) return historyError;
 
-  // Turn 1 starts a sealed session: the server picks a Random strategy and, on Hard, the
-  // curveball and its turn. Later turns take all of that from the verified token, never the body.
+  const scenario = scenarioOf(body);
+
+  // Turn 1 starts a sealed session: the server picks a Random strategy (or binds the client
+  // pack) and, on Hard, the curveball and its turn. Later turns take all of that, and the mode,
+  // from the verified token, never the body.
   let claims: SessionClaims;
   let sessionToken: string | null = null;
   if (isNewSession) {
+    const mode: Mode | null = body.mode === undefined ? "personal" : isMode(body.mode) ? body.mode : null;
+    if (!mode) {
+      return NextResponse.json({ error: "Invalid mode" }, { status: 400 });
+    }
     const difficultyId = getServerDifficultyById(body.difficulty)?.id ?? "medium";
-    const fresh = newSessionClaims(body.strategyId, difficultyId, body.scenario);
+    const fresh = newSessionClaims(
+      { mode, strategyChoice: body.strategyId, packId: body.packId },
+      difficultyId,
+      scenario.text
+    );
     if (!fresh) {
       return NextResponse.json(
-        { error: "Invalid strategy" },
+        { error: mode === "personal" && body.packId !== undefined ? "Invalid scenario" : "Invalid strategy" },
         { status: 400 }
       );
     }
@@ -360,11 +435,12 @@ async function handleTurn(body: TurnRequest, ip: string) {
     claims = verified.claims;
   }
 
-  const strategy = getServerStrategyById(claims.strategyId);
+  const counterpart = counterpartOf(claims);
   const difficulty = getServerDifficultyById(claims.difficulty);
-  if (!strategy || !difficulty) {
+  if (!counterpart || !difficulty) {
     return NextResponse.json({ error: SESSION_INVALID }, { status: 400 });
   }
+  const mode = sessionMode(claims);
 
   // The curveball lands on its sealed turn only
   const curveball =
@@ -402,19 +478,20 @@ async function handleTurn(body: TurnRequest, ip: string) {
       model: MODEL_ID,
       max_tokens: validatedCurveballInstruction ? MAX_TOKENS.negotiatorCurveball : MAX_TOKENS.negotiator,
       system: buildNegotiatorPrompt(
-        body.scenario,
-        strategy.promptFragment,
+        scenario.text,
+        counterpart.fragment,
         turnNumber,
         TOTAL_TURNS,
         difficulty.promptModifier,
-        validatedCurveballInstruction
+        validatedCurveballInstruction,
+        mode
       ),
       messages: wrappedMessages,
     }, requestOptions),
     client.messages.create({
       model: MODEL_ID,
       max_tokens: MAX_TOKENS.momentum,
-      system: buildMomentumPrompt(body.scenario, difficulty.label),
+      system: buildMomentumPrompt(scenario.text, difficulty.label, mode),
       messages: wrappedMessages,
     }, requestOptions),
   ]);
@@ -429,7 +506,7 @@ async function handleTurn(body: TurnRequest, ip: string) {
   const momentum = readModelText(momentumResult);
   if (momentum.incomplete) console.error("API error: momentum reply incomplete");
   const momentumText = momentum.text;
-  const momentumParsed = parseResponse<{ score: unknown }>(momentumText);
+  const momentumParsed = parseResponse<{ score: unknown; reason?: unknown }>(momentumText);
   const rawScore = momentumParsed?.score;
   const numericScore =
     typeof rawScore === "number"
@@ -440,6 +517,10 @@ async function handleTurn(body: TurnRequest, ip: string) {
   const score = Number.isFinite(numericScore)
     ? Math.max(0, Math.min(100, numericScore))
     : 50;
+  // The evaluator's short reason, shown under the meter: kept only with a real score, cleaned
+  // (one line, at most 12 words, never JSON or markup) and redacted like every model text
+  const cleanedReason = Number.isFinite(numericScore) ? cleanStanceReason(momentumParsed?.reason) : null;
+  const reason = cleanedReason ? redactPII(cleanedReason) : null;
 
   // The reply comes back as an assistant turn on every later request, where it must pass the
   // same validation as user input. A reply that would not (empty, or tripping the injection
@@ -456,11 +537,12 @@ async function handleTurn(body: TurnRequest, ip: string) {
   const mac = replyMac(claims.sid, turnNumber, body.messages[body.messages.length - 1].content, aiMessage);
   if (!mac) return sessionsUnavailable();
 
-  // A hidden (Random) strategy never appears in a turn response; the curveball id is sent
+  // A hidden strategy or a pack's profile never appears in a turn response; the curveball id is sent
   // only on the turn it lands, after the opponent has already raised it.
   return NextResponse.json({
     message: aiMessage,
     momentum: score,
+    ...(reason ? { reason } : {}),
     replyMac: mac,
     ...(sessionToken ? { sessionToken } : {}),
     ...(curveball ? { curveball: curveball.id } : {}),
@@ -481,21 +563,24 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
   const transcriptError = validateConversation(body.messages, TOTAL_TURNS * 2);
   if (transcriptError) return transcriptError;
 
-  // Every reply must carry its MAC, and strategy, difficulty and curveball come from the token
+  // Every reply must carry its MAC; mode, strategy or pack, difficulty and curveball come from the token
   const verified = verifySession(body, body.messages);
   if ("error" in verified) return verified.error;
   const { claims } = verified;
-  const strategy = getServerStrategyById(claims.strategyId);
+  const counterpart = counterpartOf(claims);
   const difficulty = getServerDifficultyById(claims.difficulty);
-  if (!strategy || !difficulty) {
+  if (!counterpart || !difficulty) {
     return NextResponse.json({ error: SESSION_INVALID }, { status: 400 });
   }
+  const mode = sessionMode(claims);
   const curveball = getServerCurveballById(claims.curveballId);
+  const scenario = scenarioOf(body);
 
-  // The guess (Random games only) is a strategy id, or null / absent when skipped
+  // The guess (Personal Random games only) is a strategy id, or null / absent when skipped.
+  // Client conversations have no guess.
   let guessedId: string | null = null;
   if (body.guess !== undefined && body.guess !== null) {
-    if (typeof body.guess !== "string" || !getStrategyById(body.guess)) {
+    if (mode !== "personal" || typeof body.guess !== "string" || !getStrategyById(body.guess)) {
       return NextResponse.json({ error: "Invalid guess" }, { status: 400 });
     }
     guessedId = body.guess;
@@ -540,10 +625,11 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
   const debriefResult = await client.messages.create(
     debriefRequestBody(
       buildDebriefPrompt(
-        body.scenario,
-        strategy.label,
-        strategy.description,
-        body.isCustomScenario === true,
+        scenario.text,
+        counterpart.label,
+        counterpart.description,
+        // A pack session is never custom, whatever the body says: the seal decides
+        !counterpart.packId && body.isCustomScenario === true,
         hasPrepContent ? prepPlan : undefined,
         curveball?.label
       ),
@@ -595,16 +681,23 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     languageFlags: scorecard.languageFlags.map((f) => ({ ...f, issue: redactPII(f.issue) })),
   };
 
-  // The strategy is revealed here and only here; a Random game's guess is scored against the
-  // token's strategy, never against anything the browser sent.
+  // Who played the other side is revealed here and only here: the strategy, or in client mode
+  // the client's profile. A Random game's guess is scored against the token's strategy, never
+  // against anything the browser sent.
+  const clientProfile: ClientProfile | undefined =
+    mode === "client" ? { label: counterpart.label, summary: counterpart.description } : undefined;
   return NextResponse.json({
     scorecard: redactedScorecard,
     overallScore: debriefParsed.overall.score,
     observed: debriefParsed.overall.observed,
-    strategy: strategy.id,
-    strategyLabel: strategy.label,
+    mode,
+    ...(counterpart.strategyId ? { strategy: counterpart.strategyId, strategyLabel: counterpart.label } : {}),
+    ...(counterpart.packId ? { packId: counterpart.packId } : {}),
+    ...(clientProfile ? { clientProfile } : {}),
     ...(curveball ? { curveball: { id: curveball.id, turn: claims.curveballTurn } } : {}),
-    ...(claims.hidden && guessedId ? { guess: { guessedId, correct: guessedId === strategy.id } } : {}),
+    ...(claims.hidden && guessedId && counterpart.strategyId
+      ? { guess: { guessedId, correct: guessedId === counterpart.strategyId } }
+      : {}),
     annotations: redactArray(debriefParsed.annotations),
     planAdherence,
   });

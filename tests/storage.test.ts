@@ -538,6 +538,44 @@ describe("sanitizeSession", () => {
   });
 });
 
+describe("modes and client packs", () => {
+  const base = sessionAt("m", "2026-12-01T00:00:00.000Z");
+
+  it("keeps a client session's mode and pack, and round-trips it", () => {
+    const client = { ...base, mode: "client" as const, packId: "fee-objection", strategy: { id: "fee-objection", name: "Risk-averse" } };
+    expect(sanitizeSession(client)).toEqual(client);
+    saveSession(client);
+    expect(getSessions()[0]).toEqual(client);
+    const exported = JSON.stringify(buildHistoryExport());
+    storage.clear();
+    expect(importHistory(exported)).toMatchObject({ ok: true, sessions: 1 });
+    expect(getSessions()[0]).toEqual(client);
+  });
+
+  it("keeps a personal session's mode; a session with no mode stays without one", () => {
+    expect(sanitizeSession({ ...base, mode: "personal" })?.mode).toBe("personal");
+    expect(sanitizeSession(base)).not.toHaveProperty("mode");
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["an unknown mode", { mode: "game", packId: "fee-objection" }, {}],
+    ["a pack on a personal session", { mode: "personal", packId: "fee-objection" }, { mode: "personal" }],
+    ["an unknown pack", { mode: "client", packId: "nope" }, { mode: "client" }],
+    ["a pack that is not a string", { mode: "client", packId: { id: "fee-objection" } }, { mode: "client" }],
+  ])("drops %s", (_label, over, kept) => {
+    const out = sanitizeSession({ ...base, ...over }) as SessionResult;
+    expect(out).not.toBeNull();
+    expect(out).not.toHaveProperty("packId");
+    if ("mode" in kept) expect(out.mode).toBe(kept.mode);
+    else expect(out).not.toHaveProperty("mode");
+  });
+
+  it("drops a strategy guess on a client session", () => {
+    const out = sanitizeSession({ ...base, mode: "client", strategyGuess: { guessedId: "hardball", correct: true } });
+    expect(out).not.toHaveProperty("strategyGuess");
+  });
+});
+
 describe("sanitizeDrill", () => {
   it("returns an equal object for a well-formed drill", () => {
     const d = drillAt("d", 10);

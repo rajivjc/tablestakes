@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { Mode } from "@/lib/modes";
 
 export interface PrepPlan {
   batna: string;
@@ -11,9 +12,42 @@ export interface PrepPlan {
 interface PrepScreenProps {
   onStart: (plan: PrepPlan) => void;
   onBack: () => void;
+  /** Client conversations use meeting wording; Personal keeps the game wording. */
+  mode?: Mode;
 }
 
-export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
+/** Copy per mode. The three fields and what the grader receives are the same in both. */
+const COPY = {
+  personal: {
+    title: "Your Game Plan",
+    batnaLabel: "BATNA",
+    walkAwayLabel: "Walk-Away Point",
+    batnaHelp: "Your best alternative if this negotiation fails",
+    batnaPlaceholder: "e.g., I have another offer at $150K...",
+    walkAwayHelp: "The minimum acceptable outcome — below this, you leave",
+    walkAwayPlaceholder: "e.g., I won't accept less than $140K base...",
+    openingLabel: "Opening Strategy",
+    openingHelp: "How will you start? What's your first move?",
+    openingPlaceholder: "e.g., Open with $170K anchored to market data...",
+    start: "Start Negotiation",
+  },
+  client: {
+    title: "Your meeting plan",
+    batnaLabel: "Fallback",
+    walkAwayLabel: "Your limit",
+    batnaHelp: "What you will do if you cannot agree today",
+    batnaPlaceholder: "e.g., Offer a one-year term at the current price...",
+    walkAwayHelp: "The least you can accept — past this, you stop and regroup",
+    walkAwayPlaceholder: "e.g., No more than 4% off, and only for a two-year term...",
+    openingLabel: "Opening",
+    openingHelp: "How will you open? What do you want to learn first?",
+    openingPlaceholder: "e.g., Ask what the budget review means for them, then...",
+    start: "Start conversation",
+  },
+} as const;
+
+export default function PrepScreen({ onStart, onBack, mode = "personal" }: PrepScreenProps) {
+  const copy = COPY[mode];
   const [batna, setBatna] = useState("");
   const [walkAway, setWalkAway] = useState("");
   const [openingStrategy, setOpeningStrategy] = useState("");
@@ -35,7 +69,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
             &larr;
           </button>
           <h2 className="font-display text-2xl text-gray-100 italic">
-            Your Game Plan
+            {copy.title}
           </h2>
         </div>
         <p className="text-sm text-muted pl-11">
@@ -46,15 +80,15 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
       {/* BATNA */}
       <section className="space-y-2">
         <label className="text-xs font-mono text-muted tracking-wider uppercase block">
-          BATNA
+          {copy.batnaLabel}
         </label>
         <p className="text-xs text-muted">
-          Your best alternative if this negotiation fails
+          {copy.batnaHelp}
         </p>
         <textarea
           value={batna}
           onChange={(e) => setBatna(e.target.value)}
-          placeholder="e.g., I have another offer at $150K..."
+          placeholder={copy.batnaPlaceholder}
           rows={2}
           maxLength={500}
           className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
@@ -64,15 +98,15 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
       {/* Walk-Away Point */}
       <section className="space-y-2">
         <label className="text-xs font-mono text-muted tracking-wider uppercase block">
-          Walk-Away Point
+          {copy.walkAwayLabel}
         </label>
         <p className="text-xs text-muted">
-          The minimum acceptable outcome — below this, you leave
+          {copy.walkAwayHelp}
         </p>
         <textarea
           value={walkAway}
           onChange={(e) => setWalkAway(e.target.value)}
-          placeholder="e.g., I won't accept less than $140K base..."
+          placeholder={copy.walkAwayPlaceholder}
           rows={2}
           maxLength={500}
           className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
@@ -82,15 +116,15 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
       {/* Opening Strategy */}
       <section className="space-y-2">
         <label className="text-xs font-mono text-muted tracking-wider uppercase block">
-          Opening Strategy
+          {copy.openingLabel}
         </label>
         <p className="text-xs text-muted">
-          How will you start? What&apos;s your first move?
+          {copy.openingHelp}
         </p>
         <textarea
           value={openingStrategy}
           onChange={(e) => setOpeningStrategy(e.target.value)}
-          placeholder="e.g., Open with $170K anchored to market data..."
+          placeholder={copy.openingPlaceholder}
           rows={2}
           maxLength={500}
           className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
@@ -103,7 +137,7 @@ export default function PrepScreen({ onStart, onBack }: PrepScreenProps) {
           onClick={handleStart}
           className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
         >
-          Start Negotiation
+          {copy.start}
         </button>
         <p className="text-center">
           <button

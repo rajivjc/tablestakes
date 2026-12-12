@@ -44,7 +44,9 @@ function makeSession(id, iso, score, title, extra = {}) {
 }
 const seedSessions = [
   makeSession('seed-1', '2026-12-01T10:00:00.000Z', 68, 'Salary Negotiation'),
-  makeSession('seed-2', '2026-12-05T10:00:00.000Z', 81, 'Client Pushback'),
+  // A Client conversations session: the mode, pack and client profile must survive export and import
+  makeSession('seed-2', '2026-12-05T10:00:00.000Z', 81, 'Renewal with a price rise',
+    { mode: 'client', packId: 'renewal-price-rise', strategy: { id: 'renewal-price-rise', name: 'Budget-pressured' } }),
   makeSession('seed-3', '2026-12-08T10:00:00.000Z', 55, 'Vendor Pricing'),
 ];
 const now = Date.now();
@@ -133,6 +135,12 @@ const restored = await counts();
 expectTrue('counts restored (3 sessions, 2 drills)', restored.sessions === 3 && restored.drills === 2, JSON.stringify(restored));
 expectTrue('status reads "Imported 3 sessions, 2 drills. Skipped 0."', msg2.trim() === 'Imported 3 sessions, 2 drills. Skipped 0.', msg2);
 expectTrue('session list re-rendered', (await page.getByText('Vendor Pricing').count()) > 0);
+{
+  const back = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').find((x) => x.id === 'seed-2'));
+  expectTrue('the client session keeps its mode, pack and profile through export and import',
+    !!back && back.mode === 'client' && back.packId === 'renewal-price-rise' && back.strategy.name === 'Budget-pressured',
+    JSON.stringify(back && { mode: back.mode, packId: back.packId, strategy: back.strategy }));
+}
 await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(300);
 expectTrue('drill list re-rendered', (await page.getByText('Vendor renewal').count()) > 0);
 await check('after import'); await shot('02-after-import');

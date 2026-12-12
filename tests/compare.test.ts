@@ -129,11 +129,14 @@ describe("compareSessions fields", () => {
 
 describe("compareSessions summary", () => {
   it.each([
-    [{ score: 50 }, { score: 62, difficulty: "hard" as const }, "Score up 12. Same opponent, harder difficulty."],
-    [{ score: 70 }, { score: 62 }, "Score down 8. Same opponent, same difficulty."],
-    [{ score: 60 }, { score: 60, strategy: { id: "evasive", name: "Evasive" } }, "Same score. Different opponent, same difficulty."],
-    [{ score: 60, difficulty: "hard" as const }, { score: 61, difficulty: "easy" as const, strategy: { id: "emotional", name: "Emotional" } }, "Score up 1. Different opponent, easier difficulty."],
-    [{ score: 60, difficulty: undefined }, { score: 61 }, "Score up 1. Same opponent."],
+    [{ score: 50 }, { score: 62, difficulty: "hard" as const }, "Score up 12. Same counterpart, harder difficulty."],
+    [{ score: 70 }, { score: 62 }, "Score down 8. Same counterpart, same difficulty."],
+    [{ score: 60 }, { score: 60, strategy: { id: "evasive", name: "Evasive" } }, "Same score. Different counterpart, same difficulty."],
+    [{ score: 60, difficulty: "hard" as const }, { score: 61, difficulty: "easy" as const, strategy: { id: "emotional", name: "Emotional" } }, "Score up 1. Different counterpart, easier difficulty."],
+    [{ score: 60, difficulty: undefined }, { score: 61 }, "Score up 1. Same counterpart."],
+    // A custom client scenario that drew hardball is not the same counterpart as Personal Hardball
+    [{ score: 60 }, { score: 60, mode: "client" as const, strategy: { id: "hardball", name: "Hard-line" } }, "Same score. Different counterpart, same difficulty."],
+    [{ score: 60, mode: "client" as const, packId: "fee-objection", strategy: { id: "fee-objection", name: "P" } }, { score: 60, mode: "client" as const, packId: "fee-objection", strategy: { id: "fee-objection", name: "P" } }, "Same score. Same counterpart, same difficulty."],
   ])("%j → %j", (older, newer, summary) => {
     expect(compareSessions(s({ timestamp: EARLY, ...older }), s({ timestamp: LATE, ...newer })).summary).toBe(summary);
   });
@@ -163,7 +166,7 @@ describe("compareSessions summary", () => {
       compareSessions(s({ timestamp: EARLY, score: "x" as unknown as number }), s({ timestamp: LATE })).summary,
     ];
     expect(summaries[1]).toBe("Score down 100. You missed the walk-away both times.");
-    expect(summaries[2]).toBe("Scores unavailable. Same opponent, same difficulty.");
+    expect(summaries[2]).toBe("Scores unavailable. Same counterpart, same difficulty.");
     for (const line of summaries) {
       expect(words(line)).toBeLessThanOrEqual(14);
       expect(line).not.toMatch(/!|\n|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
@@ -193,12 +196,12 @@ describe("compareSessions with malformed input", () => {
     expect(c.strategy).toEqual({ older: "Unknown", newer: "Hardball", same: false });
     expect(c.tactics.older).toEqual([]);
     expect(c.missed.older).toEqual([{ text: "No BATNA", both: false }]);
-    expect(c.summary).toBe("Scores unavailable. Different opponent.");
+    expect(c.summary).toBe("Scores unavailable. Different counterpart.");
   });
 
   it("survives null and primitive sessions", () => {
     expect(() => compareSessions(null as unknown as SessionResult, 5 as unknown as SessionResult)).not.toThrow();
-    expect(compareSessions({} as SessionResult, {} as SessionResult).summary).toBe("Scores unavailable. Different opponent.");
+    expect(compareSessions({} as SessionResult, {} as SessionResult).summary).toBe("Scores unavailable. Different counterpart.");
   });
 
   it("is deterministic and does not mutate its input", () => {

@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "TableStakes",
     short_name: "TableStakes",
     description:
-      "Practice tough conversations before they happen. Negotiate against AI opponents with different strategies, get scored, and improve your skills.",
+      "Rehearse the client conversation before it happens. Renewals, fee pushback and objections against an AI client, with a scored review after six exchanges.",
     start_url: "/",
     scope: "/",
     display: "standalone",

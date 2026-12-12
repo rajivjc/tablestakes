@@ -1,8 +1,9 @@
 /**
  * Server-only: sealed negotiation sessions. The server, not the browser, owns what is scored.
  *
- * Turn 1 picks the strategy (when the player chose Random) and, on Hard, the curveball and
- * its turn, then hands the browser an opaque session token: the session's claims encrypted
+ * Turn 1 picks the strategy (when the player chose Random, or wrote a custom client scenario),
+ * or binds the client pack, and on Hard the curveball and its turn, then hands the browser an
+ * opaque session token: the session's claims encrypted
  * with AES-256-GCM, so the browser can neither read the hidden strategy or curveball nor
  * change them (any edit fails the GCM tag). Every opponent reply is returned with a reply
  * MAC, an HMAC over the session id, the turn number, that turn's user message and the reply.
@@ -30,6 +31,8 @@ import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
 import { STRATEGIES } from "@/lib/strategies";
 import { CURVEBALLS } from "@/lib/curveballs";
 import { TOTAL_TURNS } from "@/lib/config";
+import { isMode, type Mode } from "@/lib/modes";
+import { getPackById } from "@/lib/packs";
 
 /** Label for the key derived from SUPABASE_SECRET_KEY; also the token's associated data. */
 export const SESSION_KEY_LABEL = "tablestakes-session-v1";
@@ -59,11 +62,22 @@ export interface SessionClaims {
   v: 1;
   /** Random session id (128 bits, base64url). Binds every reply MAC to this session. */
   sid: string;
-  strategyId: string;
-  /** True when the server picked the strategy (Random): it is revealed only in the debrief. */
+  /**
+   * "personal" or "client". Absent in tokens issued before modes existed, which read as
+   * personal (such a token is at most 24 hours old).
+   */
+  mode?: Mode;
+  /** The opponent strategy. Absent in a client-pack session, whose client is the pack's. */
+  strategyId?: string;
+  /** Client conversations: the pack whose client brief plays the other side. */
+  packId?: string;
+  /**
+   * True when the server picked who the other side is (Random strategy, a custom client
+   * scenario, or a pack's hidden profile): it is revealed only in the debrief.
+   */
   hidden: boolean;
   difficulty: Difficulty;
-  /** SHA-256 of the scenario text, so the scenario cannot change mid-session. */
+  /** SHA-256 of the scenario text (or of the pack id), so the scenario cannot change mid-session. */
   scenarioRef: string;
   curveballId?: string;
   curveballTurn?: number;
@@ -121,34 +135,72 @@ export function scenarioRef(scenario: string): string {
   return createHash("sha256").update(scenario, "utf8").digest("base64url");
 }
 
+/** What turn 1 asked for: the mode and, per mode, a strategy choice or a pack. */
+export interface SessionStart {
+  mode: Mode;
+  /** Personal mode: "random" or a strategy id. Must be absent in client mode. */
+  strategyChoice?: unknown;
+  /** Client mode: a pack id, or absent for a custom scenario. Must be absent in personal mode. */
+  packId?: unknown;
+}
+
+/** The scenario binding for a pack session: the pack id, not the text (the server owns it). */
+export function packScenarioRef(packId: string): string {
+  return scenarioRef(`pack:${packId}`);
+}
+
 /**
- * Claims for a new session. `strategyChoice` is "random" or a strategy id; null for anything
- * else. Random picks the strategy here; Hard picks a curveball and its turn here.
+ * Claims for a new session; null when the start is not valid for its mode.
+ *
+ * - Personal: `strategyChoice` is "random" (the server picks, hidden) or a strategy id (visible).
+ * - Client, with a pack: the pack's hidden client plays the other side (revealed in the debrief).
+ * - Client, custom scenario: the server picks a strategy, hidden, revealed as a client profile.
+ *
+ * Hard picks a curveball and its turn here, in every mode. `scenario` is the scenario text for
+ * a text session; a pack session binds the pack id instead.
  */
 export function newSessionClaims(
-  strategyChoice: unknown,
+  start: SessionStart,
   difficulty: Difficulty,
   scenario: string,
   now = Date.now()
 ): SessionClaims | null {
-  let strategyId: string;
+  let strategyId: string | undefined;
+  let packId: string | undefined;
   let hidden: boolean;
-  if (strategyChoice === "random") {
-    strategyId = STRATEGIES[randomInt(STRATEGIES.length)].id;
+  if (start.mode === "personal") {
+    if (start.packId !== undefined) return null;
+    if (start.strategyChoice === "random") {
+      strategyId = STRATEGIES[randomInt(STRATEGIES.length)].id;
+      hidden = true;
+    } else if (typeof start.strategyChoice === "string" && STRATEGIES.some((s) => s.id === start.strategyChoice)) {
+      strategyId = start.strategyChoice;
+      hidden = false;
+    } else {
+      return null;
+    }
+  } else if (start.mode === "client") {
+    if (start.strategyChoice !== undefined) return null;
+    if (start.packId !== undefined) {
+      const pack = getPackById(start.packId);
+      if (!pack) return null;
+      packId = pack.id;
+    } else {
+      strategyId = STRATEGIES[randomInt(STRATEGIES.length)].id;
+    }
     hidden = true;
-  } else if (typeof strategyChoice === "string" && STRATEGIES.some((s) => s.id === strategyChoice)) {
-    strategyId = strategyChoice;
-    hidden = false;
   } else {
     return null;
   }
   const claims: SessionClaims = {
     v: 1,
     sid: randomBytes(16).toString("base64url"),
-    strategyId,
+    mode: start.mode,
+    ...(strategyId ? { strategyId } : {}),
+    ...(packId ? { packId } : {}),
     hidden,
     difficulty,
-    scenarioRef: scenarioRef(scenario),
+    scenarioRef: packId ? packScenarioRef(packId) : scenarioRef(scenario),
     iat: now,
   };
   if (difficulty === "hard") {
@@ -156,6 +208,11 @@ export function newSessionClaims(
     claims.curveballTurn = CURVEBALL_TURNS[randomInt(CURVEBALL_TURNS.length)];
   }
   return claims;
+}
+
+/** The session's mode: tokens from before modes read as personal. */
+export function sessionMode(claims: SessionClaims): Mode {
+  return claims.mode ?? "personal";
 }
 
 /** Encrypt the claims into an opaque token. Null when no key is configured. */
@@ -175,8 +232,16 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 function isClaims(v: unknown): v is SessionClaims {
   if (!isObj(v) || v.v !== 1) return false;
   if (typeof v.sid !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(v.sid)) return false;
-  if (typeof v.strategyId !== "string" || !STRATEGIES.some((s) => s.id === v.strategyId)) return false;
+  if (v.mode !== undefined && !isMode(v.mode)) return false;
+  if (v.packId !== undefined) {
+    // A pack session: client mode, the pack's client, no strategy
+    if (v.mode !== "client" || typeof v.packId !== "string" || !getPackById(v.packId)) return false;
+    if (v.strategyId !== undefined || v.hidden !== true) return false;
+  } else if (typeof v.strategyId !== "string" || !STRATEGIES.some((s) => s.id === v.strategyId)) {
+    return false;
+  }
   if (typeof v.hidden !== "boolean") return false;
+  if (v.mode === "client" && v.hidden !== true) return false;
   if (!DIFFICULTIES.some((d) => d.id === v.difficulty)) return false;
   if (typeof v.scenarioRef !== "string" || !v.scenarioRef) return false;
   if (typeof v.iat !== "number" || !Number.isFinite(v.iat)) return false;

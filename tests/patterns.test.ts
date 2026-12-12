@@ -103,7 +103,7 @@ describe("2. declining trend", () => {
 describe("3. strategy weakness", () => {
   it("fires when 3+ sessions against one strategy average under 45", () => {
     expect(detectPatterns(sessions([44, 44, 44], HARDBALL))).toEqual([
-      { type: "weakness", message: "You tend to struggle against Hardball opponents. Practice more against this style." },
+      { type: "weakness", message: "You tend to struggle against Hardball counterparts. Practice more against this style." },
     ]);
   });
 
@@ -121,12 +121,67 @@ describe("4. strategy strength", () => {
   it("fires when 3+ sessions against one strategy average over 70, with a rounded average", () => {
     // avg 73.33 -> 73; no trend and no streak.
     expect(detectPatterns(sessions([90, 60, 70], HARDBALL))).toEqual([
-      { type: "strength", message: "You handle Hardball opponents well — avg score 73." },
+      { type: "strength", message: "You handle Hardball counterparts well — avg score 73." },
     ]);
   });
 
   it("does not fire at an average of exactly 70", () => {
     expect(detectPatterns(sessions([80, 60, 70], HARDBALL))).toEqual([]);
+  });
+});
+
+describe("3–4. client sessions", () => {
+  /** A Client conversations session on a pack, or on a custom scenario (no pack). */
+  function client(score: number, packId: string | null, strategy: { id: string; name: string }): SessionResult {
+    const s = session(score, strategy);
+    return {
+      ...s,
+      mode: "client",
+      ...(packId ? { packId } : {}),
+      scenario: { title: packId ? "Renewal with a price rise" : "Custom Scenario", description: "", isCustom: !packId },
+    };
+  }
+  const PROFILE = { id: "renewal-price-rise", name: "Needs a visible win" };
+
+  it("words a weak pack per pack, not as \"<profile> counterparts\"", () => {
+    const list = [30, 30, 30].map((sc) => client(sc, "renewal-price-rise", PROFILE));
+    expect(detectPatterns(list)).toEqual([
+      { type: "streak", message: MESSAGES.lowStreak },
+      { type: "weakness", message: "Your reviews on \u201cRenewal with a price rise\u201d average 30. Worth another run." },
+    ]);
+  });
+
+  it("words a strong pack per pack, and strips quotes the title already has", () => {
+    const list = [90, 60, 70].map((sc) => client(sc, "fee-objection", { id: "fee-objection", name: "Assumes it's included" }));
+    const messages = detectPatterns(list).map((i) => i.message);
+    expect(messages).toEqual(["Your reviews on \u201cYou\u2019re too expensive\u201d average 73."]);
+    expect(messages.join(" ")).not.toMatch(/counterparts|Assumes/);
+  });
+
+  it("keeps a custom client scenario out of the Personal group with the same strategy id", () => {
+    // Two Personal Hardball games plus one custom client scenario that drew hardball: no group
+    // reaches 3, so no Hardball insight. Before, the three were mixed under one label.
+    const list = [
+      session(44, HARDBALL),
+      client(44, null, { id: "hardball", name: "Hard-line" }),
+      session(44, HARDBALL),
+    ];
+    expect(detectPatterns(list)).toEqual([]);
+  });
+
+  it("forms no group from custom client scenarios, whatever strategy they drew", () => {
+    const list = [44, 44, 44].map((sc) => client(sc, null, { id: "hardball", name: "Hard-line" }));
+    expect(detectPatterns(list)).toEqual([]);
+  });
+
+  it("still reports Personal Hardball once three Personal games exist, with client games beside them", () => {
+    const list = [
+      ...sessions([44, 44, 44], HARDBALL),
+      client(44, null, { id: "hardball", name: "Hard-line" }),
+    ];
+    expect(detectPatterns(list).filter((i) => i.type === "weakness")).toEqual([
+      { type: "weakness", message: "You tend to struggle against Hardball counterparts. Practice more against this style." },
+    ]);
   });
 });
 

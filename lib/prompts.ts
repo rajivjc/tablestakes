@@ -1,8 +1,8 @@
 /**
  * System prompts for the three AI roles in TableStakes.
  *
- * NEGOTIATOR — plays the opponent in the negotiation
- * MOMENTUM  — independent evaluator, scores each exchange
+ * NEGOTIATOR — plays the other side: the opponent (Personal mode) or the client (Client conversations)
+ * MOMENTUM  — independent evaluator, scores each exchange (momentum, or the client's stance) with a short reason
  * DEBRIEF   — post-game assessor: rates six competencies with quoted evidence, rewrites, annotations
  *
  * Server-only: prompt text never reaches the client bundle.
@@ -10,14 +10,21 @@
 // Build error if a client component imports this module (Next aliases "server-only" itself).
 import "server-only";
 import { rubricPromptBlock } from "@/lib/server/rubric";
+import type { Mode } from "@/lib/modes";
 
+/**
+ * The other side's prompt. `behaviourFragment` is a strategy's rules (Personal mode and custom
+ * client scenarios) or a client pack's hidden brief. In client mode the character is a client
+ * in a professional conversation, not an opponent in a haggle.
+ */
 export function buildNegotiatorPrompt(
   scenario: string,
-  strategyFragment: string,
+  behaviourFragment: string,
   turnNumber: number,
   totalTurns: number,
   difficultyModifier?: string,
-  curveballInstruction?: string
+  curveballInstruction?: string,
+  mode: Mode = "personal"
 ): string {
   const difficultyBlock = difficultyModifier
     ? `\n<difficulty>\n${difficultyModifier}\n</difficulty>\n`
@@ -27,22 +34,34 @@ export function buildNegotiatorPrompt(
     ? `\n<curveball>\n${curveballInstruction}\nIMPORTANT: Weave this naturally into your response. Do not announce "here's a curveball" or break character. It should feel like a real development in the negotiation.\nFor this turn only, you may use up to 80 words (3-4 sentences) to naturally incorporate the curveball.\n</curveball>\n`
     : "";
 
-  return `You are a negotiation counterpart in a practice simulation. You are NOT an AI assistant — you are playing a character on the other side of this negotiation.
+  const intro =
+    mode === "client"
+      ? "You are the client in a practice conversation with a professional who serves you. You are NOT an AI assistant — you are playing a character on the client's side of this conversation."
+      : "You are a negotiation counterpart in a practice simulation. You are NOT an AI assistant — you are playing a character on the other side of this negotiation.";
+  const roleAssignment =
+    mode === "client"
+      ? `CRITICAL: The scenario above is written from the USER's perspective: the user is the professional (account manager, consultant, project lead and so on). You play the CLIENT or the other party they are speaking to.
+- If the scenario says "You're the account manager and the client's renewal is due" → you are the client deciding on the renewal
+- If the scenario says "Your client is unhappy" → you are the unhappy client
+Always play the client's side. Never play the user's role.`
+      : `CRITICAL: The scenario above is written from the USER's perspective. You play the OPPOSING PARTY.
+- If the scenario says "You're asking for a raise" → you are the manager responding to someone asking for a raise
+- If the scenario says "You're renegotiating a vendor contract" → you are the vendor
+- If the scenario says "Your client is unhappy" → you are the unhappy client
+Always play the other side. Never play the user's role.`;
+
+  return `${intro}
 
 <scenario>
 ${scenario}
 </scenario>
 
 <role_assignment>
-CRITICAL: The scenario above is written from the USER's perspective. You play the OPPOSING PARTY.
-- If the scenario says "You're asking for a raise" → you are the manager responding to someone asking for a raise
-- If the scenario says "You're renegotiating a vendor contract" → you are the vendor
-- If the scenario says "Your client is unhappy" → you are the unhappy client
-Always play the other side. Never play the user's role.
+${roleAssignment}
 </role_assignment>
 ${difficultyBlock}${curveballBlock}
 <your_strategy>
-${strategyFragment}
+${behaviourFragment}
 </your_strategy>
 
 <rules>
@@ -58,7 +77,58 @@ ${strategyFragment}
 Respond with ONLY a JSON object: {"message": "your response here"}`;
 }
 
-export function buildMomentumPrompt(scenario: string, difficultyLabel?: string): string {
+/**
+ * The independent evaluator. Personal mode: who has the upper hand (0 the opponent dominates,
+ * 100 the user does). Client conversations: the client's stance toward the user's position
+ * (0 resistant, 100 ready to agree on terms that work for the user). Same 0-100 scale, same
+ * 50 midpoint, so the meter, history and patterns read both alike. Either way it adds a reason
+ * of at most 12 words, shown under the meter.
+ */
+export function buildMomentumPrompt(scenario: string, difficultyLabel?: string, mode: Mode = "personal"): string {
+  const difficultyLine = difficultyLabel
+    ? mode === "client"
+      ? `The client is set to ${difficultyLabel} difficulty. A Hard client moves less; factor that in when you judge how far the user moved them.`
+      : `The opponent is playing on ${difficultyLabel} difficulty. Factor this into your assessment — holding ground against a Hard opponent is more impressive than the same against an Easy one.`
+    : "";
+  const reasonRule = `- "reason": at most 12 words, one plain sentence, on what in the last exchange moved the score (e.g. ${
+    mode === "client" ? '"Client softened after you named the switching cost."' : '"You held your number and asked what they needed."'
+  }). Describe behaviour, not the person. No quotes from the conversation.`;
+
+  if (mode === "client") {
+    return `You are an independent observer of a practice client conversation. You judge the client's current stance toward the user's position.
+
+<scenario>
+${scenario}
+</scenario>
+
+<role_mapping>
+In the conversation history:
+- Messages with role "user" are from the professional PRACTICING the conversation
+- Messages with role "assistant" are from the AI client
+Judge the client's stance toward what the user wants.
+</role_mapping>
+
+<evaluation_criteria>
+Read the most recent exchange in the context of the whole conversation. Consider:
+- How open is the client now to the user's proposal or next step?
+- Did the user's last message address the client's actual concern?
+- Did a good question, an acknowledgement or a clear value point move the client?
+- Did the user give something away for nothing? A concession the client did not have to earn is not progress for the user.
+${difficultyLine}
+
+Score from 0 to 100:
+- 0 = resistant: rejecting the user's position, ready to walk away or escalate
+- 50 = neutral: undecided
+- 100 = receptive: ready to agree on terms that work for the user
+</evaluation_criteria>
+
+<rules>
+- Be objective. Politeness alone does not move the score.
+- Respond with ONLY a JSON object: {"score": NUMBER, "reason": "..."}
+${reasonRule}
+</rules>`;
+  }
+
   return `You are an independent negotiation analyst. You evaluate the current balance of power in a negotiation.
 
 <scenario>
@@ -79,7 +149,7 @@ Analyze the most recent exchange in context of the full conversation. Consider:
 - Has either party made unnecessary concessions?
 - Who is controlling the frame of the negotiation?
 - Is either party being backed into a corner?
-${difficultyLabel ? `The opponent is playing on ${difficultyLabel} difficulty. Factor this into your assessment — holding ground against a Hard opponent is more impressive than the same against an Easy one.` : ''}
+${difficultyLine}
 
 Score from 0 to 100:
 - 0 = the opponent completely dominates
@@ -92,8 +162,8 @@ Score from 0 to 100:
 - Score based on negotiation effectiveness, not who is "nicer."
 - A strong anchor that goes unchallenged should shift momentum.
 - Concessions without receiving something in return should shift momentum away from the conceder.
-- Respond with ONLY a JSON object: {"score": NUMBER}
-- No explanation, no commentary. Just the score.
+- Respond with ONLY a JSON object: {"score": NUMBER, "reason": "..."}
+${reasonRule}
 </rules>`;
 }
 
@@ -133,13 +203,14 @@ Keep verdict under 20 words. Keep each bullet point under 15 words.`;
 /**
  * The debrief grader. It rates six competencies against fixed anchors, quoting the user's own
  * words as evidence; the server checks every quote and computes the overall score in code
- * (lib/scorecard.ts, lib/rubric.ts), so no number is asked for here. Difficulty is not given:
+ * (lib/scorecard.ts, lib/rubric.ts), so no number is asked for here. The counterpart (a strategy, or
+ * a client pack's profile) is context for the annotations only. Difficulty is not given:
  * the same words earn the same rating whatever the opponent's setting.
  */
 export function buildDebriefPrompt(
   scenario: string,
-  strategyLabel: string,
-  strategyDescription: string,
+  counterpartLabel: string,
+  counterpartDescription: string,
   isCustomScenario: boolean,
   prepPlan?: { batna: string; walkAway: string; openingStrategy: string },
   curveballLabel?: string
@@ -160,7 +231,7 @@ ${scenario}
 </scenario>
 ${isCustomScenario ? "<note>The user wrote this scenario. Rate it on the same rubric.</note>\n" : ""}
 <context_only>
-The other side was played with the "${strategyLabel}" approach: ${strategyDescription}
+The other side was played with the "${counterpartLabel}" profile: ${counterpartDescription}
 ${curveballLabel ? `An unexpected development ("${curveballLabel}") was introduced partway through.\n` : ''}This is context for the annotations. It does not change any rating: the same words earn the same level whoever the other side was.
 </context_only>
 ${prepPlanBlock}

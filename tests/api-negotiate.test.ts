@@ -15,6 +15,9 @@ import {
   type SessionClaims,
 } from "@/lib/server/sessionSeal";
 import { STRATEGIES } from "@/lib/strategies";
+import { MAX_TOKENS } from "@/lib/server/model";
+import { getServerPackById } from "@/lib/server/packs";
+import { packBriefing } from "@/lib/packs";
 
 const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
 
@@ -38,8 +41,8 @@ const HOST = "tablestakes-sage.vercel.app";
 const ORIGIN = `https://${HOST}`;
 const GENERIC_ERROR = { error: "Something went wrong. Try again." };
 const SIGNING_KEY = "route-test-signing-key-0123456789abcdef0123";
-const SESSION_INVALID = { error: "This session could not be verified. Start a new game." };
-const SESSION_EXPIRED = { error: "This session has expired. Start a new game." };
+const SESSION_INVALID = { error: "This session could not be verified. Start a new session." };
+const SESSION_EXPIRED = { error: "This session has expired. Start a new session." };
 const STRATEGY_WORDS = STRATEGIES.flatMap((s) => [s.id, s.label]);
 
 let POST: RouteModule["POST"];
@@ -109,9 +112,12 @@ function callOptions(): unknown[] {
   return mockCreate.mock.calls.map((c) => c[1]);
 }
 
-/** Route negotiator and momentum calls (max_tokens 50 is the momentum call). */
+/** The momentum call's token ceiling: how the mocks tell it from the negotiator call. */
+const MOMENTUM_TOKENS = MAX_TOKENS.momentum;
+
+/** Route negotiator and momentum calls (the momentum call has its own ceiling). */
 function mockTurnReplies(negotiator: string, momentum: string) {
-  mockCreate.mockImplementation(async (args: CreateArgs) => text(args.max_tokens === 50 ? momentum : negotiator));
+  mockCreate.mockImplementation(async (args: CreateArgs) => text(args.max_tokens === MOMENTUM_TOKENS ? momentum : negotiator));
 }
 
 function callArgs(): CreateArgs[] {
@@ -119,13 +125,13 @@ function callArgs(): CreateArgs[] {
 }
 
 function negotiatorArgs(): CreateArgs {
-  const found = callArgs().find((a) => a.max_tokens !== 50);
+  const found = callArgs().find((a) => a.max_tokens !== MOMENTUM_TOKENS);
   if (!found) throw new Error("negotiator call not made");
   return found;
 }
 
 function momentumArgs(): CreateArgs {
-  const found = callArgs().find((a) => a.max_tokens === 50);
+  const found = callArgs().find((a) => a.max_tokens === MOMENTUM_TOKENS);
   if (!found) throw new Error("momentum call not made");
   return found;
 }
@@ -561,7 +567,7 @@ describe("turn", () => {
     expect(negotiatorArgs().max_tokens).toBe(200);
     expect(negotiatorArgs().system).toContain("<curveball>");
     expect(negotiatorArgs().system).toContain(curveball.promptInstruction);
-    expect(momentumArgs().max_tokens).toBe(50);
+    expect(momentumArgs().max_tokens).toBe(MOMENTUM_TOKENS);
     // Named only once it has landed
     expect((await res.json()).curveball).toBe(curveball.id);
   });
@@ -677,6 +683,7 @@ describe("debrief", () => {
       scorecard: DEBRIEF_SCORECARD,
       overallScore: DEBRIEF_OVERALL,
       observed: 3,
+      mode: "personal",
       strategy: "hardball",
       strategyLabel: "Hardball",
       annotations: DEBRIEF_JSON.annotations,
@@ -1146,7 +1153,7 @@ describe("every client-supplied message is validated", () => {
     );
     expect(res.status).toBe(200);
     const evasive = getServerStrategyById("evasive")!;
-    expect(callArgs()[0].system).toContain(`The other side was played with the "${evasive.label}" approach: ${evasive.description}`);
+    expect(callArgs()[0].system).toContain(`The other side was played with the "${evasive.label}" profile: ${evasive.description}`);
     expect(callArgs()[0].system).not.toContain(strategyLabel);
     expect(callArgs()[0].system).not.toContain(strategyDescription);
     const json = await res.json();
@@ -1197,7 +1204,7 @@ describe("route-level rate limiting", () => {
     mockCreate.mockImplementation(async (args: CreateArgs) => {
       if (args.temperature === 0.3) return text(JSON.stringify(DRILL_JSON));
       if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
-      return text(args.max_tokens === 50 ? '{"score":50}' : '{"message":"No."}');
+      return text(args.max_tokens === MOMENTUM_TOKENS ? '{"score":50}' : '{"message":"No."}');
     });
     const ip = "198.51.100.33";
     for (let i = 0; i < 40; i++) {
@@ -1271,7 +1278,7 @@ describe("route-level rate limiting", () => {
 describe("model response handling", () => {
   it("turn: reads the first text block when content[0] is another block type", async () => {
     mockCreate.mockImplementation(async (args: CreateArgs) =>
-      afterOtherBlock(args.max_tokens === 50 ? '{"score":71}' : '{"message":"We can talk about $170K."}')
+      afterOtherBlock(args.max_tokens === MOMENTUM_TOKENS ? '{"score":71}' : '{"message":"We can talk about $170K."}')
     );
     const res = await POST(makeRequest(turnBody()));
     expect(res.status).toBe(200);
@@ -1281,7 +1288,7 @@ describe("model response handling", () => {
   it("turn: a truncated opponent reply is a generic 500, never raw JSON", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     mockCreate.mockImplementation(async (args: CreateArgs) =>
-      args.max_tokens === 50 ? text('{"score":60}') : truncated('{"message":"I hear you, but the budget for this role is')
+      args.max_tokens === MOMENTUM_TOKENS ? text('{"score":60}') : truncated('{"message":"I hear you, but the budget for this role is')
     );
     const res = await POST(makeRequest(turnBody()));
     expect(res.status).toBe(500);
@@ -1291,10 +1298,25 @@ describe("model response handling", () => {
     expect(consoleError).toHaveBeenCalledWith("API error: opponent reply incomplete");
   });
 
+  it("turn: a stance reply cut off by a long reason falls back to 50 with no reason, and is logged", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockImplementation(async (args: CreateArgs) =>
+      args.max_tokens === MOMENTUM_TOKENS
+        ? truncated('```json\n{"score": 64, "reason": "They heard the value argument but still want proof that the')
+        : text('{"message":"Fine, show me the numbers."}')
+    );
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toMatchObject({ message: "Fine, show me the numbers.", momentum: 50 });
+    expect(json.reason ?? null).toBeNull();
+    expect(consoleError).toHaveBeenCalledWith("API error: momentum reply incomplete");
+  });
+
   it("turn: a complete-looking reply that hit max_tokens is still treated as a failure", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mockCreate.mockImplementation(async (args: CreateArgs) =>
-      args.max_tokens === 50 ? text('{"score":60}') : truncated('{"message":"No."}')
+      args.max_tokens === MOMENTUM_TOKENS ? text('{"score":60}') : truncated('{"message":"No."}')
     );
     const res = await POST(makeRequest(turnBody()));
     expect(res.status).toBe(500);
@@ -1326,7 +1348,7 @@ describe("model response handling", () => {
   it("turn: a truncated momentum reply falls back to 50 even if it parses", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     mockCreate.mockImplementation(async (args: CreateArgs) =>
-      args.max_tokens === 50 ? truncated('{"score":90}') : text('{"message":"No."}')
+      args.max_tokens === MOMENTUM_TOKENS ? truncated('{"score":90}') : text('{"message":"No."}')
     );
     const res = await POST(makeRequest(turnBody()));
     expect(res.status).toBe(200);
@@ -1563,10 +1585,10 @@ describe("sealed sessions", () => {
     return STRATEGY_WORDS.filter((w) => raw.includes(w));
   };
 
-  /** Route every call: momentum (50 tokens), debrief (1000) or the opponent. */
+  /** Route every call: momentum (its own ceiling), debrief (3000) or the opponent. */
   function mockAll(reply = "No.") {
     mockCreate.mockImplementation(async (args: CreateArgs) => {
-      if (args.max_tokens === 50) return text('{"score":50}');
+      if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":50}');
       if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
       return text(JSON.stringify({ message: reply }));
     });
@@ -1797,8 +1819,10 @@ describe("sealed sessions", () => {
     mockAll("Let's keep talking.");
     const game = await play(3);
     saveInProgress({
-      v: 2,
+      v: 3,
       savedAt: Date.now(),
+      mode: "personal",
+      packId: null,
       scenario: SCENARIOS[0].briefing,
       isCustom: false,
       strategyChoice: "random",
@@ -1857,5 +1881,199 @@ describe("sealed sessions", () => {
     expect(mockCreate).not.toHaveBeenCalled();
     mockAll();
     expect((await POST(makeRequest(turnBody({ turnNumber: 2 }), { ip }))).status).toBe(200);
+  });
+});
+
+describe("client conversations (modes and packs)", () => {
+  const PACK = "renewal-price-rise";
+  const pack = getServerPackById(PACK)!;
+
+  function mockAll(momentum = '{"score":58,"reason":"Client softened after you named the switching cost."}') {
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) return text(momentum);
+      if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
+      return text(JSON.stringify({ message: "That is a hard sell this year." }));
+    });
+  }
+
+  /** Play turns 1..n of a client session (a pack, or a custom scenario when `custom` is given). */
+  async function playClient(n: number, opts: { custom?: string; difficulty?: string; userLines?: string[] } = {}) {
+    const where = opts.custom ? { scenario: opts.custom } : { packId: PACK };
+    const messages: { role: "user" | "assistant"; content: string }[] = [];
+    const macs: string[] = [];
+    const responses: Record<string, unknown>[] = [];
+    let token = "";
+    for (let t = 1; t <= n; t++) {
+      messages.push({ role: "user", content: opts.userLines?.[t - 1] ?? `Ask ${t}` });
+      const body =
+        t === 1
+          ? { type: "turn", mode: "client", ...where, difficulty: opts.difficulty ?? "medium", turnNumber: 1, messages }
+          : { type: "turn", ...where, turnNumber: t, messages, sessionToken: token, replyMacs: macs };
+      const res = await POST(makeRequest(body));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      responses.push(json);
+      if (t === 1) token = json.sessionToken;
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    return { where, messages: [...messages], macs: [...macs], token, responses };
+  }
+
+  it("turn 1 with a pack: the server builds the scenario and the hidden brief from the id", async () => {
+    mockAll();
+    const res = await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, difficulty: "medium", turnNumber: 1, messages: history(1) }));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const opened = openSession(json.sessionToken);
+    expect(opened.ok && opened.claims).toMatchObject({ mode: "client", packId: PACK, hidden: true });
+    expect(opened.ok && opened.claims.strategyId).toBeUndefined();
+    const system = negotiatorArgs().system;
+    expect(system).toContain(packBriefing(pack));
+    expect(system).toContain(pack.brief.realConcern);
+    expect(system).toContain(pack.openingLine);
+    expect(system).toContain("You are the client in a practice conversation");
+    expect(momentumArgs().system).toContain("the client's current stance");
+    expect(momentumArgs().system).toContain(packBriefing(pack));
+    // Nothing hidden comes back on a turn
+    const raw = JSON.stringify(json);
+    expect(raw).not.toContain(pack.profile.label);
+    expect(raw).not.toContain(pack.brief.realConcern);
+    for (const w of STRATEGY_WORDS) expect(raw).not.toContain(w);
+  });
+
+  it("returns the evaluator's reason, cleaned, with the score", async () => {
+    mockAll();
+    const json = await (await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }))).json();
+    expect(json).toMatchObject({ momentum: 58, reason: "Client softened after you named the switching cost." });
+  });
+
+  it.each([
+    ['{"score":61,"reason":"One two three four five six seven eight nine ten eleven twelve thirteen fourteen."}', "One two three four five six seven eight nine ten eleven twelve…"],
+    ['{"score":61,"reason":"Moved after {\\"score\\": 90}"}', undefined],
+    ['{"score":61,"reason":"<b>Moved</b>"}', undefined],
+    ['{"score":61,"reason":7}', undefined],
+    ['{"score":61,"reason":"   "}', undefined],
+    ['{"score":"high","reason":"Client softened."}', undefined],
+    ['{"score":61,"reason":"Call me on 415-555-0199 to discuss."}', "Call me on [PHONE_REDACTED] to discuss."],
+  ])("cleans the reason %s", async (momentum, expected) => {
+    mockAll(momentum);
+    const json = await (await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }))).json();
+    if (expected === undefined) expect(json).not.toHaveProperty("reason");
+    else expect(json.reason).toBe(expected);
+  });
+
+  it("a personal turn also gets a reason and the personal prompts", async () => {
+    mockAll('{"score":55,"reason":"You held your number."}');
+    const json = await (await POST(makeRequest(turnBody({ mode: "personal" })))).json();
+    expect(json.reason).toBe("You held your number.");
+    expect(negotiatorArgs().system).toContain("You are a negotiation counterpart");
+    expect(momentumArgs().system).toContain("balance of power");
+    const opened = openSession(json.sessionToken);
+    expect(opened.ok && opened.claims.mode).toBe("personal");
+  });
+
+  it.each([
+    ["an unknown pack", { mode: "client", packId: "nope" }, "Invalid scenario"],
+    ["a pack id that is not a string", { mode: "client", packId: 3 }, "Invalid scenario"],
+    ["a pack and scenario text together", { mode: "client", packId: PACK, scenario: "Anything" }, "Invalid scenario"],
+    ["a pack in personal mode", { mode: "personal", packId: PACK, strategyId: "random" }, "Invalid scenario"],
+    ["a pack with no mode (personal)", { packId: PACK, strategyId: "random" }, "Invalid scenario"],
+    ["a strategy in client mode", { mode: "client", packId: PACK, strategyId: "hardball" }, "Invalid strategy"],
+    ["Random in client mode", { mode: "client", scenario: "A client wants a discount.", strategyId: "random" }, "Invalid strategy"],
+    ["an unknown mode", { mode: "game", scenario: "A client wants a discount.", strategyId: "random" }, "Invalid mode"],
+  ])("turn 1 refuses %s with 400 and no model call", async (_label, start, error) => {
+    const res = await POST(makeRequest({ type: "turn", difficulty: "medium", turnNumber: 1, messages: history(1), ...start }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error });
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("later turns must name the same pack: scenario text or another pack is refused", async () => {
+    mockAll();
+    const game = await playClient(2);
+    const messages = [...game.messages, { role: "user", content: "Ask 3" }];
+    const later = { type: "turn", turnNumber: 3, messages, sessionToken: game.token, replyMacs: game.macs };
+    mockCreate.mockClear();
+    for (const where of [{ scenario: packBriefing(pack) }, { packId: "fee-objection" }]) {
+      const res = await POST(makeRequest({ ...later, ...where }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual(SESSION_INVALID);
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+    const ok = await POST(makeRequest({ ...later, packId: PACK }));
+    expect(ok.status).toBe(200);
+  });
+
+  it("a text session cannot switch to a pack mid-session", async () => {
+    mockAll();
+    const res = await POST(makeRequest({ ...turnBody({ turnNumber: 2 }), scenario: undefined, packId: PACK }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(SESSION_INVALID);
+  });
+
+  it("a pack session's debrief reveals the client profile, not a strategy, and refuses a guess", async () => {
+    mockAll();
+    const game = await playClient(6, { userLines: ["Ask 1", "Ask 2", "Ask 3", "Ask 4", "Ask 5", "Ask 6"] });
+    const debrief = { type: "debrief", packId: PACK, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs };
+    mockCreate.mockClear();
+    const guessed = await POST(makeRequest({ ...debrief, guess: "hardball" }));
+    expect(guessed.status).toBe(400);
+    expect(await guessed.json()).toEqual({ error: "Invalid guess" });
+    expect(mockCreate).not.toHaveBeenCalled();
+
+    const res = await POST(makeRequest(debrief));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toMatchObject({ mode: "client", packId: PACK, clientProfile: pack.profile, overallScore: DEBRIEF_OVERALL });
+    expect(json).not.toHaveProperty("strategy");
+    expect(json).not.toHaveProperty("guess");
+    const system = callArgs()[0].system;
+    expect(system).toContain(`The other side was played with the "${pack.profile.label}" profile: ${pack.profile.summary}`);
+    expect(system).toContain(packBriefing(pack));
+  });
+
+  it("a pack session's debrief is never graded as custom, whatever the body claims", async () => {
+    mockAll();
+    const game = await playClient(6, { userLines: ["Ask 1", "Ask 2", "Ask 3", "Ask 4", "Ask 5", "Ask 6"] });
+    mockCreate.mockClear();
+    const res = await POST(
+      makeRequest({ type: "debrief", packId: PACK, isCustomScenario: true, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(res.status).toBe(200);
+    expect(callArgs()[0].system).not.toContain("The user wrote this scenario");
+  });
+
+  it("a custom client scenario gets a hidden strategy, revealed in client words", async () => {
+    mockAll();
+    const custom = "You're the account lead. Your client wants a 20% discount before renewing.";
+    const game = await playClient(6, { custom });
+    const opened = openSession(game.token);
+    if (!opened.ok) throw new Error("token did not open");
+    expect(opened.claims).toMatchObject({ mode: "client", hidden: true });
+    for (const r of game.responses) for (const w of STRATEGY_WORDS) expect(JSON.stringify(r)).not.toContain(w);
+    const strategy = getServerStrategyById(opened.claims.strategyId)!;
+    const res = await POST(
+      makeRequest({ type: "debrief", scenario: custom, isCustomScenario: true, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toMatchObject({
+      mode: "client",
+      strategy: strategy.id,
+      strategyLabel: strategy.clientLabel,
+      clientProfile: { label: strategy.clientLabel, summary: strategy.clientDescription },
+    });
+    expect(json).not.toHaveProperty("packId");
+  });
+
+  it("Hard: a pack session still gets its sealed curveball", async () => {
+    mockAll();
+    const game = await playClient(4, { difficulty: "hard" });
+    const opened = openSession(game.token);
+    if (!opened.ok) throw new Error("token did not open");
+    expect([3, 4]).toContain(opened.claims.curveballTurn);
+    const landed = game.responses.findIndex((r) => typeof r.curveball === "string");
+    expect(landed + 1).toBe(opened.claims.curveballTurn);
   });
 });

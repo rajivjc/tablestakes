@@ -68,20 +68,28 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/no expert has rated these conversations/);
   });
 
-  it("keeps the v1 live run as history with its date, n and known weaknesses, and says v2 is in validation", () => {
-    expect(text).toContain("Rubric v1 · live run, 12 December 2026 · n = 280 judge calls (14 conversations × 20 runs) · temperature 0");
-    expect(text).toMatch(/it measured rubric v1, the first version of the scorecard/);
-    expect(text).toMatch(/rubric v2 \(rewritten descriptions with examples, and a calibration paragraph in its prompt\), which is in validation/);
-    expect(text).toMatch(/no v2 numbers are published here yet\. The v1 results are kept below as history\./);
-    expect(text).toMatch(/Known weaknesses of v1\./);
+  it("publishes the rubric v2 live run per wording, with its date, n and known weaknesses, and keeps v1 as history", () => {
+    expect(text).toContain("Rubric v2 · live run, 12 December 2026 · n = 400 judge calls (20 conversations × 10 runs × 2 wordings) · temperature 0");
+    expect(text).toMatch(/Personal wording/);
+    expect(text).toMatch(/Client wording/);
+    expect(text).toContain("1,450 / 1,450");
+    expect(text).toContain("1,470 / 1,470");
+    expect(text).toMatch(/4 \/ 8/);
+    expect(text).toMatch(/3 \/ 8/);
     expect(text).toMatch(/same level for every skill on every repeat run/);
     expect(text).toMatch(/no conversation labelled weak scored above one labelled strong/);
-    expect(text).toMatch(/coarse between mediocre and weak/);
-    // No v2 figures anywhere: the only run published is v1's
-    expect(text).not.toMatch(/Rubric v2 ·|v2 run|rubric v2 scored/i);
-    expect(text).toMatch(/one of four single-line changes did not move the skill it targeted/);
+    expect(text).toMatch(/rank correlation of 0\.91 \(Personal\) and 0\.92 \(Client\)/);
+    // The earlier v2 runs and what they found are said plainly
+    expect(text).toMatch(/Two earlier v2 runs the same day found the judge sometimes quoting the other side/);
+    expect(text).toMatch(/Known weaknesses of v2\./);
+    expect(text).toMatch(/none of the three single-line changes aimed at positions and concessions moved its level/);
+    expect(text).toMatch(/different level on 10 of 120 skill ratings/);
     expect(text).toMatch(/synthetic and ranked by the author, not by expert raters/);
-    expect(text).not.toMatch(/In validation/);
+    // v1 kept as history, with its own numbers
+    expect(text).toMatch(/Rubric v1, as history\./);
+    expect(text).toMatch(/280 calls \(14 conversations × 20 runs\)/);
+    expect(text).toMatch(/2,060 of 2,060 quotes passed/);
+    expect(text).not.toMatch(/no v2 numbers are published/);
   });
 
   it("describes the drills: 21 client drills over seven moments, graded per competency; Personal keeps 16", () => {
@@ -89,7 +97,7 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/graded against the one rubric competency it practises/);
     expect(text).toMatch(/Personal keeps the original 16/);
     // No live run of the drill grader yet: no numbers, and said plainly
-    expect(text).toMatch(/The client drill grader has had no run of its own yet either: it is in validation\./);
+    expect(text).toMatch(/The client drill grader has had no run of its own yet: it is in validation\./);
   });
 
   it("uses no emoji", () => {

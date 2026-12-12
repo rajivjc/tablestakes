@@ -112,8 +112,15 @@ published summary is on `/about` ("How the judge is tested"); open follow-ups ar
 `tests/debriefPrompt.test.ts` pins the Personal prompt's hash so such a change cannot slip in
 unnoticed.
 
-**Rubric v2 (row 55): in validation, no live run yet.** v2 rewrote the anchors (examples of what
+**Rubric v2 (row 55): live run, 12 December 2026.** v2 rewrote the anchors (examples of what
 counts and what does not at every level, a "level 1 needs" line per competency) and added a
-calibration paragraph to the prompt, so the hash pin was moved on purpose and the v1 figures above
-no longer describe the live prompt. Run `EVAL_MODE=both npm run eval:debrief -- --yes` (20
-fixtures × 2 modes × 20 runs = 800 calls) before publishing any v2 figure.
+calibration paragraph. Three runs with `EVAL_MODE=both EVAL_RUNS=10` (20 fixtures × 10 runs × 2
+wordings = 400 calls, about $3.80 each). Runs 1 and 2 found the grader omitting competencies and
+quoting the other side's line as the user's; the prompt now lists all six ids, the transcript ends
+with `<user_lines>` (the quote source), and `verifyScorecard` re-cites a quote found verbatim in
+exactly one other user message. Run 3 (Personal prompt SHA-256 `5b5cdd33…`, as pinned):
+agreement 100% and overall SD 0 in both wordings; verbatim 1,450/1,450 (Personal) and
+1,470/1,470 (Client); 0% inversions; rho 0.914 / 0.920; minimal pairs 4/8 / 3/8 (positions pairs
+never move the level); 10 of 120 modal levels differ between the wordings; latency p95 12.2s /
+13.1s. Published on `/about`; follow-ups in `docs/STATUS.md` §5 #46, #47, #64. Re-run after any
+change to the debrief prompt, the transcript format or the rubric.

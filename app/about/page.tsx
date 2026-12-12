@@ -153,7 +153,7 @@ const NOT_THE_SCORE: string[] = [
   "Not a prediction of how a real conversation will go. Six exchanges with a simulated client show part of a skill at best.",
   "Not checked by people. One model reads one transcript; no expert has rated these conversations.",
   "Not about tone of voice, pace or timing. Only the words you typed are judged.",
-  "Not comparable with games from before the scorecard, which kept the earlier grader's single number. History marks those as Earlier scoring and keeps them out of the average, the trend line and comparisons.",
+  "Not comparable with games from before the scorecard, which kept the earlier grader's single number. History marks those as Earlier scoring, keeps them out of the average and the trend line, and never shows a change between an Earlier scoring number and a scorecard number.",
 ];
 
 /** Results of the live reliability run of the judge. Synthetic fixtures, author-ranked. */

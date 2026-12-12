@@ -250,8 +250,8 @@ export default function SessionCard({ session }: SessionCardProps) {
 /**
  * The stored turn-by-turn notes, shown in both the scorecard and the legacy view, each with the
  * observer's stance (Client) or momentum (Personal) change and short reason for that turn when
- * one was kept. A turn without a reason shows no reading line. With no notes, the turns that
- * have a reason are listed on their own.
+ * one was kept. A turn without a reason shows no reading line. A turn with a reason but no
+ * note is listed under its turn number; a turn with several notes shows its reading once.
  */
 export function TurnNotes({ annotations, turns, client }: { annotations: SessionResult["debrief"]["annotations"]; turns: SessionResult["turns"]; client: boolean }) {
   const byTurn = new Map(turns.map((t) => [t.turnNumber, t]));
@@ -272,23 +272,35 @@ export function TurnNotes({ annotations, turns, client }: { annotations: Session
       </p>
     );
   };
-  const rows =
-    annotations.length > 0
-      ? annotations.map((a) => ({ turn: a.turnNumber, text: a.text as string | null }))
-      : turns.filter((t) => cleanStanceReason(t.stanceReason)).map((t) => ({ turn: t.turnNumber, text: null }));
+  // One row per turn: every turn with a note, plus every turn with a reason but no note, in
+  // turn order. A turn's notes are listed together and its reading is shown once.
+  const notesByTurn = new Map<number, string[]>();
+  for (const a of annotations) {
+    const list = notesByTurn.get(a.turnNumber) ?? [];
+    list.push(a.text);
+    notesByTurn.set(a.turnNumber, list);
+  }
+  for (const t of turns) {
+    if (!notesByTurn.has(t.turnNumber) && cleanStanceReason(t.stanceReason)) notesByTurn.set(t.turnNumber, []);
+  }
+  const rows = [...notesByTurn].sort((a, b) => a[0] - b[0]);
   if (rows.length === 0) return null;
   return (
     <div data-testid="session-turn-notes">
       <p className="text-xs font-mono text-muted tracking-wider uppercase mb-2">Turn-by-Turn</p>
       <div className="space-y-1.5">
-        {rows.map((r, i) => (
-          <div key={i} className="space-y-0.5">
-            {r.text !== null ? (
-              <p className="text-xs text-gray-400 leading-relaxed">{r.text}</p>
+        {rows.map(([turn, notes]) => (
+          <div key={turn} className="space-y-0.5">
+            {notes.length > 0 ? (
+              notes.map((text, i) => (
+                <p key={i} className="text-xs text-gray-400 leading-relaxed">
+                  {text}
+                </p>
+              ))
             ) : (
-              <p className="text-[11px] font-mono text-muted">Turn {r.turn}</p>
+              <p className="text-[11px] font-mono text-muted">Turn {turn}</p>
             )}
-            {reading(r.turn)}
+            {reading(turn)}
           </div>
         ))}
       </div>

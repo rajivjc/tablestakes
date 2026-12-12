@@ -134,6 +134,11 @@ await page.getByRole('button', { name: 'Delete All' }).click();
 const personalCleared = await counts();
 expectTrue('clearing in Personal keeps the client session and drill', personalCleared.sessions === 1 && personalCleared.drills === 1, JSON.stringify(personalCleared));
 await historySwitch('Client conversations').click(); await page.waitForTimeout(300);
+// An open drill clear confirm does not carry over to the other mode
+await page.getByRole('button', { name: 'Clear Drill History' }).click();
+await historySwitch('Personal').click(); await page.waitForTimeout(300);
+expectTrue('switching the History mode closes an open Clear Drill History confirm', (await page.getByRole('button', { name: 'Delete All' }).count()) === 0);
+await historySwitch('Client conversations').click(); await page.waitForTimeout(300);
 await page.getByRole('button', { name: 'Clear Drill History' }).click();
 await page.getByRole('button', { name: 'Delete All' }).click();
 await page.getByRole('button', { name: 'Negotiations', exact: true }).click(); await page.waitForTimeout(300);

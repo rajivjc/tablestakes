@@ -14,7 +14,7 @@ import {
   type DrillResult,
 } from "@/lib/storage";
 import { skillProfile, clientSkillProfile, hasSkillEvidence } from "@/lib/skills";
-import { MODES, MODE_LABELS, readPrefs, updatePrefs, type Mode } from "@/lib/modes";
+import { MODES, MODE_LABELS, historyModeOf, readPrefs, updatePrefs, type Mode } from "@/lib/modes";
 import { historyForMode, historyPatterns } from "@/lib/history";
 import SkillRadar from "./SkillRadar";
 import CompareView, { ComparePicker } from "./CompareView";
@@ -56,12 +56,13 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
   // The mode shown: History's own last choice, else the current mode (browser only; the
   // screen is never server-rendered in the app)
   const [historyMode, setHistoryMode] = useState<Mode>(() =>
-    typeof window === "undefined" ? mode : readPrefs().historyMode ?? mode
+    typeof window === "undefined" ? mode : historyModeOf(readPrefs(), mode)
   );
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [activeTab, setActiveTab] = useState<HistoryTab>("negotiations");
   const [transferStatus, setTransferStatus] = useState<TransferStatus>(null);
-  // Bumped after an import so DrillHistory remounts and re-reads storage
+  // Bumped after an import so DrillHistory remounts and re-reads storage (it also remounts on
+  // a mode switch, which closes its clear confirm)
   const [drillsVersion, setDrillsVersion] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Session comparison: off → picking two sessions → viewing them side by side
@@ -335,7 +336,7 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
       )}
 
       {activeTab === "drills" && (
-        <DrillHistory key={drillsVersion} mode={historyMode} onCleared={() => setDrills(getDrillResults())} onStartDrill={onOpenDrills} />
+        <DrillHistory key={`${drillsVersion}-${historyMode}`} mode={historyMode} onCleared={() => setDrills(getDrillResults())} onStartDrill={onOpenDrills} />
       )}
 
       {/* Export / Import (both histories) */}

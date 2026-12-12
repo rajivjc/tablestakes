@@ -71,9 +71,9 @@ export function serializePrefs(prefs: Prefs): string {
   });
 }
 
-/** The mode History opens on: its own last choice, else the current mode. */
-export function historyModeOf(prefs: Prefs): Mode {
-  return prefs.historyMode ?? prefs.mode;
+/** The mode History opens on: its own last choice, else the current mode (by default the stored one). */
+export function historyModeOf(prefs: Prefs, current: Mode = prefs.mode): Mode {
+  return prefs.historyMode ?? current;
 }
 
 /** Stored preferences, or the defaults when storage is unavailable. Browser only. */

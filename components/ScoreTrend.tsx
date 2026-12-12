@@ -75,8 +75,17 @@ export default function ScoreTrend({ sessions: all }: ScoreTrendProps) {
       <h3 className="text-xs font-mono text-muted tracking-wider uppercase mb-3">
         Score Trend
       </h3>
+      {/* The chart is drawn for sight; this line says what it holds */}
+      <p className="sr-only" data-testid="trend-summary">
+        {series.current.length === 1 ? "1 scorecard session" : `${series.current.length} scorecard sessions`} on the line
+        {avg !== null ? `, average ${avg}` : ""}.
+        {hasEarlier
+          ? ` ${series.earlier.length} with the earlier scoring method, shown apart and not averaged.`
+          : ""}
+      </p>
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        aria-hidden="true"
         className="w-full"
         preserveAspectRatio="xMidYMid meet"
       >

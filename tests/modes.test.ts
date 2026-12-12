@@ -49,12 +49,15 @@ describe("parsePrefs", () => {
     const prefs = parsePrefs('{"planFirst":false,"mode":"personal"}');
     expect(prefs).toEqual({ planFirst: false, mode: "personal", historyMode: null });
     expect(historyModeOf(prefs)).toBe("personal");
+    // The screen passes the mode in play, which wins over the stored one when History has no choice
+    expect(historyModeOf(prefs, "client")).toBe("client");
   });
 
   it("reads History's own choice", () => {
     const prefs = parsePrefs('{"planFirst":true,"mode":"client","historyMode":"personal"}');
     expect(prefs).toEqual({ planFirst: true, mode: "client", historyMode: "personal" });
     expect(historyModeOf(prefs)).toBe("personal");
+    expect(historyModeOf(prefs, "client")).toBe("personal");
   });
 
   it.each([

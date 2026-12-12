@@ -107,6 +107,9 @@ describe("ScoreTrend with Earlier scoring", () => {
     const earlier = html.match(/<g data-testid="trend-earlier"[\s\S]*?<\/g>/)?.[0] ?? "";
     expect((earlier.match(/<circle/g) ?? []).length).toBe(1);
     expect(text(html)).toContain("Earlier scoring: a different method, not in the line or the average.");
+    // A text summary of both series for screen readers; the chart itself is hidden from them
+    expect(text(html)).toContain("2 scorecard sessions on the line, average 50. 1 with the earlier scoring method, shown apart and not averaged.");
+    expect(html).toMatch(/<svg viewBox="0 0 320 160" aria-hidden="true"/);
     // The average line is at 50 ((60 + 40) / 2), not 65 with the legacy 95 in it
     const chartH = 160 - 16 - 28;
     const avgY = 16 + chartH - (50 / 100) * chartH;
@@ -163,6 +166,10 @@ describe("CompareView across scoring methods", () => {
     expect(text(row)).not.toContain("Earlier · Dec 1");
     expect(text(row)).toContain("Later · Dec 8");
     expect(text(html)).not.toContain("Not rated by competency");
+    // The one cell takes the full width; the two-sided score row keeps two columns
+    expect(row).not.toContain("sm:grid-cols-2");
+    const scoreRow = html.match(/<section[^>]*data-testid="compare-score-row"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(scoreRow).toContain("sm:grid-cols-2");
   });
 
   it("two scorecard sessions keep the Score row and its delta", () => {
@@ -250,5 +257,21 @@ describe("History card turn notes with stance reasons", () => {
       "Turn-by-Turn Turn 1 Stance +6 · Named the value before the price."
     );
     expect(renderToStaticMarkup(<TurnNotes annotations={[]} turns={[turns[1]]} client />)).toBe("");
+  });
+
+  it("keeps a reason for a turn with no note, and shows a reason once when a turn has two notes", () => {
+    const withReasons = [
+      turns[0],
+      { turnNumber: 2, userMessage: "c", aiResponse: "d", momentum: 52, stanceReason: "Gave ground without asking." },
+    ];
+    const missing = renderToStaticMarkup(<TurnNotes annotations={[{ turnNumber: 2, text: "Asked." }]} turns={withReasons} client />);
+    expect(text(missing)).toBe(
+      "Turn-by-Turn Turn 1 Stance +6 · Named the value before the price. Asked. Stance −4 · Gave ground without asking."
+    );
+    const doubled = renderToStaticMarkup(
+      <TurnNotes annotations={[{ turnNumber: 1, text: "Opened." }, { turnNumber: 1, text: "Held." }]} turns={turns} client />
+    );
+    expect(text(doubled)).toBe("Turn-by-Turn Opened. Held. Stance +6 · Named the value before the price.");
+    expect(doubled.split('data-testid="session-turn-reason-1"').length).toBe(2);
   });
 });

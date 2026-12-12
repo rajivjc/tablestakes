@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { detectPatterns } from "@/lib/patterns";
-import type { SessionResult } from "@/lib/storage";
+import { detectPatterns, recommendDrill, RECOMMENDATION_WINDOW, type DrillRecommendation } from "@/lib/patterns";
+import type { DrillResult, SessionResult } from "@/lib/storage";
 
 let counter = 0;
 
@@ -182,5 +182,310 @@ describe("ordering and cap", () => {
   it("places streaks ahead of strategy insights", () => {
     // weakness (avg 30) + low streak
     expect(detectPatterns(sessions([30, 30, 30], HARDBALL)).map((i) => i.type)).toEqual(["streak", "weakness"]);
+  });
+});
+
+// ── recommendDrill ──
+
+type DebriefOverrides = Partial<SessionResult["debrief"]>;
+
+function rs(
+  opts: {
+    missed?: string[];
+    used?: string[];
+    flags?: SessionResult["debrief"]["languageFlags"][number]["type"][];
+    momentum?: number[];
+    plan?: number;
+    score?: number;
+    debrief?: DebriefOverrides;
+  } = {}
+): SessionResult {
+  const base = session(opts.score ?? 60);
+  return {
+    ...base,
+    momentum: opts.momentum ?? [50, 52, 54, 56, 58, 60, 62],
+    ...(opts.plan !== undefined
+      ? { planAdherence: { score: opts.plan, assessment: "", stuckTo: [], deviations: [] } }
+      : {}),
+    debrief: {
+      ...base.debrief,
+      missedOpportunities: opts.missed ?? [],
+      tacticsUsed: opts.used ?? [],
+      languageFlags: (opts.flags ?? []).map((type, i) => ({ type, label: type, detail: "", turnNumber: i + 1 })),
+      ...opts.debrief,
+    },
+  };
+}
+
+let drillCounter = 0;
+function dr(type: DrillResult["type"], score: number): DrillResult {
+  drillCounter++;
+  return {
+    id: `d${drillCounter}`,
+    timestamp: 1_000_000 - drillCounter,
+    type,
+    scenarioId: `${type}-1`,
+    scenarioTitle: "x",
+    userResponse: "x",
+    score,
+    verdict: "x",
+    whatWorked: [],
+    whatToImprove: [],
+  };
+}
+
+/** One result of every type at the given score. */
+const allDrills = (score: number) =>
+  (["anchoring", "countering", "walking-away", "reframing"] as const).map((t) => dr(t, score));
+
+const SLIDE = [50, 60, 70, 72, 65, 55, 50]; // peak 72, final 50: -22
+
+describe("recommendDrill: defaults and robustness", () => {
+  it("recommends anchoring with no history", () => {
+    expect(recommendDrill([], [])).toEqual({ type: "anchoring", rule: "default", reason: expect.any(String) });
+  });
+
+  it("does not throw on malformed input", () => {
+    const junk = [
+      null,
+      42,
+      { id: "x" },
+      { debrief: null, momentum: "x" },
+      { debrief: { missedOpportunities: "batna", languageFlags: [null, { type: 5 }], tacticsUsed: {} } },
+    ] as unknown as SessionResult[];
+    const badDrills = [null, { type: "bluffing", score: 10 }, { type: "anchoring", score: "x" }] as unknown as DrillResult[];
+    expect(() => recommendDrill(junk, badDrills)).not.toThrow();
+    expect(recommendDrill(junk, badDrills).rule).toBe("default");
+    expect(recommendDrill(null as unknown as SessionResult[], undefined as unknown as DrillResult[]).rule).toBe("default");
+  });
+
+  it("is deterministic and does not mutate its input", () => {
+    const sessionsIn = Object.freeze([rs({ missed: ["No BATNA named"] }), rs({ missed: ["Never mentioned an alternative"] })]);
+    const drillsIn = Object.freeze([dr("anchoring", 50)]);
+    const snapshot = JSON.stringify([sessionsIn, drillsIn]);
+    const a = recommendDrill(sessionsIn as SessionResult[], drillsIn as DrillResult[]);
+    const b = recommendDrill(sessionsIn as SessionResult[], drillsIn as DrillResult[]);
+    expect(a).toEqual(b);
+    expect(JSON.stringify([sessionsIn, drillsIn])).toBe(snapshot);
+  });
+});
+
+describe("recommendDrill: rule 1, plan adherence", () => {
+  it("recommends walking away when the latest planned session scored below 50", () => {
+    expect(recommendDrill([rs({ plan: 40 })], [])).toMatchObject({ type: "walking-away", rule: "plan" });
+  });
+
+  it("looks at the latest session that had a plan, skipping unplanned ones", () => {
+    expect(recommendDrill([rs(), rs({ plan: 30 })], []).rule).toBe("plan");
+    expect(recommendDrill([rs({ plan: 70 }), rs({ plan: 30 })], []).rule).toBe("default");
+  });
+
+  it("does not fire at exactly 50", () => {
+    expect(recommendDrill([rs({ plan: 50 })], []).rule).toBe("default");
+  });
+
+  it(`ignores sessions older than the last ${RECOMMENDATION_WINDOW}`, () => {
+    const list = [...Array.from({ length: RECOMMENDATION_WINDOW }, () => rs()), rs({ plan: 10 })];
+    expect(recommendDrill(list, []).rule).toBe("default");
+  });
+
+  it("is skipped when walking away was just drilled well", () => {
+    const drills = [dr("walking-away", 85), dr("walking-away", 90)];
+    expect(recommendDrill([rs({ plan: 20 })], drills).rule).not.toBe("plan");
+  });
+
+  it("still fires if only one of the last two walking-away drills was strong", () => {
+    const drills = [dr("walking-away", 90), dr("walking-away", 60)];
+    expect(recommendDrill([rs({ plan: 20 })], drills).rule).toBe("plan");
+  });
+});
+
+describe("recommendDrill: rule 2, repeated misses", () => {
+  it.each([
+    ["anchoring", ["Never anchored first", "Let them name the first number"]],
+    ["countering", ["Gave a concession without asking for anything", "Conceded too early"]],
+    ["walking-away", ["Never named a BATNA", "Did not mention the competing offer"]],
+    ["reframing", ["Could have reframed around shared goals", "Missed their underlying interests"]],
+  ] as const)("maps misses to %s", (type, lines) => {
+    const result = recommendDrill([rs({ missed: [lines[0]] }), rs({ missed: [lines[1]] })], []);
+    expect(result).toMatchObject({ type, rule: "missed" });
+  });
+
+  it("needs the miss in at least two sessions, not two lines in one", () => {
+    const one = rs({ missed: ["No BATNA", "No alternative mentioned", "Never threatened to walk away"] });
+    expect(recommendDrill([one], []).rule).toBe("default");
+  });
+
+  it("is case-insensitive", () => {
+    expect(recommendDrill([rs({ missed: ["NO BATNA"] }), rs({ missed: ["no batna"] })], []).type).toBe("walking-away");
+  });
+
+  it("picks the skill missed in the most sessions", () => {
+    const list = [
+      rs({ missed: ["No anchor", "Never reframed"] }),
+      rs({ missed: ["No anchor", "Never reframed"] }),
+      rs({ missed: ["Never reframed"] }),
+    ];
+    expect(recommendDrill(list, []).type).toBe("reframing");
+  });
+
+  it("breaks a tie by the skill used least, then by drill order", () => {
+    const tied = [rs({ missed: ["No anchor", "No BATNA"] }), rs({ missed: ["No anchor", "No BATNA"] })];
+    expect(recommendDrill(tied, []).type).toBe("anchoring");
+    const anchoredOften = [
+      rs({ missed: ["No anchor", "No BATNA"], used: ["Strong anchor"] }),
+      rs({ missed: ["No anchor", "No BATNA"], used: ["Anchoring"] }),
+    ];
+    expect(recommendDrill(anchoredOften, []).type).toBe("walking-away");
+  });
+
+  it("skips a skill just drilled well and takes the next one", () => {
+    const list = [rs({ missed: ["No anchor", "No BATNA"] }), rs({ missed: ["No anchor", "No BATNA"] })];
+    const drills = [dr("anchoring", 92), dr("anchoring", 88)];
+    expect(recommendDrill(list, drills)).toMatchObject({ type: "walking-away", rule: "missed" });
+  });
+
+  it("ignores unrelated miss lines", () => {
+    expect(recommendDrill([rs({ missed: ["Spoke too fast"] }), rs({ missed: ["Spoke too fast"] })], []).rule).toBe("default");
+  });
+});
+
+describe("recommendDrill: rule 3, language flags", () => {
+  it("recommends anchoring after 3 hedging or vague flags", () => {
+    expect(recommendDrill([rs({ flags: ["hedging", "vague"] }), rs({ flags: ["hedging"] })], [])).toMatchObject({
+      type: "anchoring",
+      rule: "hedging",
+    });
+  });
+
+  it("does not fire on 2 hedging flags", () => {
+    expect(recommendDrill([rs({ flags: ["hedging", "vague"] })], []).rule).toBe("default");
+  });
+
+  it("recommends reframing after 2 emotional flags", () => {
+    expect(recommendDrill([rs({ flags: ["emotional"] }), rs({ flags: ["emotional"] })], [])).toMatchObject({
+      type: "reframing",
+      rule: "emotional",
+    });
+  });
+
+  it("ignores assertive and specific flags", () => {
+    expect(recommendDrill([rs({ flags: ["assertive", "specific", "assertive", "specific"] })], []).rule).toBe("default");
+  });
+
+  it("checks hedging before emotional, and falls to emotional if anchoring was just drilled well", () => {
+    const list = [rs({ flags: ["hedging", "hedging", "hedging", "emotional", "emotional"] })];
+    expect(recommendDrill(list, []).rule).toBe("hedging");
+    expect(recommendDrill(list, [dr("anchoring", 90), dr("anchoring", 95)]).rule).toBe("emotional");
+  });
+});
+
+describe("recommendDrill: rule 4, late momentum slide", () => {
+  it("recommends countering after two late slides", () => {
+    expect(recommendDrill([rs({ momentum: SLIDE }), rs({ momentum: SLIDE })], [])).toMatchObject({
+      type: "countering",
+      rule: "late-slide",
+    });
+  });
+
+  it("needs two sessions with a slide", () => {
+    expect(recommendDrill([rs({ momentum: SLIDE }), rs()], []).rule).toBe("default");
+  });
+
+  it("needs a drop of at least 15 from the earlier peak", () => {
+    const small = [50, 60, 70, 72, 65, 60, 58]; // -14
+    expect(recommendDrill([rs({ momentum: small }), rs({ momentum: small })], []).rule).toBe("default");
+    const exact = [50, 60, 70, 72, 65, 60, 57]; // -15
+    expect(recommendDrill([rs({ momentum: exact }), rs({ momentum: exact })], []).rule).toBe("late-slide");
+  });
+
+  it("ignores a drop that happened before the final turns", () => {
+    const early = [50, 80, 40, 45, 50, 55, 60]; // peak early, recovers
+    expect(recommendDrill([rs({ momentum: early }), rs({ momentum: early })], []).rule).toBe("default");
+  });
+
+  it("ignores short or malformed momentum arrays", () => {
+    const list = [rs({ momentum: [80, 50] }), rs({ momentum: [90, "x", 40] as unknown as number[] })];
+    expect(recommendDrill(list, []).rule).toBe("default");
+  });
+});
+
+describe("recommendDrill: rule 5, drill history", () => {
+  it("recommends the first drill type not yet tried, once any drill exists", () => {
+    expect(recommendDrill([], [dr("anchoring", 90)])).toMatchObject({ type: "countering", rule: "untried" });
+    expect(recommendDrill([], [dr("anchoring", 90), dr("countering", 90), dr("reframing", 90)]).type).toBe(
+      "walking-away"
+    );
+  });
+
+  it("recommends the weakest drill type when its average is below 60", () => {
+    const drills = [...allDrills(75), dr("reframing", 30)]; // reframing avg 52.5
+    expect(recommendDrill([], drills)).toMatchObject({ type: "reframing", rule: "weakest" });
+  });
+
+  it("averages every result of a type, not just the latest", () => {
+    const drills = [dr("countering", 90), ...allDrills(70), dr("countering", 10)]; // countering avg 56.7
+    expect(recommendDrill([], drills).type).toBe("countering");
+  });
+
+  it("falls back to the default when every drill average is 60 or more", () => {
+    expect(recommendDrill([], allDrills(60)).rule).toBe("default");
+  });
+
+  it("breaks a weakest-average tie by drill order", () => {
+    expect(recommendDrill([], allDrills(40)).type).toBe("anchoring");
+  });
+});
+
+describe("recommendDrill: rule order", () => {
+  it("plan beats missed beats language beats slide beats drills", () => {
+    const everything = [
+      rs({ plan: 20, missed: ["No anchor"], flags: ["hedging", "hedging", "hedging"], momentum: SLIDE }),
+      rs({ missed: ["No anchor"], momentum: SLIDE }),
+    ];
+    const weakDrills = [dr("reframing", 10)];
+    expect(recommendDrill(everything, weakDrills).rule).toBe("plan");
+    const noPlan = everything.map((s) => ({ ...s, planAdherence: undefined }));
+    expect(recommendDrill(noPlan, weakDrills).rule).toBe("missed");
+    const noMissed = noPlan.map((s) => ({ ...s, debrief: { ...s.debrief, missedOpportunities: [] } }));
+    expect(recommendDrill(noMissed, weakDrills).rule).toBe("hedging");
+    const noFlags = noMissed.map((s) => ({ ...s, debrief: { ...s.debrief, languageFlags: [] } }));
+    expect(recommendDrill(noFlags, weakDrills).rule).toBe("late-slide");
+    const noSlide = noFlags.map((s) => ({ ...s, momentum: [50, 52, 54, 56, 58, 60, 62] }));
+    expect(recommendDrill(noSlide, weakDrills).rule).toBe("untried");
+  });
+});
+
+describe("recommendDrill: reason lines", () => {
+  const cases: [string, DrillRecommendation][] = [
+    ["default", recommendDrill([], [])],
+    ["plan", recommendDrill([rs({ plan: 10 })], [])],
+    ["hedging", recommendDrill([rs({ flags: ["hedging", "hedging", "vague"] })], [])],
+    ["emotional", recommendDrill([rs({ flags: ["emotional", "emotional"] })], [])],
+    ["late-slide", recommendDrill([rs({ momentum: SLIDE }), rs({ momentum: SLIDE })], [])],
+    ["untried", recommendDrill([], [dr("anchoring", 90)])],
+    ["weakest", recommendDrill([], allDrills(40))],
+    ...(["No anchor", "Conceded early", "No BATNA", "Never reframed"].map((line) => [
+      "missed",
+      recommendDrill([rs({ missed: [line] }), rs({ missed: [line] })], []),
+    ]) as [string, DrillRecommendation][]),
+  ];
+
+  it("covers every rule", () => {
+    expect(new Set(cases.map(([, r]) => r.rule))).toEqual(
+      new Set(["default", "plan", "missed", "hedging", "emotional", "late-slide", "untried", "weakest"])
+    );
+    expect(cases.map(([, r]) => r.rule)).toEqual(cases.map(([rule]) => rule));
+  });
+
+  it.each(cases)("%s reason is one deadpan line of at most 12 words", (_rule, r) => {
+    expect(r.reason.split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(12);
+    expect(r.reason).not.toMatch(/\n|!|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+    expect(r.reason).toMatch(/\.$/);
+  });
+
+  it("gives each missed skill its own reason", () => {
+    const missed = cases.filter(([rule]) => rule === "missed").map(([, r]) => r.reason);
+    expect(new Set(missed).size).toBe(4);
   });
 });

@@ -42,7 +42,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/curveballs.ts` — 6 curveball types for Hard difficulty, random selection helpers
 - `lib/analytics.ts` — vendor-free analytics: `track(event, props)` over a typed, enum-only event set, re-validated at runtime; no-op unless `?debug_analytics=1` (then `console.debug`); `send()` is the only vendor hook and does nothing. Never pass typed text, AI text, ids or timestamps
 - `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys); history export/import with per-entry validation (`sanitizeSession`/`sanitizeDrill`)
-- `lib/patterns.ts` — 8 pattern detection checks for negotiation history
+- `lib/patterns.ts` — 8 pattern detection checks for negotiation history; `recommendDrill(sessions, drills)` rule-based next-drill pick with a ≤12-word reason (rules documented at the function)
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/security.ts` — injection detection, PII redaction, input validation
 - `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation

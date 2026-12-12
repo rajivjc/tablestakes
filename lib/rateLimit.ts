@@ -6,6 +6,7 @@
  *   - Global sessions (500/day) — checked on turn 1 only
  *   - Global requests (3,500/day = 500 games x 7 requests) — checked on every API call
  * Counters are incremented only after a request has passed validation.
+ * Separately, share-card renders (/card) have their own per-IP bucket: 60 per hour.
  */
 
 interface RateLimitEntry {
@@ -123,4 +124,31 @@ export function incrementRequestRateLimit(ip: string) {
   }
 
   globalRequestLimit.count++;
+}
+
+// ── Share-card images (/card) ──
+// A separate bucket: rendering a card costs CPU but no model call, so it gets its own cheap
+// per-IP cap and never touches the negotiate session or request counters above.
+
+const cardImageLimits = new Map<string, RateLimitEntry>();
+export const CARD_IMAGE_IP_LIMIT = 60; // card renders per IP per hour
+export const CARD_IMAGE_WINDOW_MS = 3_600_000;
+
+/**
+ * Check and count one card render for this IP. Returns false once the IP has used its
+ * CARD_IMAGE_IP_LIMIT renders in the current hour-long window (fixed window from the first render).
+ */
+export function takeCardImageToken(ip: string): boolean {
+  const now = Date.now();
+  for (const [key, entry] of cardImageLimits) {
+    if (entry.resetAt <= now) cardImageLimits.delete(key);
+  }
+  const entry = cardImageLimits.get(ip);
+  if (!entry) {
+    cardImageLimits.set(ip, { count: 1, resetAt: now + CARD_IMAGE_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= CARD_IMAGE_IP_LIMIT) return false;
+  entry.count++;
+  return true;
 }

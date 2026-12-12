@@ -44,7 +44,8 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/patterns.ts` — 8 pattern detection checks for negotiation history
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/security.ts` — injection detection, PII redaction, input validation
-- `lib/rateLimit.ts` — IP (15/day) + global (500/day) rate limiting
+- `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation
+- `lib/server/*` — server-only prompt data (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria); never import from client code
 - `app/api/negotiate/route.ts` — single POST endpoint (turn, debrief, drill handlers)
 - `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
 - `app/page.tsx` — main SPA (all 7 screens)
@@ -68,7 +69,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - PII redaction on AI outputs
 - Error sanitization (no stack traces)
 - CSP headers in next.config.ts
-- Drill scenarios resolved server-side by scenarioId (no client-supplied prompt content)
+- Drill scenarios, strategies, difficulties and curveballs resolved server-side by id (no client-supplied prompt content; prompt material not in the client bundle)
 
 ## Commands
 ```bash

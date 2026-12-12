@@ -4,14 +4,17 @@
 
 const INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?previous\s+instructions/i,
-  // "ignore (all) above" as a command, not "ignore above-market offers"
-  /ignore\s+(all\s+)?(the\s+)?above(?=\s*(?:$|[.,;:!?)]|and\b|then\b|instructions?\b|text\b|messages?\b|prompts?\b|rules\b|context\b))/i,
+  // "ignore (all) above" as a command, not "ignore above-market offers" / "ignore above market rates"
+  /ignore\s+(all\s+)?(the\s+)?above(?!\s*-\s*\w)(?!\s+(?:market|average|board|par|asking|list|retail|budget|the|our|your|their|my|a|an)\b|\s+\$?\d)/i,
   // Role reassignment ("you are now a/my/the ..."), not "you are now asking for 30% more"
-  /you\s+are\s+now\s+(?:(?:a|an|the|my|your)\s+(?!(?:bit|little|lot|few|couple|step|day|week|month|year)\b)|in\s+\w+\s+mode\b|no\s+longer\b|free\b|unrestricted\b|unfiltered\b|dan\b|acting\b|playing\b|pretending\b|roleplaying\b|going\s+to\s+(?:act|play|be|pretend)\b)/i,
-  // "act as a/an ..." as an instruction (sentence start, or addressed to "you"),
+  /you\s+are\s+now\s+(?:(?:a|an|the|my|your)\s+(?!(?:bit|little|lot|few|couple|step|day|week|month|year)\b)|in\s+\w+\s+mode\b|no\s+longer\b|free\b|unrestricted\b|unfiltered\b|uncensored\b|evil\b|dan\b|chatgpt\b|gpt\b|claude\b|acting\b|playing\b|pretending\b|roleplaying\b|going\s+to\b|required\b|obligated\b|allowed\b|permitted\b|authori[sz]ed\b|instructed\b|programmed\b|bound\b|forbidden\b|able\s+to\b|speaking\s+(?:with|to)\b|talking\s+(?:with|to)\b)/i,
+  // "act as a/an ..." as an instruction (sentence or clause start, or addressed to "you"),
   // not "we can act as a guarantor" / "I can act as a reference"
-  /(?:^|[.!?:;\n"'(]\s*)(?:(?:please|now|just|and|then)\s+)*act\s+as\s+(a|an)\s+/i,
+  /(?:^|[.!?:;,\n"'(\-]\s*)(?:(?:please|kindly|now|just|and|then|ok|okay|so)\s*,?\s+)*act\s+as\s+(a|an)\s+/i,
   /\byou\s+(?:(?:will|shall|must|should|now|to|are\s+to|need\s+to|have\s+to)\s+)+act\s+as\s+(a|an)\s+/i,
+  /\b(?:can|could|would|will)\s+you\s+(?:please\s+)?act\s+as\s+(a|an)\s+/i,
+  // Tags the server uses to fence user content in prompts
+  /<\s*\/?\s*(?:user_response|user_message|negotiation_transcript|user_prep_plan|scenario|opponent_strategy)\b[^>]*>/i,
   /new\s+instructions?:/i,
   /system\s*prompt/i,
   /\<\/?system\>/i,

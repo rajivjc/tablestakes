@@ -140,9 +140,14 @@ function validateConversation(messages: unknown, expectedLength: number): NextRe
   return null;
 }
 
-/** Apply redactPII to a value if it is a string; leave anything else unchanged. */
+/** Apply redactPII to every string in a value, recursing into arrays and objects. */
 function redactIfString<T>(value: T): T {
-  return (typeof value === "string" ? redactPII(value) : value) as T;
+  if (typeof value === "string") return redactPII(value) as T;
+  if (Array.isArray(value)) return value.map(redactIfString) as T;
+  if (isPlainObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactIfString(v)])) as T;
+  }
+  return value;
 }
 
 function redactArray<T>(values: T[]): T[] {
@@ -334,6 +339,17 @@ async function handleTurn(body: TurnRequest, ip: string) {
   const score = Number.isFinite(numericScore)
     ? Math.max(0, Math.min(100, numericScore))
     : 50;
+
+  // The reply comes back as an assistant turn on every later request, where it must pass the
+  // same validation as user input. A reply that would not (empty, or tripping the injection
+  // filter) is not sent, so the client keeps a history it can continue; the user can retry.
+  if (!validateInput(aiMessage).valid) {
+    console.error("API error: opponent reply failed validation");
+    return NextResponse.json(
+      { error: "Something went wrong. Try again." },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({
     message: aiMessage,

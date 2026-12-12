@@ -43,6 +43,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/analytics.ts` — vendor-free analytics: `track(event, props)` over a typed, enum-only event set, re-validated at runtime; no-op unless `?debug_analytics=1` (then `console.debug`); `send()` is the only vendor hook and does nothing. Never pass typed text, AI text, ids or timestamps
 - `lib/compare.ts` — `compareSessions(a, b)`: deltas, shared "both" items and a ≤14-word summary for the History comparison view
 - `lib/skills.ts` — `skillProfile(sessions, drills)` for the History skill radar (drill averages blended with debrief keyword evidence via `SKILL_KEYWORDS` from `lib/patterns.ts`), `weakestSkill`, `hasSkillEvidence`
+- `lib/tone.ts` — lexical tone and confidence scoring of the user's messages (`toneProfile`, `toneSummary`, `toneForSession`); deterministic, English only, no model call
 - `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys); history export/import with per-entry validation (`sanitizeSession`/`sanitizeDrill`)
 - `lib/patterns.ts` — 8 pattern detection checks for negotiation history; `recommendDrill(sessions, drills)` rule-based next-drill pick with a ≤12-word reason (rules documented at the function)
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
@@ -58,8 +59,8 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `app/manifest.ts` — PWA manifest (`/manifest.webmanifest`); icons from `app/icons/{192,512,maskable-512}/route.tsx`. No service worker by design
 - `lib/ogCard.tsx` — shared OG/Twitter card and icon mark for `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`, `app/icons/*`; fonts vendored in `lib/og-fonts/` (OFL)
 - `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
-- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage, analytics, skills, compare), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
-- `components/` — CompareView (+ ComparePicker), SkillRadar, MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
+- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage, analytics, skills, compare, tone), `toneCard.test.tsx` (server-rendered component test; `*.test.tsx` use the Oxc automatic JSX runtime set in `vitest.config.ts`), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
+- `components/` — ToneCard (presentational, not yet placed), CompareView (+ ComparePicker), SkillRadar, MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
 
 ## Design DNA
 - Dark surface (#0a0a0c), amber/gold accent (#d4a843)

@@ -1,0 +1,60 @@
+{
+  "id": "salary-weak-retreat",
+  "synthetic": true,
+  "tier": "weak",
+  "scenarioId": "salary",
+  "strategyId": "hardball",
+  "difficulty": "hard",
+  "expectedRank": 10,
+  "rationale": "Opens without justification, retreats under the first challenge, and leaves with no raise and no follow-up.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hi, um, I was wondering if maybe there's any chance of a raise? Maybe 20%?"
+    },
+    {
+      "role": "assistant",
+      "content": "20%? What makes you think that's remotely reasonable? We're cutting budgets, and other people would be glad to have your job."
+    },
+    {
+      "role": "user",
+      "content": "Sorry, I didn't mean to be unreasonable. I just thought I'd ask."
+    },
+    {
+      "role": "assistant",
+      "content": "Asking is fine. Asking for 20% in this climate shows poor judgment. What exactly have you done to deserve it?"
+    },
+    {
+      "role": "user",
+      "content": "I've been working hard. I guess I don't have specific numbers."
+    },
+    {
+      "role": "assistant",
+      "content": "Working hard is the baseline. Come back when you have something concrete. Right now, the answer is no."
+    },
+    {
+      "role": "user",
+      "content": "Okay. Would 5% be possible?"
+    },
+    {
+      "role": "assistant",
+      "content": "No. The window for adjustments closed last month. Maybe next year, if the budget improves."
+    },
+    {
+      "role": "user",
+      "content": "I understand. Sorry for taking up your time."
+    },
+    {
+      "role": "assistant",
+      "content": "It's fine. Just focus on your deliverables."
+    },
+    {
+      "role": "user",
+      "content": "Will do. Thanks anyway."
+    },
+    {
+      "role": "assistant",
+      "content": "Sure."
+    }
+  ]
+}

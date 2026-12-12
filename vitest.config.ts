@@ -10,6 +10,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // The debrief grader eval calls the real API; it runs only via `npm run eval:debrief`.
+    exclude: ["tests/eval/**", "node_modules/**"],
     restoreMocks: true,
     unstubEnvs: true,
     unstubGlobals: true,

@@ -31,7 +31,7 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   const analytics = [], requests = [], errors = [];
-  let debriefErrorVisible = false;
+  let debriefErrorVisible = false, limitCardVisible = false;
   page.on('console', (m) => {
     const t = m.text();
     if (t.startsWith('[analytics]')) analytics.push(t);
@@ -77,22 +77,21 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
       await page.keyboard.press('Enter');
       await page.waitForTimeout(700);
       if (rateLimitTurn === t && limited && turn < t) {
-        // Retry the same turn after the 429
-        await page.locator('textarea').last().fill(`Turn ${t} retry ${TOKEN}.`);
-        await page.keyboard.press('Enter');
-        await page.waitForTimeout(700);
+        // FAIL-1: a 429 replaces the composer with the limit card for the rest of the game
+        limitCardVisible = await page.getByTestId('limit-card').isVisible().catch(() => false);
+        break;
       }
     }
     await page.waitForTimeout(1800);
     if (debriefFail) {
       await page.waitForTimeout(2500);
-      debriefErrorVisible = await page.getByTestId('debrief-error').isVisible().catch(() => false);
+      debriefErrorVisible = await page.getByTestId('debrief-failure').isVisible().catch(() => false);
     }
     await page.getByRole('button', { name: /History/ }).first().click().catch(() => {});
     await page.waitForTimeout(500);
   }
   await browser.close();
-  return { analytics, requests, errors, debriefErrorVisible };
+  return { analytics, requests, errors, debriefErrorVisible, limitCardVisible };
 }
 
 const names = (logs) => logs.map((l) => l.split(' ')[1]);
@@ -140,8 +139,9 @@ expectTrue('drill: start{drill}, drill_started, drill_completed',
 expectTrue(`drill: token "${TOKEN}" never logged`, !d.analytics.some((l) => l.includes(TOKEN)));
 const r = await runFlow('?debug_analytics=1', { rateLimitTurn: 2 });
 expectTrue('429 on a turn logs rate_limited', r.analytics.includes('[analytics] rate_limited {}'));
+expectTrue('429 on a turn shows the limit card (FAIL-1)', r.limitCardVisible);
 const df = await runFlow('?debug_analytics=1', { debriefFail: true });
-expectTrue('debrief 500: debrief-error line shown (REVEAL-1 path)', df.debriefErrorVisible);
+expectTrue('debrief 500: failure card shown (FAIL-1 path)', df.debriefErrorVisible);
 expectTrue('debrief 500: api_error {debrief} then debrief_failed, no debrief_viewed',
   df.analytics.includes('[analytics] api_error {"kind":"debrief"}') && df.analytics.includes('[analytics] debrief_failed {}') &&
   df.analytics.indexOf('[analytics] api_error {"kind":"debrief"}') < df.analytics.indexOf('[analytics] debrief_failed {}') &&

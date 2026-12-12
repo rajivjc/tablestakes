@@ -144,6 +144,8 @@ const PRIVACY: string[] = [
   "Your negotiations and drill results are saved in this browser's localStorage and nowhere else. Up to 50 games and 100 drills.",
   "Clear them from History. The Negotiations and Drills tabs each have their own clear button.",
   "To generate replies and scores, your scenario and messages are sent to Anthropic's API for that request.",
+  "A game in progress is kept in this tab's sessionStorage so a reload can resume it. It is cleared when the debrief arrives or you start over.",
+  "Share result asks the server to draw an image from numbers and ids only: score, opponent, difficulty, scenario type and momentum. Nothing you wrote is sent.",
 ];
 
 function SectionLabel({ index, children }: { index: string; children: React.ReactNode }) {

@@ -162,7 +162,9 @@ xssSession.debrief.keyTakeaway = XSS;
 xssSession.debrief.annotations = [{ turnNumber: 1, text: '<script>alert(2)</script>' }];
 await importFile('xss.json', JSON.stringify(exportFile([xssSession])));
 await page.getByText('Markup Check').first().click(); await page.waitForTimeout(800);
-expectTrue('keyTakeaway shown as literal text', await page.getByText(XSS, { exact: true }).isVisible().catch(() => false));
+// The takeaway appears twice once expanded: the card's one-line summary and the full Key Takeaway box
+const xssCopies = page.getByText(XSS, { exact: true });
+expectTrue('keyTakeaway shown as literal text', (await xssCopies.count()) >= 1 && (await xssCopies.last().isVisible().catch(() => false)), `${await xssCopies.count()} copies`);
 expectTrue('no injected <img src=x> element', (await page.locator('img[src="x"]').count()) === 0);
 expectTrue('no dialog fired', dialogs.length === 0, dialogs.join(' | '));
 await check('markup card expanded'); await shot('05-markup');

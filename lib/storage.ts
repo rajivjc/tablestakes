@@ -9,6 +9,7 @@ import { RUBRIC_VERSION, overallFromLevels } from "@/lib/rubric";
 import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
 import { isMode, type Mode } from "@/lib/modes";
 import { getPackById } from "@/lib/packs";
+import { isDrillType, isPersonalDrillType, type DrillType } from "@/lib/drillScenarios";
 
 /**
  * Session record versions. 1 (or absent): the legacy debrief, a model-given 0–100 score plus
@@ -115,10 +116,20 @@ export function scoredSessions(sessions: readonly SessionResult[]): ScoredSessio
   );
 }
 
+/**
+ * Drill result versions. 1 (absent): saved before modes, all Personal, one of the four
+ * original types. 2: carries `mode`, and client drills may be any of the seven types.
+ */
+export const DRILL_SCHEMA_VERSION = 2;
+
 export interface DrillResult {
+  /** 2 for results saved with a mode; absent on older results, which read as Personal. */
+  schemaVersion?: 2;
   id: string;
   timestamp: number;
-  type: "anchoring" | "countering" | "walking-away" | "reframing";
+  /** Client conversations or Personal. Absent on older results, which are Personal: read it with drillModeOf. */
+  mode?: Mode;
+  type: DrillType;
   scenarioId: string;
   scenarioTitle: string;
   userResponse: string;
@@ -126,6 +137,16 @@ export interface DrillResult {
   verdict: string;
   whatWorked: string[];
   whatToImprove: string[];
+}
+
+/** A drill result's mode: older results without one are Personal. */
+export function drillModeOf(d: Pick<DrillResult, "mode">): Mode {
+  return d?.mode === "client" ? "client" : "personal";
+}
+
+/** The drill results of one mode, in the given order. */
+export function drillsForMode<T extends Pick<DrillResult, "mode">>(drills: readonly T[], mode: Mode): T[] {
+  return drills.filter((d) => !!d && drillModeOf(d) === mode);
 }
 
 const STORAGE_KEY = 'tablestakes_sessions';
@@ -258,12 +279,6 @@ export type ImportResult =
   | { ok: false; error: string };
 
 const DIFFICULTY_VALUES: readonly Difficulty[] = ["easy", "medium", "hard"];
-const DRILL_TYPE_VALUES: readonly DrillResult["type"][] = [
-  "anchoring",
-  "countering",
-  "walking-away",
-  "reframing",
-];
 
 type Obj = Record<string, unknown>;
 
@@ -425,14 +440,20 @@ export function sanitizeDrill(raw: unknown): DrillResult | null {
   if (!isObj(raw)) return null;
   const { id, type, score, timestamp } = raw;
   if (typeof id !== "string" || !id) return null;
-  if (!DRILL_TYPE_VALUES.includes(type as DrillResult["type"])) return null;
+  if (!isDrillType(type)) return null;
   if (!isScore(score)) return null;
   // Needed to sort and to render the relative date
   if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return null;
+  // No mode: saved before modes existed. Such a result keeps its version 1 shape (no mode, no
+  // schemaVersion) and reads as Personal (drillModeOf), as sanitizeSession keeps legacy
+  // sessions. Discovery, listening and closing exist only as client drills, so those are
+  // client whatever the stored mode says.
+  const mode: Mode | undefined = !isPersonalDrillType(type) ? "client" : isMode(raw.mode) ? raw.mode : undefined;
   return {
+    ...(mode ? { schemaVersion: DRILL_SCHEMA_VERSION, mode } : {}),
     id,
     timestamp,
-    type: type as DrillResult["type"],
+    type,
     scenarioId: str(raw.scenarioId),
     scenarioTitle: str(raw.scenarioTitle),
     userResponse: str(raw.userResponse),

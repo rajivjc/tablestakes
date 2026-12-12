@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clientSkillProfile,
   hasSkillEvidence,
   skillProfile,
   weakestSkill,
@@ -239,5 +240,82 @@ describe("skillProfile: scorecard sessions", () => {
   it("counts one level per scorecard session in the window", () => {
     const list = Array.from({ length: SKILL_SESSION_WINDOW + 2 }, () => scSession({ value: 1 }));
     expect(axis(skillProfile(list, []), "reframing")).toMatchObject({ score: 33, n: SKILL_SESSION_WINDOW });
+  });
+});
+
+// ── Client conversations radar ──
+
+const clientDrill = (type: DrillResult["type"], score: number): DrillResult => ({ ...drill(type, score), mode: "client", schemaVersion: 2 });
+const clientSession = (levels: Partial<Record<CompetencyId, 0 | 1 | 2 | 3>>): SessionResult => ({ ...scSession(levels), mode: "client" });
+const cAxis = (profile: ReturnType<typeof clientSkillProfile>, id: CompetencyId) => profile.find((a) => a.id === id)!;
+
+describe("clientSkillProfile", () => {
+  it("returns the six competency axes in rubric order with short labels, all null without evidence", () => {
+    expect(clientSkillProfile([], [])).toEqual([
+      { id: "discovery", label: "Discovery", score: null, n: 0, source: null },
+      { id: "listening", label: "Listening", score: null, n: 0, source: null },
+      { id: "value", label: "Value framing", score: null, n: 0, source: null },
+      { id: "objections", label: "Objections", score: null, n: 0, source: null },
+      { id: "positions", label: "Positions", score: null, n: 0, source: null },
+      { id: "closing", label: "Closing", score: null, n: 0, source: null },
+    ]);
+  });
+
+  it("reads each client drill type into the competency it is graded against", () => {
+    const p = clientSkillProfile([], [
+      clientDrill("discovery", 70),
+      clientDrill("listening", 60),
+      clientDrill("closing", 50),
+      clientDrill("reframing", 40),
+      clientDrill("countering", 30),
+      clientDrill("anchoring", 80),
+      clientDrill("walking-away", 60),
+    ]);
+    expect(cAxis(p, "discovery")).toMatchObject({ score: 70, n: 1, source: "drills" });
+    expect(cAxis(p, "listening")).toMatchObject({ score: 60, n: 1 });
+    expect(cAxis(p, "closing")).toMatchObject({ score: 50, n: 1 });
+    expect(cAxis(p, "value")).toMatchObject({ score: 40, n: 1 });
+    expect(cAxis(p, "objections")).toMatchObject({ score: 30, n: 1 });
+    // Positions reads anchoring and walking away: (80 + 60) / 2
+    expect(cAxis(p, "positions")).toMatchObject({ score: 70, n: 2 });
+  });
+
+  it("blends client scorecard levels with client drills, each counting once", () => {
+    const p = clientSkillProfile([clientSession({ discovery: 3, closing: 1 })], [clientDrill("discovery", 40)]);
+    expect(cAxis(p, "discovery")).toEqual({ id: "discovery", label: "Discovery", score: 70, n: 2, source: "both" });
+    expect(cAxis(p, "closing")).toMatchObject({ score: 33, n: 1, source: "debriefs" });
+    expect(cAxis(p, "listening").score).toBeNull();
+  });
+
+  it("ignores Personal sessions, Personal drills and older drills without a mode", () => {
+    const p = clientSkillProfile([scSession({ discovery: 3, positions: 1 })], [drill("anchoring", 10), { ...drill("countering", 10), mode: "personal" }]);
+    expect(p.every((a) => a.score === null)).toBe(true);
+  });
+
+  it("uses the last 5 client scorecard sessions and the last 10 client drills per axis", () => {
+    const sessions = [
+      ...Array.from({ length: SKILL_SESSION_WINDOW }, () => clientSession({ listening: 3 })),
+      clientSession({ listening: 1 }),
+    ];
+    expect(cAxis(clientSkillProfile(sessions, []), "listening")).toMatchObject({ score: 100, n: SKILL_SESSION_WINDOW });
+    const drills = [
+      ...Array.from({ length: SKILL_DRILL_WINDOW }, () => clientDrill("closing", 90)),
+      clientDrill("closing", 0),
+    ];
+    expect(cAxis(clientSkillProfile([], drills), "closing")).toMatchObject({ score: 90, n: SKILL_DRILL_WINDOW });
+  });
+
+  it("weakestSkill works on competency axes too", () => {
+    const p = clientSkillProfile([], [clientDrill("discovery", 70), clientDrill("closing", 20)]);
+    expect(weakestSkill(p)?.id).toBe("closing");
+  });
+});
+
+describe("skillProfile (Personal) leaves client drills out", () => {
+  it("gives the same four axes with or without client drill results", () => {
+    const personal = [drill("anchoring", 60), drill("reframing", 40)];
+    const client = [clientDrill("anchoring", 100), clientDrill("discovery", 100), clientDrill("countering", 0)];
+    expect(skillProfile([], [...client, ...personal])).toEqual(skillProfile([], personal));
+    expect(skillProfile([], [...client, ...personal]).map((a) => a.type)).toEqual(["anchoring", "countering", "walking-away", "reframing"]);
   });
 });

@@ -49,7 +49,9 @@ for (const [name, viewport] of [['375', { width: 375, height: 812 }], ['1280', {
   // Anonymous usage events are expected; any other API call here is a mistake (500 above).
   await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.evaluate((s) => localStorage.setItem('tablestakes_sessions', s), JSON.stringify(sessions));
+  // Personal history: Personal mode, so History shows the four-skill radar (Client mode draws
+  // its own radar from client sessions only)
+  await page.evaluate((s) => { localStorage.setItem('tablestakes_sessions', s); localStorage.setItem('tablestakes-prefs', JSON.stringify({ planFirst: false, mode: 'personal' })); }, JSON.stringify(sessions));
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByRole('button', { name: /History/ }).first().click();
   await page.waitForTimeout(600);

@@ -106,6 +106,15 @@ describe("isValidEvent", () => {
     expect(isValidEvent(event, props)).toBe(true);
   });
 
+  it("accepts all seven drill types, and nothing else", () => {
+    for (const type of ["anchoring", "countering", "walking-away", "reframing", "discovery", "listening", "closing"]) {
+      expect(isValidEvent("drill_started", { type })).toBe(true);
+      expect(isValidEvent("drill_completed", { type, score_bucket: "40-59" })).toBe(true);
+    }
+    expect(isValidEvent("drill_started", { type: "client-discovery-1" })).toBe(false);
+    expect(isValidEvent("drill_started", { type: "bluffing" })).toBe(false);
+  });
+
   it("accepts a client pack as a scenario kind", () => {
     expect(isValidEvent("scenario_selected", { kind: "pack" })).toBe(true);
   });

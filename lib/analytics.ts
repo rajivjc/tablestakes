@@ -21,7 +21,14 @@ export type DebriefScoreBucket = ScoreBucket | "none";
 export type AnalyticsDifficulty = "easy" | "medium" | "hard";
 /** The practice mode (lib/modes.ts): client conversations or personal. */
 export type AnalyticsMode = "client" | "personal";
-export type AnalyticsDrillType = "anchoring" | "countering" | "walking-away" | "reframing";
+export type AnalyticsDrillType =
+  | "anchoring"
+  | "countering"
+  | "walking-away"
+  | "reframing"
+  | "discovery"
+  | "listening"
+  | "closing";
 export type ApiKind = "turn" | "debrief" | "drill";
 export type SharePlatform = "x" | "li" | "copy" | "native" | "download";
 
@@ -69,7 +76,15 @@ const REFERRAL_SOURCES: readonly ReferralSource[] = ["direct", "x", "li", "copy"
 const SCORE_BUCKETS: readonly ScoreBucket[] = ["0-19", "20-39", "40-59", "60-79", "80-100"];
 const DIFFICULTIES: readonly AnalyticsDifficulty[] = ["easy", "medium", "hard"];
 const MODES: readonly AnalyticsMode[] = ["client", "personal"];
-const DRILL_TYPES: readonly AnalyticsDrillType[] = ["anchoring", "countering", "walking-away", "reframing"];
+const DRILL_TYPES: readonly AnalyticsDrillType[] = [
+  "anchoring",
+  "countering",
+  "walking-away",
+  "reframing",
+  "discovery",
+  "listening",
+  "closing",
+];
 
 const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   landing_view: { src: oneOf(...REFERRAL_SOURCES) },

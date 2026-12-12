@@ -43,11 +43,12 @@ async function open(seed) {
   // Anonymous usage events are expected; any other API call here is a mistake (500 above).
   await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.evaluate(([s, d]) => {
+  await page.evaluate(([s, d, m]) => {
     localStorage.clear();
     if (s) localStorage.setItem('tablestakes_sessions', s);
     if (d) localStorage.setItem('tablestakes-drills', d);
-  }, [seed.sessions ? JSON.stringify(seed.sessions) : null, seed.drills ? JSON.stringify(seed.drills) : null]);
+    if (m) localStorage.setItem('tablestakes-prefs', JSON.stringify({ planFirst: false, mode: m }));
+  }, [seed.sessions ? JSON.stringify(seed.sessions) : null, seed.drills ? JSON.stringify(seed.drills) : null, seed.mode ?? null]);
   await page.reload({ waitUntil: 'networkidle' });
   return { browser, page, errors };
 }
@@ -77,14 +78,14 @@ console.log('── 1. Empty storage ──');
   await browser.close();
 }
 
-// 2. Rule 'missed' for walking-away
-console.log('── 2. Recommendation from debriefs ──');
+// 2. Rule 'missed' for walking-away (Personal: these are Personal sessions and drills)
+console.log('── 2. Recommendation from debriefs (Personal) ──');
 {
   const sessions = [
     session('m2', 8, 55, { debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: ['Never named a BATNA'], languageFlags: [], keyTakeaway: 'x' } }),
     session('m1', 5, 52, { debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: ['Did not mention the competing offer'], languageFlags: [], keyTakeaway: 'x' } }),
   ];
-  const { browser, page, errors } = await open({ sessions });
+  const { browser, page, errors } = await open({ sessions, mode: 'personal' });
   await openPicker(page);
   const tags = page.getByTestId('drill-recommended');
   expectTrue('exactly one Recommended tag', (await tags.count()) === 1);
@@ -134,11 +135,11 @@ console.log('── 3. One session ──');
   await browser.close();
 }
 
-// 4. Drills: Best and Last
-console.log('── 4. Drill history in the picker ──');
+// 4. Drills: Best and Last (Personal)
+console.log('── 4. Drill history in the picker (Personal) ──');
 {
   const drills = [drill('a3', 'anchoring', 64, 1000), drill('a2', 'anchoring', 82, 2000), drill('a1', 'anchoring', 50, 3000), drill('r1', 'reframing', 71, 4000)];
-  const { browser, page, errors } = await open({ drills });
+  const { browser, page, errors } = await open({ drills, mode: 'personal' });
   await openPicker(page);
   const a = ((await page.getByTestId('drill-stats-anchoring').textContent()) || '').trim();
   const r = ((await page.getByTestId('drill-stats-reframing').textContent()) || '').trim();
@@ -149,6 +150,57 @@ console.log('── 4. Drill history in the picker ──');
   expectTrue('drill history alone still gives one recommendation (rule untried)', tagRow === 1 && (await page.getByTestId('drill-row-countering').getByTestId('drill-recommended').count()) === 1);
   expectTrue('no overflow', await noOverflow(page));
   await page.screenshot({ path: `${OUT}/picker-stats.png`, fullPage: true });
+  expectTrue('no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
+// Client conversations with Personal history only: no recommendation (no default tag)
+console.log('── Client conversations, Personal history only ──');
+{
+  const sessions = [
+    session('p2', 8, 55, { debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: ['Never named a BATNA'], languageFlags: [], keyTakeaway: 'x' } }),
+    session('p1', 5, 52),
+  ];
+  const drills = [drill('pa1', 'anchoring', 90, 3000)];
+  const { browser, page, errors } = await open({ sessions, drills, mode: 'client' });
+  await openPicker(page);
+  expectTrue('client picker with Personal history only: no Recommended tag', (await page.getByTestId('drill-recommended').count()) === 0);
+  expectTrue('no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
+// 2c/4c. Client conversations: recommendations and stats read client results only
+console.log('── Client conversations: recommendation, stats and the recommended drill ──');
+{
+  const rate = (id, level) => ({ id, level, evidence: level ? [{ turn: 1, quote: 'My first move' }] : [], why: level ? 'Seen.' : 'Not observed in this conversation.' });
+  const turns = Array.from({ length: 6 }, (_, i) => ({ turnNumber: i + 1, userMessage: i === 0 ? 'My first move' : `Move ${i + 1}`, aiResponse: 'x', momentum: 50 }));
+  const clientSession = {
+    ...session('cs1', 10, 67), mode: 'client', packId: 'renewal-price-rise', schemaVersion: 2, turns,
+    scenario: { title: 'Renewal with a price rise', description: 'Seeded.', isCustom: false },
+    scorecard: { rubricVersion: 1, competencies: [rate('discovery', 3), rate('listening', 1), rate('value', 2), rate('objections', 2), rate('positions', 3), rate('closing', 2)], rewrites: [], nextTime: 'x', languageFlags: [] },
+  };
+  const cdrill = (id, type, n, score, ago) => ({ ...drill(id, type, score, ago), schemaVersion: 2, mode: 'client', scenarioId: `client-${type}-${n}` });
+  // Personal drills (no mode) must not count here; one client listening drill already done
+  const drills = [cdrill('cl1', 'listening', 1, 45, 1000), cdrill('cd1', 'discovery', 2, 80, 2000), drill('pa1', 'anchoring', 90, 3000)];
+  const { browser, page, errors } = await open({ sessions: [clientSession], drills, mode: 'client' });
+  // Return strip: the competency reason, and it opens the recommended client drill
+  const strip = ((await page.getByTestId('return-strip').textContent()) || '').trim();
+  expectTrue('client return strip names the weakest competency', /Listening rates lowest on your scorecards\. Say back what you heard\./.test(strip), strip);
+  await openPicker(page);
+  const rows = await page.locator('[data-testid^="drill-row-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('drill-row-', '')));
+  expectTrue('client picker: seven moments in conversation order', rows.join(',') === 'discovery,listening,reframing,countering,anchoring,walking-away,closing', rows.join(','));
+  expectTrue('client picker: Recommended sits on Showing you heard them', (await page.getByTestId('drill-row-listening').getByTestId('drill-recommended').count()) === 1 && (await page.getByTestId('drill-recommended').count()) === 1);
+  const ls = ((await page.getByTestId('drill-stats-listening').textContent()) || '').trim();
+  expectTrue('client stats read client drills only (no anchoring stats from the Personal drill)', ls === 'Best 45 · Last 45' && (await page.getByTestId('drill-stats-anchoring').count()) === 0, ls);
+  const count = ((await page.getByTestId('drill-count-listening').textContent()) || '').trim();
+  expectTrue('client row says how many of its 3 drills are done', count === 'Listening · 1 of 3 done', count);
+  expectTrue('no overflow', await noOverflow(page));
+  await page.screenshot({ path: `${OUT}/picker-client-recommended.png`, fullPage: true });
+  // The recommended row opens the first listening drill not yet practised (client-listening-2)
+  await page.getByTestId('drill-row-listening').click(); await page.waitForTimeout(500);
+  const scenarioTitle = await page.getByText('Invoice Nobody Can Explain').count();
+  const heading = ((await page.locator('h2').first().textContent()) || '').trim();
+  expectTrue('recommended row opens the unpractised client drill', scenarioTitle === 1 && heading === 'Showing you heard them', `${heading} ${scenarioTitle}`);
   expectTrue('no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   await browser.close();
 }

@@ -39,7 +39,9 @@ const drills = [
   { id: 'd2', timestamp: now - 2000, type: 'walking-away', scenarioId: 'walking-away-1', scenarioTitle: 'x', userResponse: 'x', score: 38, verdict: 'x', whatWorked: [], whatToImprove: [] },
 ];
 
-async function open(viewport, seed, { scale = 1 } = {}) {
+// Personal history unless the seed says otherwise: Client mode draws its own six-axis radar
+// from client sessions and client drills only (checked at the end).
+async function open(viewport, seed, { scale = 1, mode = 'personal' } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const page = await (await browser.newContext({ viewport, deviceScaleFactor: scale })).newPage();
   const errors = [];
@@ -49,10 +51,11 @@ async function open(viewport, seed, { scale = 1 } = {}) {
   // Anonymous usage events are expected; any other API call here is a mistake (500 above).
   await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.evaluate(([s, d]) => {
+  await page.evaluate(([s, d, m]) => {
     localStorage.setItem('tablestakes_sessions', s);
     localStorage.setItem('tablestakes-drills', d);
-  }, [JSON.stringify(seed.sessions), JSON.stringify(seed.drills)]);
+    localStorage.setItem('tablestakes-prefs', JSON.stringify({ planFirst: false, mode: m }));
+  }, [JSON.stringify(seed.sessions), JSON.stringify(seed.drills), mode]);
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByRole('button', { name: /History/ }).first().click();
   await page.waitForTimeout(600);
@@ -118,6 +121,47 @@ console.log('── 375px, thresholds and null axes ──');
   await page.getByRole('button', { name: 'Delete All' }).click(); await page.waitForTimeout(300);
   expectTrue('clearing drill history removes the radar immediately', (await page.getByTestId('skill-radar').count()) === 0);
   expectTrue('drills-only: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
+// Client conversations: six competency axes from client sessions and client drills
+const rate = (id, level) => ({ id, level, evidence: level ? [{ turn: 1, quote: 'Move 1' }] : [], why: level ? 'Seen.' : 'Not observed in this conversation.' });
+const clientSession = (i, levels) => ({
+  ...mk(i, 60, [], []), mode: 'client', packId: 'renewal-price-rise', schemaVersion: 2,
+  scenario: { title: 'Renewal with a price rise', description: 'Seeded.', isCustom: false },
+  scorecard: { rubricVersion: 1, competencies: ['discovery', 'listening', 'value', 'objections', 'positions', 'closing'].map((id, k) => rate(id, levels[k])), rewrites: [], nextTime: 'x', languageFlags: [] },
+});
+const clientSeed = {
+  sessions: [clientSession(3, [3, 1, 2, 0, 2, 2]), clientSession(2, [2, 1, 2, 2, 3, 1]), clientSession(1, [3, 2, 0, 1, 2, 0])],
+  drills: [
+    { ...drills[0], id: 'c1', mode: 'client', schemaVersion: 2, type: 'closing', scenarioId: 'client-closing-1', score: 40 },
+    { ...drills[0], id: 'c2', mode: 'client', schemaVersion: 2, type: 'walking-away', scenarioId: 'client-walking-away-1', score: 70 },
+    ...drills, // Personal drills: not read by the client radar
+  ],
+};
+for (const [name, viewport] of [['375', { width: 375, height: 812 }], ['1280', { width: 1280, height: 900 }]]) {
+  console.log(`── ${name}px, Client conversations: 3 client sessions + 2 client drills ──`);
+  const { browser, page, errors } = await open(viewport, clientSeed, { scale: name === '375' ? 2 : 1, mode: 'client' });
+  const radar = page.getByTestId('skill-radar');
+  expectTrue(`${name}: client radar visible with six axes`, (await radar.isVisible()) && (await radar.getAttribute('data-axes')) === '6');
+  const label = (await radar.locator('svg[role="img"]').getAttribute('aria-label')) || '';
+  expectTrue(`${name}: aria-label names the six competencies in rubric order`,
+    /^Skill radar\. Discovery \d+, Listening \d+, Value framing \d+, Objections \d+, Positions \d+, Closing \d+\. Weakest: listening \(\d+\)\.$/.test(label), label);
+  expectTrue(`${name}: visually hidden table has 6 rows`, (await radar.locator('table.sr-only tbody tr').count()) === 6);
+  const o = await overflow(page);
+  expectTrue(`${name}: no horizontal overflow`, o.scroll <= o.vw && o.off === 0, JSON.stringify(o));
+  const box = await radar.locator('svg[role="img"]').boundingBox();
+  expectTrue(`${name}: radar keeps a readable size`, box.width >= 280 && box.width <= 362, `${Math.round(box.width)}x${Math.round(box.height)}`);
+  await radar.screenshot({ path: `${OUT}/radar-client-${name}.png` });
+  expectTrue(`${name}: no console errors`, errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+{
+  // Client mode with Personal history only: no client evidence, so no radar
+  const { browser, page } = await open({ width: 375, height: 812 }, { sessions, drills }, { mode: 'client' });
+  expectTrue('Client mode, Personal history only: no radar', (await page.getByTestId('skill-radar').count()) === 0);
+  const note = ((await page.getByTestId('skill-radar-mode-note').textContent()) || '').trim();
+  expectTrue('Client mode, Personal history only: a note points to Personal', note === 'The radar shows client sessions and drills. Switch to Personal for your earlier games.', note);
   await browser.close();
 }
 

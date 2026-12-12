@@ -1,57 +1,108 @@
 "use client";
 
-import { weakestSkill, type SkillAxis, type SkillProfile } from "@/lib/skills";
+import { weakestSkill, type ClientSkillProfile, type SkillProfile, type SkillSource } from "@/lib/skills";
 
-interface SkillRadarProps {
-  profile: SkillProfile;
+/**
+ * Personal (default): four skill axes from lib/skills.ts skillProfile, as before.
+ * Client conversations: six competency axes from clientSkillProfile.
+ */
+type SkillRadarProps = { mode?: "personal"; profile: SkillProfile } | { mode: "client"; profile: ClientSkillProfile };
+
+interface Axis {
+  key: string;
+  label: string;
+  score: number | null;
+  n: number;
+  source: SkillSource | null;
 }
 
-// Geometry (viewBox units). Axes run clockwise from the top in DRILL_TYPES order:
-// anchoring (up), countering (right), walking away (down), reframing (left).
-const WIDTH = 340;
+type Anchor = "start" | "middle" | "end";
+
+// Geometry (viewBox units). Personal: four axes clockwise from the top in Personal drill order,
+// anchoring (up), countering (right), walking away (down), reframing (left). Client: six axes
+// clockwise from the top in rubric order, discovery (up) to closing (upper left), on a wider
+// box so the side labels fit.
 const HEIGHT = 280;
-const CX = WIDTH / 2;
 const CY = 140;
 const R = 84;
-const DIRECTIONS: [number, number][] = [
-  [0, -1],
-  [1, 0],
-  [0, 1],
-  [-1, 0],
-];
 const GRID = [25, 50, 75, 100];
+const S = Math.sqrt(3) / 2;
 
-function point(index: number, value: number): [number, number] {
-  const [dx, dy] = DIRECTIONS[index % 4];
-  const r = (R * Math.max(0, Math.min(100, value))) / 100;
-  return [CX + dx * r, CY + dy * r];
+interface Geometry {
+  width: number;
+  cx: number;
+  directions: [number, number][];
+  /** Label and score placement just outside the end of each spoke. */
+  labels: { x: number; labelY: number; scoreY: number; anchor: Anchor }[];
 }
 
-function scoreText(axis: SkillAxis): string {
+const PERSONAL: Geometry = (() => {
+  const width = 340;
+  const cx = width / 2;
+  return {
+    width,
+    cx,
+    directions: [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ],
+    labels: [
+      { x: cx, labelY: CY - R - 26, scoreY: CY - R - 11, anchor: "middle" },
+      { x: cx + R + 10, labelY: CY - 4, scoreY: CY + 12, anchor: "start" },
+      { x: cx, labelY: CY + R + 20, scoreY: CY + R + 35, anchor: "middle" },
+      { x: cx - R - 10, labelY: CY - 4, scoreY: CY + 12, anchor: "end" },
+    ],
+  };
+})();
+
+const CLIENT: Geometry = (() => {
+  const width = 400;
+  const cx = width / 2;
+  const side = R * S + 10;
+  const upper = CY - R / 2;
+  const lower = CY + R / 2;
+  return {
+    width,
+    cx,
+    directions: [
+      [0, -1],
+      [S, -0.5],
+      [S, 0.5],
+      [0, 1],
+      [-S, 0.5],
+      [-S, -0.5],
+    ],
+    labels: [
+      { x: cx, labelY: CY - R - 26, scoreY: CY - R - 11, anchor: "middle" },
+      { x: cx + side, labelY: upper - 8, scoreY: upper + 8, anchor: "start" },
+      { x: cx + side, labelY: lower, scoreY: lower + 16, anchor: "start" },
+      { x: cx, labelY: CY + R + 20, scoreY: CY + R + 35, anchor: "middle" },
+      { x: cx - side, labelY: lower, scoreY: lower + 16, anchor: "end" },
+      { x: cx - side, labelY: upper - 8, scoreY: upper + 8, anchor: "end" },
+    ],
+  };
+})();
+
+function scoreText(axis: Axis): string {
   return axis.score === null ? "no data" : String(axis.score);
 }
 
-/** Label and score placement just outside the end of each spoke. */
-function labelLayout(index: number): {
-  x: number;
-  labelY: number;
-  scoreY: number;
-  anchor: "start" | "middle" | "end";
-} {
-  switch (index) {
-    case 0:
-      return { x: CX, labelY: CY - R - 26, scoreY: CY - R - 11, anchor: "middle" };
-    case 1:
-      return { x: CX + R + 10, labelY: CY - 4, scoreY: CY + 12, anchor: "start" };
-    case 2:
-      return { x: CX, labelY: CY + R + 20, scoreY: CY + R + 35, anchor: "middle" };
-    default:
-      return { x: CX - R - 10, labelY: CY - 4, scoreY: CY + 12, anchor: "end" };
-  }
-}
+export default function SkillRadar(props: SkillRadarProps) {
+  const client = props.mode === "client";
+  const g = client ? CLIENT : PERSONAL;
+  const profile: Axis[] = client
+    ? props.profile.map((a) => ({ key: a.id, label: a.label, score: a.score, n: a.n, source: a.source }))
+    : (props.profile as SkillProfile).map((a) => ({ key: a.type, label: a.label, score: a.score, n: a.n, source: a.source }));
+  if (profile.length !== g.directions.length || profile.every((axis) => axis.score === null)) return null;
 
-export default function SkillRadar({ profile }: SkillRadarProps) {
-  if (profile.length !== 4 || profile.every((axis) => axis.score === null)) return null;
+  const point = (index: number, value: number): [number, number] => {
+    const [dx, dy] = g.directions[index % g.directions.length];
+    const r = (R * Math.max(0, Math.min(100, value))) / 100;
+    return [g.cx + dx * r, CY + dy * r];
+  };
+  const debriefSource = client ? "scorecard ratings" : "debrief mentions";
 
   const weakest = weakestSkill(profile);
   const summary =
@@ -62,20 +113,20 @@ export default function SkillRadar({ profile }: SkillRadarProps) {
   const polygon = profile.map((axis, i) => point(i, axis.score ?? 0).join(",")).join(" ");
 
   return (
-    <div className="bg-surface-raised border border-subtle rounded-lg p-4" data-testid="skill-radar">
+    <div className="bg-surface-raised border border-subtle rounded-lg p-4" data-testid="skill-radar" data-axes={profile.length}>
       <h3 className="text-xs font-mono text-muted tracking-wider uppercase mb-2">Skill Radar</h3>
       <svg
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        viewBox={`0 0 ${g.width} ${HEIGHT}`}
         className="w-full max-w-[360px] mx-auto block"
         preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label={summary}
       >
         {/* Gridlines at 25 / 50 / 75 / 100 */}
-        {GRID.map((g) => (
+        {GRID.map((gridValue) => (
           <polygon
-            key={g}
-            points={[0, 1, 2, 3].map((i) => point(i, g).join(",")).join(" ")}
+            key={gridValue}
+            points={g.directions.map((_, i) => point(i, gridValue).join(",")).join(" ")}
             fill="none"
             className="stroke-subtle"
             strokeWidth={1}
@@ -87,8 +138,8 @@ export default function SkillRadar({ profile }: SkillRadarProps) {
           const [x, y] = point(i, 100);
           return (
             <line
-              key={axis.type}
-              x1={CX}
+              key={axis.key}
+              x1={g.cx}
               y1={CY}
               x2={x}
               y2={y}
@@ -104,14 +155,14 @@ export default function SkillRadar({ profile }: SkillRadarProps) {
         {profile.map((axis, i) => {
           if (axis.score === null) return null;
           const [x, y] = point(i, axis.score);
-          return <circle key={axis.type} cx={x} cy={y} r={3} className="fill-accent" />;
+          return <circle key={axis.key} cx={x} cy={y} r={3} className="fill-accent" />;
         })}
 
         {/* Labels */}
         {profile.map((axis, i) => {
-          const { x, labelY, scoreY, anchor } = labelLayout(i);
+          const { x, labelY, scoreY, anchor } = g.labels[i];
           return (
-            <g key={axis.type} aria-hidden="true">
+            <g key={axis.key} aria-hidden="true">
               <text
                 x={x}
                 y={labelY}
@@ -143,23 +194,23 @@ export default function SkillRadar({ profile }: SkillRadarProps) {
       )}
 
       <table className="sr-only">
-        <caption>Skill scores, 0 to 100</caption>
+        <caption>{client ? "Competency scores, 0 to 100" : "Skill scores, 0 to 100"}</caption>
         <thead>
           <tr>
-            <th scope="col">Skill</th>
+            <th scope="col">{client ? "Competency" : "Skill"}</th>
             <th scope="col">Score</th>
             <th scope="col">Based on</th>
           </tr>
         </thead>
         <tbody>
           {profile.map((axis) => (
-            <tr key={axis.type}>
+            <tr key={axis.key}>
               <th scope="row">{axis.label}</th>
               <td>{scoreText(axis)}</td>
               <td>
                 {axis.source === null
                   ? "no evidence"
-                  : `${axis.n} ${axis.source === "both" ? "drill results and debrief mentions" : axis.source === "drills" ? "drill results" : "debrief mentions"}`}
+                  : `${axis.n} ${axis.source === "both" ? `drill results and ${debriefSource}` : axis.source === "drills" ? "drill results" : debriefSource}`}
               </td>
             </tr>
           ))}

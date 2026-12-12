@@ -975,6 +975,62 @@ rec('  drill verdict visible: ' + await page.getByText(/Solid anchor/).isVisible
 assert(await page.getByText(DRILL_AI_LINE, { exact: true }).isVisible().catch(() => false), `drill result: "${DRILL_AI_LINE}" visible`);
 await check('drill result'); await shot('06c-drill-result');
 rec('  drills saved: ' + await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]').length));
+{
+  // DRILL-P: Personal drills are unchanged: the four types, the original 16, saved as Personal
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]')[0]);
+  const lastDrillCall = apiCalls.filter(c => c.startsWith('drill ')).pop() || '';
+  assert(saved && saved.mode === 'personal' && saved.type === 'anchoring' && /^anchoring-[1-4]$/.test(saved.scenarioId) && /scenarioId=anchoring-[1-4] /.test(lastDrillCall),
+    `DRILL-P1. a Personal drill posts an original id and is saved with mode personal ${JSON.stringify({ mode: saved && saved.mode, type: saved && saved.type, id: saved && saved.scenarioId, lastDrillCall })}`);
+  await page.getByRole('button', { name: 'Back to Drills', exact: true }).click(); await page.waitForTimeout(500);
+  const personalRows = await page.locator('[data-testid^="drill-row-"]').evaluateAll(els => els.map(e => e.dataset.testid.replace('drill-row-', '')));
+  assert(personalRows.join(',') === 'anchoring,countering,walking-away,reframing' && (await page.getByText(/Opening with a question|Discovery/).count()) === 0,
+    `DRILL-P2. the Personal picker still shows exactly the four skills ${JSON.stringify(personalRows)}`);
+}
+{
+  // DRILL-C: Client conversations drill walk: the picker groups 21 client drills by seven moments,
+  // one drill with the API stubbed, the result saved with mode client
+  await reset();
+  await page.getByTestId('mode-toggle').getByRole('button', { name: 'Client conversations' }).click(); await page.waitForTimeout(200);
+  await page.getByRole('button', { name: /Practice one moment/ }).click(); await page.waitForTimeout(600);
+  const rows = await page.locator('[data-testid^="drill-row-"]').evaluateAll(els => els.map(e => e.dataset.testid.replace('drill-row-', '')));
+  const moments = await page.locator('[data-testid^="drill-row-"] p.text-sm').allTextContents();
+  const counts = await page.locator('[data-testid^="drill-count-"]').allTextContents();
+  assert(rows.join(',') === 'discovery,listening,reframing,countering,anchoring,walking-away,closing'
+    && moments[0] === 'Opening with a question' && moments[1] === 'Showing you heard them' && moments[6] === 'Ending with a next step'
+    && counts.length === 7,
+    `DRILL-C1. client picker: seven moments in conversation order ${JSON.stringify({ rows, moments, counts })}`);
+  await check('client drill picker'); await shot('06d-client-drill-picker');
+  await page.getByTestId('drill-row-discovery').click(); await page.waitForTimeout(700);
+  const heading = ((await page.locator('h2').first().textContent()) || '').trim();
+  const bubbleLabel = (await page.getByTestId('bubble-assistant').first().textContent().catch(() => '')) || '';
+  assert(heading === 'Opening with a question' && /Client/.test(bubbleLabel) && !/Opponent|Counterpart/.test(bubbleLabel),
+    `DRILL-C2. a client drill opens under its moment, the line labelled Client ${JSON.stringify({ heading, bubbleLabel: bubbleLabel.slice(0, 40) })}`);
+  await page.locator('textarea').last().fill('Before I tell you what we do: what happened when the server went down, and what did it cost the studio?');
+  await page.getByRole('button', { name: 'Send', exact: true }).click(); await page.waitForTimeout(1500);
+  await check('client drill result'); await shot('06e-client-drill-result');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]')[0]);
+  const lastDrillCall = apiCalls.filter(c => c.startsWith('drill ')).pop() || '';
+  assert(await page.getByText(DRILL_AI_LINE, { exact: true }).isVisible().catch(() => false)
+    && saved && saved.mode === 'client' && saved.schemaVersion === 2 && saved.type === 'discovery' && /^client-discovery-[1-3]$/.test(saved.scenarioId)
+    && /scenarioId=client-discovery-[1-3] /.test(lastDrillCall),
+    `DRILL-C3. the client drill posts a client id, shows the grade and is saved with mode client ${JSON.stringify({ mode: saved && saved.mode, v: saved && saved.schemaVersion, type: saved && saved.type, id: saved && saved.scenarioId, lastDrillCall })}`);
+  await page.getByRole('button', { name: 'Back to Drills', exact: true }).click(); await page.waitForTimeout(500);
+  const stats = ((await page.getByTestId('drill-stats-discovery').textContent().catch(() => '')) || '').trim();
+  const anchoringStats = await page.getByTestId('drill-stats-anchoring').count();
+  const count = ((await page.getByTestId('drill-count-discovery').textContent().catch(() => '')) || '').trim();
+  assert(stats === 'Best 71 · Last 71' && anchoringStats === 0 && count === 'Discovery · 1 of 3 done',
+    `DRILL-C4. client picker stats read client drills only (the Personal anchoring result is not counted) ${JSON.stringify({ stats, anchoringStats, count })}`);
+  // Opening the same moment again gives a drill not yet practised, not the one just done
+  await page.getByTestId('drill-row-discovery').click(); await page.waitForTimeout(600);
+  const again = ((await page.locator('h2').first().textContent()) || '').trim();
+  const sameTitle = saved ? await page.getByText(saved.scenarioTitle, { exact: true }).count() : -1;
+  assert(again === 'Opening with a question' && sameTitle === 0,
+    `DRILL-C5. reopening a client moment opens an unpractised drill ${JSON.stringify({ again, done: saved && saved.scenarioTitle, sameTitle })}`);
+  await page.getByRole('button', { name: 'Back to drills' }).click(); await page.waitForTimeout(400);
+  // Back to Personal for the rest of the walk
+  await reset();
+  await page.getByTestId('mode-toggle').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(200);
+}
 
 // ── GUESS-1: guess the opponent's strategy before the reveal ──
 rec('── 9. Guess the strategy (GUESS-1) ──');

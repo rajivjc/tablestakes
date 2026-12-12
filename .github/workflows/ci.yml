@@ -38,3 +38,7 @@ jobs:
         run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+      - name: No prompt material in the client bundle
+        run: npm run test:bundle
+        env:
+          REQUIRE_BUILD: "1"

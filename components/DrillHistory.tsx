@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { getDrillResults, clearDrillResults, type DrillResult } from "@/lib/storage";
-import { DRILL_TYPES, type DrillType } from "@/lib/drillScenarios";
+import { DRILL_TYPES, PERSONAL_DRILL_TYPES, type DrillType } from "@/lib/drillScenarios";
 
 interface DrillHistoryProps {
   /** Called after the drill history is cleared, so the parent can refresh what it derives from it. */
@@ -32,8 +32,11 @@ export default function DrillHistory({ onCleared, onStartDrill }: DrillHistoryPr
     ? Math.round(results.reduce((sum, r) => sum + r.score, 0) / totalDrills)
     : 0;
 
-  // Per-type averages
-  const typeStats = DRILL_TYPES.map((dt) => {
+  // Per-type averages: the four original types always, the client-only types once practised
+  const shownTypes = DRILL_TYPES.filter(
+    (dt) => (PERSONAL_DRILL_TYPES as readonly DrillType[]).includes(dt.type) || results.some((r) => r.type === dt.type)
+  );
+  const typeStats = shownTypes.map((dt) => {
     const typeResults = results.filter((r) => r.type === dt.type);
     const avg = typeResults.length > 0
       ? Math.round(typeResults.reduce((sum, r) => sum + r.score, 0) / typeResults.length)
@@ -46,6 +49,9 @@ export default function DrillHistory({ onCleared, onStartDrill }: DrillHistoryPr
     countering: "bg-purple-400/15 text-purple-400",
     "walking-away": "bg-orange-400/15 text-orange-400",
     reframing: "bg-teal-400/15 text-teal-400",
+    discovery: "bg-sky-400/15 text-sky-400",
+    listening: "bg-rose-400/15 text-rose-400",
+    closing: "bg-lime-400/15 text-lime-400",
   };
 
   const scoreColor = (score: number) => {

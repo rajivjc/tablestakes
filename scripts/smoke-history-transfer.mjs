@@ -52,7 +52,8 @@ const seedSessions = [
 const now = Date.now();
 const seedDrills = [
   { id: 'd1', timestamp: now - 86400000, type: 'anchoring', scenarioId: 'anchor-1', scenarioTitle: 'Opening offer on a used car', userResponse: 'I was thinking 9,500.', score: 64, verdict: 'Anchored, but low.', whatWorked: ['Named a number first'], whatToImprove: ['Anchor higher'] },
-  { id: 'd2', timestamp: now - 3600000, type: 'walking-away', scenarioId: 'walk-2', scenarioTitle: 'Vendor renewal', userResponse: 'We will move to another vendor.', score: 88, verdict: 'Credible walk-away.', whatWorked: ['Specific alternative'], whatToImprove: ['Leave a door open'] },
+  // A client drill (mode and version 2): both must survive export and import; d1 keeps the older shape
+  { id: 'd2', schemaVersion: 2, mode: 'client', timestamp: now - 3600000, type: 'walking-away', scenarioId: 'client-walking-away-3', scenarioTitle: 'Vendor renewal', userResponse: 'We will move to another vendor.', score: 88, verdict: 'Credible walk-away.', whatWorked: ['Specific alternative'], whatToImprove: ['Leave a door open'] },
 ];
 const exportFile = (sessions, drills = []) => ({ version: 1, exportedAt: new Date().toISOString(), sessions, drills });
 
@@ -140,6 +141,13 @@ expectTrue('session list re-rendered', (await page.getByText('Vendor Pricing').c
   expectTrue('the client session keeps its mode, pack and profile through export and import',
     !!back && back.mode === 'client' && back.packId === 'renewal-price-rise' && back.strategy.name === 'Budget-pressured',
     JSON.stringify(back && { mode: back.mode, packId: back.packId, strategy: back.strategy }));
+}
+{
+  const back = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]'));
+  const d1 = back.find((x) => x.id === 'd1'), d2 = back.find((x) => x.id === 'd2');
+  expectTrue('drills keep their mode through export and import (client stays client, the older one has none)',
+    !!d1 && !!d2 && d2.mode === 'client' && d2.schemaVersion === 2 && !('mode' in d1) && !('schemaVersion' in d1),
+    JSON.stringify({ d1: d1 && d1.mode, d2: d2 && [d2.mode, d2.schemaVersion] }));
 }
 await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(300);
 expectTrue('drill list re-rendered', (await page.getByText('Vendor renewal').count()) > 0);

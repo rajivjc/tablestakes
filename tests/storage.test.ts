@@ -11,6 +11,9 @@ import {
   MAX_IMPORT_BYTES,
   sanitizeDrill,
   sanitizeSession,
+  drillModeOf,
+  drillsForMode,
+  DRILL_SCHEMA_VERSION,
   sanitizeStrategyGuess,
   readAccuracy,
   clearSessions,
@@ -597,6 +600,77 @@ describe("sanitizeDrill", () => {
       whatWorked: [],
       whatToImprove: [],
     });
+  });
+});
+
+describe("drill results with a mode (client drills)", () => {
+  const clientDrill = (id: string, type: DrillResult["type"] = "discovery", ts = 2_000): DrillResult => ({
+    schemaVersion: DRILL_SCHEMA_VERSION,
+    id,
+    timestamp: ts,
+    mode: "client",
+    type,
+    scenarioId: `client-${type}-1`,
+    scenarioTitle: "New-Business First Call",
+    userResponse: "What happened when the server went down?",
+    score: 72,
+    verdict: "Asked before pitching.",
+    whatWorked: ["Open question"],
+    whatToImprove: ["Ask about impact"],
+  });
+
+  it("keeps an older result without a mode in its old shape, read as Personal", () => {
+    const old = drill("old");
+    const out = sanitizeDrill(old)!;
+    expect(out).toEqual(old);
+    expect(out).not.toHaveProperty("mode");
+    expect(out).not.toHaveProperty("schemaVersion");
+    expect(drillModeOf(out)).toBe("personal");
+  });
+
+  it("keeps the mode and version of a new result", () => {
+    expect(sanitizeDrill(clientDrill("c"))).toEqual(clientDrill("c"));
+    const p = { ...drill("p"), mode: "personal", schemaVersion: 2 };
+    expect(sanitizeDrill(p)).toEqual(p);
+    expect(drillModeOf(sanitizeDrill(p)!)).toBe("personal");
+  });
+
+  it.each(["discovery", "listening", "closing"] as const)("accepts the new %s type, always as a client drill", (type) => {
+    expect(sanitizeDrill(clientDrill("c", type))?.type).toBe(type);
+    // No mode, or a Personal mode, cannot hold a client-only type
+    for (const mode of [undefined, "personal", "bogus"]) {
+      const out = sanitizeDrill({ ...drill("x"), type, mode });
+      expect(out?.mode).toBe("client");
+      expect(out?.schemaVersion).toBe(DRILL_SCHEMA_VERSION);
+    }
+  });
+
+  it("drops an unknown mode on an original type back to the older shape", () => {
+    const out = sanitizeDrill({ ...drill("x"), mode: "team" });
+    expect(out).not.toHaveProperty("mode");
+    expect(drillModeOf(out!)).toBe("personal");
+  });
+
+  it("still rejects an unknown type", () => {
+    expect(sanitizeDrill({ ...clientDrill("c"), type: "bluffing" })).toBeNull();
+  });
+
+  it("splits results by mode", () => {
+    const list = [clientDrill("c1"), drill("p1"), { ...drill("p2"), mode: "personal" as const }, clientDrill("c2", "anchoring")];
+    expect(drillsForMode(list, "client").map((d) => d.id)).toEqual(["c1", "c2"]);
+    expect(drillsForMode(list, "personal").map((d) => d.id)).toEqual(["p1", "p2"]);
+  });
+
+  it("saves, reads, exports and imports both shapes unchanged", () => {
+    const old = drillAt("old", 1_000);
+    const neu = clientDrill("new", "closing", 3_000);
+    saveDrillResult(old);
+    saveDrillResult(neu);
+    expect(getDrillResults()).toEqual([neu, old]);
+    const file = JSON.stringify(buildHistoryExport());
+    clearDrillResults();
+    expect(importHistory(file)).toEqual({ ok: true, sessions: 0, drills: 2, skipped: 0 });
+    expect(getDrillResults()).toEqual([neu, old]);
   });
 });
 

@@ -68,22 +68,29 @@ const browser = await chromium.launch({ args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
 // The deliberate 500 in the debrief-failure flow is the browser's own resource log, not an app error.
-page.on('console', m => { if (m.type() === 'error' && !(failDebrief && /status of 500/.test(m.text()))) consoleErrors.push(m.text()); });
+page.on('console', m => { if (m.type() === 'error' && !(expectStubFailures && /status of (500|429)/.test(m.text()))) consoleErrors.push(m.text()); });
 page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 
-let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500, failDebrief = false;
+let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500;
+// Stubbed failures: queues of HTTP statuses consumed per request (debrief, or turn N). Empty = 200.
+let debriefStatuses = [], turnStatuses = {}, expectStubFailures = false;
+const LIMIT_TEXT = 'Daily session limit reached. Try again tomorrow.';
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
   if (b.type === 'turn') {
     lastTurnBody = b;
-    apiCalls.push(`turn ${b.turnNumber}/${b.totalTurns} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballId || '-'}`);
+    const forced = (turnStatuses[b.turnNumber] || []).shift();
+    apiCalls.push(`turn ${b.turnNumber}/${b.totalTurns} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballId || '-'}${forced ? ' -> ' + forced : ''}`);
+    if (forced === 429) return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: LIMIT_TEXT }) });
+    if (forced) return route.fulfill({ status: forced, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     const i = Math.min(turnIdx++, turnReplies.length - 1);
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: 40 + b.turnNumber * 6 }) });
   }
   if (b.type === 'debrief') {
-    apiCalls.push(`debrief diff=${b.difficulty} prepPlan=${b.prepPlan ? 'YES' : '-'} curveballLabel=${b.curveballLabel || '-'} delay=${debriefDelay}${failDebrief ? ' FAIL' : ''}`);
+    const forced = debriefStatuses.shift();
+    apiCalls.push(`debrief diff=${b.difficulty} prepPlan=${b.prepPlan ? 'YES' : '-'} curveballLabel=${b.curveballLabel || '-'} delay=${debriefDelay}${forced ? ' -> ' + forced : ''}`);
     await new Promise(r => setTimeout(r, debriefDelay));
-    if (failDebrief) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
+    if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(usePrepDebrief ? debriefWithPrep : debriefPayload) });
   }
   if (b.type === 'drill') {
@@ -182,8 +189,8 @@ const watchReveal = () => page.evaluate(() => new Promise(resolve => {
       const l = q('[data-testid="analyzing-line"]');
       if (l && !out.lines.includes(l.textContent)) out.lines.push(l.textContent);
     } else if (out.overlay && out.overlayGoneAt === null) out.overlayGoneAt = Math.round(performance.now() - start);
-    const err = q('[data-testid="debrief-error"]');
-    if (err && !out.error) out.error = err.textContent;
+    const err = q('[data-testid="debrief-failure"]');
+    if (err && !out.error) out.error = err.querySelector('[role="alert"]').textContent;
     const dialText = () => q('[data-testid="debrief-dial"] svg text');
     if (dialText() && out.t0 === undefined) {
       out.t0 = performance.now(); out.first = dialText().textContent;
@@ -466,7 +473,11 @@ await dl.click();
 const d1 = await dlP;
 rec('  download event: ' + (d1 ? d1.suggestedFilename() : 'NONE'));
 await page.waitForTimeout(400); await check('debrief after download');
-rec('  session saved to history: ' + await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length) + ' sessions');
+{
+  const n = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
+  rec('  session saved to history: ' + n + ' sessions');
+  assert(n === 4, `session saved exactly once (3 seeded + 1 = ${n})`);
+}
 await reset();
 
 // ── Prep mode ──
@@ -542,20 +553,126 @@ await check('debrief (hard + curveball)'); await shot('05-debrief-hard');
 await reset();
 
 // ── Debrief failure ──
-rec('── 5b. Debrief failure does not leave the overlay stuck ──');
-failDebrief = true; turnIdx = 0;
+rec('── 5b. Debrief failure → Retry analysis ──');
+expectStubFailures = true; debriefStatuses = [500]; turnIdx = 0;
+const historyCount = () => page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
 await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(250);
 await startBtn().click(); await page.waitForTimeout(700);
 {
   const w = await play6('05b-fail', { watch: true });
   const overlayNow = await page.locator('[data-testid="analyzing-overlay"]').count();
-  const errVisible = await page.getByTestId('debrief-error').isVisible().catch(() => false);
-  assert(w.overlay && w.overlayGoneAt !== null && overlayNow === 0 && errVisible,
-    `R5. failed debrief: overlay closes (${w.overlayGoneAt}ms) and the error shows (${JSON.stringify(w.error)})`);
-  await check('debrief failure'); await shot('05b-debrief-failure');
+  const card = page.getByTestId('debrief-failure');
+  const cardOk = await card.getByText("The analysis didn't come back.").isVisible().catch(() => false);
+  const retry = card.getByRole('button', { name: 'Retry analysis' });
+  const inView = await card.evaluate(el => { const b = el.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; });
+  const refreshCopy = await page.getByText(/Refresh and try again/).count();
+  assert(w.overlay && w.overlayGoneAt !== null && overlayNow === 0, `R5. failed debrief: overlay closes (${w.overlayGoneAt}ms)`);
+  assert(cardOk && await retry.isEnabled() && inView && refreshCopy === 0,
+    `F1. debrief 500: failure card visible and in view with Retry, no "Refresh and try again" ${JSON.stringify({ cardOk, inView, refreshCopy })}`);
+  await check('debrief failure card'); await shot('05b-debrief-failure');
+  const before = await historyCount();
+  await retry.click(); await page.waitForTimeout(150);
+  const overlayOnRetry = await page.locator('[data-testid="analyzing-overlay"]').count();
+  await page.waitForSelector('[data-testid="debrief-dial"]', { timeout: 8000 });
+  await page.waitForTimeout(500);
+  const after = await historyCount();
+  const inProgress = await page.evaluate(() => sessionStorage.getItem('tablestakes-inprogress'));
+  assert(overlayOnRetry === 1 && after === before + 1 && inProgress === null,
+    `F2. Retry shows the overlay, debrief renders, history grows by exactly 1 (${before} -> ${after}), in-progress key cleared`);
 }
-failDebrief = false;
+expectStubFailures = false;
 await reset();
+
+// ── Refresh-safe game, 429, turn retry ──
+rec('── 7. Resume after reload, 429 limit card, turn retry (FAIL-1) ──');
+const userBubbles = () => page.getByText(/^You · Turn \d$/).count();
+async function sendMove(text) {
+  await page.locator('textarea').last().fill(text);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+}
+{
+  turnIdx = 0;
+  await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(200);
+  await startBtn().click(); await page.waitForTimeout(700);
+  for (let t = 1; t <= 3; t++) await sendMove(`Move ${t}: I'm asking for 170K based on market data.`);
+  const stored = await page.evaluate(() => ({ session: sessionStorage.getItem('tablestakes-inprogress'), local: Object.keys(localStorage).filter(k => /progress/i.test(k)) }));
+  await page.reload({ waitUntil: 'networkidle' });
+  const banner = page.getByTestId('resume-banner');
+  const bannerText = (await banner.textContent().catch(() => '')) || '';
+  await check('setup with resume banner'); await shot('07-resume-banner');
+  await banner.getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
+  const bubbles = await userBubbles();
+  const opp = await page.getByText('Opponent', { exact: true }).count();
+  turnIdx = 3; lastTurnBody = null;
+  await sendMove('Move 4: Let us settle at 165K.');
+  assert(!!stored.session && /Move 4 of 6/.test(bannerText) && bubbles === 3 && opp === 3 && lastTurnBody && lastTurnBody.turnNumber === 4 && lastTurnBody.messages.length === 7,
+    `F3. reload at turn 3: banner "${bannerText.trim()}", Resume restores ${bubbles} user bubbles, next send is turn ${lastTurnBody && lastTurnBody.turnNumber} with ${lastTurnBody && lastTurnBody.messages.length} messages`);
+  assert(stored.local.length === 0 && (await page.evaluate(() => Object.keys(localStorage).filter(k => /progress/i.test(k)).length)) === 0,
+    'F7. localStorage has no in-progress key');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByTestId('resume-banner').getByRole('button', { name: 'Discard' }).click(); await page.waitForTimeout(300);
+  const gone = await page.getByTestId('resume-banner').count();
+  const key = await page.evaluate(() => sessionStorage.getItem('tablestakes-inprogress'));
+  await page.reload({ waitUntil: 'networkidle' });
+  const afterReload = await page.getByTestId('resume-banner').count();
+  assert(gone === 0 && key === null && afterReload === 0, `F4. Discard clears the banner and the key ${JSON.stringify({ gone, key, afterReload })}`);
+}
+{
+  // All six moves played, debrief failed, then a reload: Resume goes straight to analysing.
+  expectStubFailures = true; turnIdx = 0; debriefStatuses = [500];
+  await startBtn().click(); await page.waitForTimeout(700);
+  await play6('07-six-then-reload', { wait: 2600 });
+  const cardShown = await page.getByTestId('debrief-failure').isVisible().catch(() => false);
+  const before = await historyCount();
+  await page.reload({ waitUntil: 'networkidle' });
+  const bannerText = (await page.getByTestId('resume-banner').textContent().catch(() => '')) || '';
+  await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(200);
+  const overlay = await page.locator('[data-testid="analyzing-overlay"]').count();
+  await page.waitForSelector('[data-testid="debrief-dial"]', { timeout: 8000 });
+  await page.waitForTimeout(400);
+  const after = await historyCount();
+  assert(cardShown && /Move 6 of 6/.test(bannerText) && overlay === 1 && after === before + 1,
+    `F9. resume after six moves without a debrief goes straight to analysing and saves once ${JSON.stringify({ cardShown, bannerText: bannerText.trim(), overlay, before, after })}`);
+  expectStubFailures = false;
+  await reset();
+}
+{
+  expectStubFailures = true; turnIdx = 0; turnStatuses = { 2: [429] };
+  await startBtn().click(); await page.waitForTimeout(700);
+  await sendMove('Move 1: I would like 170K.');
+  await sendMove('Move 2: The market supports it.');
+  const card = page.getByTestId('limit-card');
+  const cardText = (await card.textContent().catch(() => '')) || '';
+  const composer = await page.locator('textarea').count();
+  const send = await page.getByRole('button', { name: 'Send', exact: true }).count();
+  const bubbles = await userBubbles();
+  await check('negotiation / limit card'); await shot('07b-limit-card');
+  await card.getByRole('button', { name: 'Open drills' }).click(); await page.waitForTimeout(600);
+  const picker = await page.getByRole('button', { name: /Anchoring/ }).first().isVisible().catch(() => false);
+  assert(cardText.includes(LIMIT_TEXT) && cardText.includes('Quick drills still work.') && /See your history/.test(cardText) && composer === 0 && send === 0 && bubbles === 1 && picker,
+    `F5. turn 2 → 429: limit card with server text replaces the composer, drills button opens the picker ${JSON.stringify({ composer, send, bubbles, picker })}`);
+  await reset();
+}
+{
+  turnIdx = 0; turnStatuses = { 3: [500] };
+  await startBtn().click(); await page.waitForTimeout(700);
+  await sendMove('Move 1: I would like 170K.');
+  await sendMove('Move 2: The market supports it.');
+  await sendMove('Move 3: I have a competing offer.');
+  const err = await page.getByRole('alert').filter({ hasText: 'Something went wrong.' }).isVisible().catch(() => false);
+  const errColor = await page.getByRole('alert').filter({ hasText: 'Something went wrong.' }).evaluate(el => getComputedStyle(el).color).catch(() => null);
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await check('negotiation / turn error'); await shot('07c-turn-error');
+  lastTurnBody = null;
+  await retry.click(); await page.waitForTimeout(900);
+  const t3 = await page.getByText('You · Turn 3', { exact: true }).count();
+  const bubbles = await userBubbles();
+  const sentText = lastTurnBody && lastTurnBody.messages[lastTurnBody.messages.length - 1].content;
+  assert(err && errColor === 'rgb(248, 113, 113)' && t3 === 1 && bubbles === 3 && sentText === 'Move 3: I have a competing offer.' && lastTurnBody.messages.length === 5,
+    `F6. turn 3 500 → Retry → 200: one turn-3 bubble, same text resent ${JSON.stringify({ err, errColor, t3, bubbles, sentText })}`);
+  expectStubFailures = false; turnStatuses = {};
+  await reset();
+}
 
 // ── Drill ──
 rec('── 6. Quick Drill ──');
@@ -576,6 +693,48 @@ rec('  drill verdict visible: ' + await page.getByText(/Solid anchor/).isVisible
 assert(await page.getByText(DRILL_AI_LINE, { exact: true }).isVisible().catch(() => false), `drill result: "${DRILL_AI_LINE}" visible`);
 await check('drill result'); await shot('06c-drill-result');
 rec('  drills saved: ' + await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]').length));
+
+// ── F8: a resumed game's next turn passes the real route's validation ──
+// Needs a production server (`next start`) at SMOKE_REAL_BASE with no API key: turns 1-3 are
+// stubbed, then the resumed turn 4 goes to the real /api/negotiate. Expect the auth 500, not a 400.
+// In production the route only accepts Origin https://<host>, so this check rewrites Origin on that
+// one request (the server is plain http locally).
+if (process.env.SMOKE_REAL_BASE) {
+  rec('── 8. Resumed turn against the real route (' + process.env.SMOKE_REAL_BASE + ') ──');
+  const REAL = process.env.SMOKE_REAL_BASE;
+  const ctxR = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
+  const pr = await ctxR.newPage();
+  const realErrors = [];
+  pr.on('console', m => { if (m.type() === 'error' && !/status of 500/.test(m.text())) realErrors.push(m.text()); });
+  let realResult = null, n = 0;
+  await pr.route('**/api/negotiate', async route => {
+    const b = JSON.parse(route.request().postData() || '{}');
+    if (b.type === 'turn' && b.turnNumber <= 3) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[n++], momentum: 50 + b.turnNumber }) });
+    }
+    const headers = { ...route.request().headers(), origin: 'https://' + new URL(REAL).host };
+    const resp = await route.fetch({ headers });
+    realResult = { turn: b.turnNumber, history: b.messages.length, status: resp.status(), body: await resp.text() };
+    return route.fulfill({ response: resp });
+  });
+  await pr.goto(REAL, { waitUntil: 'networkidle' });
+  await pr.getByRole('button', { name: 'Start negotiation', exact: true }).click(); await pr.waitForTimeout(700);
+  for (let t = 1; t <= 3; t++) {
+    await pr.locator('textarea').last().fill(`Move ${t}: I'm asking for 170K. The market range for this role is 165 to 185.`);
+    await pr.keyboard.press('Enter'); await pr.waitForTimeout(900);
+  }
+  await pr.reload({ waitUntil: 'networkidle' });
+  await pr.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await pr.waitForTimeout(600);
+  await pr.locator('textarea').last().fill('Move 4: I can close today at 168K.');
+  await pr.keyboard.press('Enter'); await pr.waitForTimeout(3000);
+  rec('  real route: ' + JSON.stringify(realResult));
+  assert(realResult && realResult.turn === 4 && realResult.history === 7 && realResult.status === 500 && !/Invalid/i.test(realResult.body),
+    `F8. resumed turn 4 passes real validation (auth 500, not 400) ${JSON.stringify(realResult)}`);
+  assert(realErrors.length === 0, `F8. no other console errors on the real server ${JSON.stringify(realErrors)}`);
+  await ctxR.close();
+} else {
+  rec('── 8. Real-route check skipped (set SMOKE_REAL_BASE to a `next start` server) ──');
+}
 
 await browser.close();
 rec('');

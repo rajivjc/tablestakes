@@ -13,7 +13,7 @@ const STATS: { value: string; label: string }[] = [
   { value: "6", label: "Turns per game" },
   { value: "13", label: "Claude calls per game" },
   { value: "1", label: "Claude call per drill" },
-  { value: "0", label: "Databases" },
+  { value: "0", label: "Accounts" },
 ];
 
 const CALL_FLOW: { when: string; calls: string; detail: string }[] = [
@@ -117,7 +117,7 @@ const SAFETY: Item[] = [
   {
     term: "Rate limits",
     detail:
-      "15 games and 100 requests per IP per day, plus daily ceilings across everyone. Only valid requests count.",
+      "15 games and 100 requests per IP per day, plus daily ceilings across everyone. Every server instance counts against the same shared totals, and only valid requests count.",
   },
   {
     term: "Size limits",
@@ -140,7 +140,7 @@ const SAFETY: Item[] = [
 ];
 
 const PRIVACY: string[] = [
-  "No accounts, no cookies, no database. Nothing you type is stored on the server.",
+  "No accounts, no cookies, no database of games. Nothing you type is stored on the server.",
   "Your negotiations and drill results are saved in this browser's localStorage and nowhere else. Up to 50 games and 100 drills.",
   "Clear them from History. The Negotiations and Drills tabs each have their own clear button.",
   "To generate replies and scores, your scenario and messages are sent to Anthropic's API for that request.",
@@ -261,8 +261,9 @@ export default function AboutPage() {
             </ol>
 
             <p className="text-sm text-gray-400 leading-relaxed">
-              No database, no auth. The server holds nothing between requests except rate-limit
-              counters. History lives in the browser.
+              No accounts, no auth. Between requests the server keeps only daily rate-limit
+              counters, keyed by a one-way hash of the IP address and deleted within 2 days. History
+              lives in the browser.
             </p>
           </section>
 
@@ -294,6 +295,15 @@ export default function AboutPage() {
                 </li>
               ))}
             </ul>
+            <nav aria-label="Legal" className="flex items-center gap-2 font-mono text-[11px] text-muted">
+              <Link href="/privacy" className="min-h-[44px] inline-flex items-center hover:text-accent transition-colors">
+                Privacy
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/terms" className="min-h-[44px] inline-flex items-center hover:text-accent transition-colors">
+                Terms
+              </Link>
+            </nav>
           </section>
 
           {/* Back */}

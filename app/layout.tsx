@@ -11,9 +11,11 @@ const instrumentSerif = Instrument_Serif({
   variable: "--font-instrument-serif",
 });
 
+// Normal style only: nothing renders DM Sans italic (italic text uses Instrument Serif), and each
+// style is a separate preloaded file (~40 KB) competing with the first paint.
 const dmSans = DM_Sans({
   weight: ["300", "400", "500", "600", "700"],
-  style: ["normal", "italic"],
+  style: ["normal"],
   subsets: ["latin"],
   display: "swap",
   variable: "--font-dm-sans",

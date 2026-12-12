@@ -1,7 +1,16 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { getSessions, clearSessions, type SessionResult } from "@/lib/storage";
+import { useState, useEffect, useRef, type ChangeEvent } from "react";
+import {
+  getSessions,
+  clearSessions,
+  exportHistory,
+  importHistory,
+  MAX_IMPORT_BYTES,
+  IMPORT_NOT_EXPORT_MESSAGE,
+  IMPORT_TOO_LARGE_MESSAGE,
+  type SessionResult,
+} from "@/lib/storage";
 import { detectPatterns } from "@/lib/patterns";
 import ScoreTrend from "./ScoreTrend";
 import StatsRow from "./StatsRow";
@@ -16,10 +25,20 @@ interface HistoryScreenProps {
 
 type HistoryTab = "negotiations" | "drills";
 
+type TransferStatus = { kind: "ok" | "error"; text: string } | null;
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenProps) {
   const [sessions, setSessions] = useState<SessionResult[]>([]);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [activeTab, setActiveTab] = useState<HistoryTab>("negotiations");
+  const [transferStatus, setTransferStatus] = useState<TransferStatus>(null);
+  // Bumped after an import so DrillHistory remounts and re-reads storage
+  const [drillsVersion, setDrillsVersion] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setSessions(getSessions());
@@ -29,6 +48,40 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
     clearSessions();
     setSessions([]);
     setShowClearConfirm(false);
+  };
+
+  const handleExport = () => {
+    exportHistory();
+    setTransferStatus(null);
+  };
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    // Reset so choosing the same file again still fires a change event
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setTransferStatus({ kind: "error", text: IMPORT_TOO_LARGE_MESSAGE });
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      setTransferStatus({ kind: "error", text: IMPORT_NOT_EXPORT_MESSAGE });
+      return;
+    }
+    const result = importHistory(text);
+    if (!result.ok) {
+      setTransferStatus({ kind: "error", text: result.error });
+      return;
+    }
+    setSessions(getSessions());
+    setDrillsVersion((v) => v + 1);
+    setTransferStatus({
+      kind: "ok",
+      text: `Imported ${plural(result.sessions, "session", "sessions")}, ${plural(result.drills, "drill", "drills")}. Skipped ${result.skipped}.`,
+    });
   };
 
   const patterns = detectPatterns(sessions);
@@ -150,7 +203,42 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
         </>
       )}
 
-      {activeTab === "drills" && <DrillHistory />}
+      {activeTab === "drills" && <DrillHistory key={drillsVersion} />}
+
+      {/* Export / Import (both histories) */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-center gap-1">
+          <button
+            onClick={handleExport}
+            className="min-h-[44px] px-3 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
+          >
+            Export
+          </button>
+          <span className="text-subtle text-xs" aria-hidden="true">·</span>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="min-h-[44px] px-3 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
+          >
+            Import
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            data-testid="history-import-input"
+            onChange={handleImportFile}
+          />
+        </div>
+        {transferStatus && (
+          <p
+            role="status"
+            className={`text-xs text-center ${transferStatus.kind === "error" ? "text-red-400" : "text-muted"}`}
+          >
+            {transferStatus.text}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

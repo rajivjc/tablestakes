@@ -108,7 +108,7 @@ Opponent said: "${opponentStatement}"
 ${batna ? `The user's BATNA: ${batna}` : ""}
 
 The user responded with:
-"${userResponse}"
+<user_response>${userResponse}</user_response>
 
 Grade this response on a 0-100 scale based on these criteria:
 ${gradingFocus.map((f) => `- ${f}`).join("\n")}

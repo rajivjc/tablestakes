@@ -13,6 +13,7 @@ Multi-turn negotiation simulator + targeted drill trainer. User practices negoti
 - Anthropic API (Claude Haiku) — 13 calls per full negotiation session, 1 call per drill
 - Tailwind CSS 3.4.19 (inline, no separate CSS files beyond globals.css)
 - ESLint 9.39.5 + eslint-config-next 15.5.29 (`.eslintrc.json`)
+- Vitest 5.1.2 — unit and API-contract tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
 - Vercel deployment at tablestakes-sage.vercel.app
 - No database, no auth, no cookies
 - localStorage for session history (negotiations + drills, separate keys)
@@ -43,11 +44,13 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/patterns.ts` — 8 pattern detection checks for negotiation history
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/security.ts` — injection detection, PII redaction, input validation
-- `lib/rateLimit.ts` — IP (15/day) + global (500/day) rate limiting
+- `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation
+- `lib/server/*` — server-only prompt data (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria); never import from client code
 - `app/api/negotiate/route.ts` — single POST endpoint (turn, debrief, drill handlers)
 - `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
 - `app/page.tsx` — main SPA (all 7 screens)
 - `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
+- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
 - `components/` — MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
 
 ## Design DNA
@@ -66,14 +69,16 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - PII redaction on AI outputs
 - Error sanitization (no stack traces)
 - CSP headers in next.config.ts
-- Drill scenarios resolved server-side by scenarioId (no client-supplied prompt content)
+- Drill scenarios, strategies, difficulties and curveballs resolved server-side by id (no client-supplied prompt content; prompt material not in the client bundle)
 
 ## Commands
 ```bash
 npm run dev    # local development
 npm run build  # production build
-npm run lint   # linting (next lint — deprecated, removed in Next 16)
+npm run lint   # linting (next lint — deprecated, removed in Next 16); covers app, components, lib, tests
+npm test       # vitest run — unit + API-contract tests, no network, no API key needed
 npm audit      # dependency advisories; currently clean
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs  # 375px UI regression walk, API stubbed (needs dev server + global Playwright)
 ```
 
 ## Coding preferences

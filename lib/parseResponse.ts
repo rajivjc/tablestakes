@@ -1,26 +1,65 @@
+function tryParse<T>(text: string): { ok: true; value: T } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) as T };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
+ * Find the end of the balanced {...} block that starts at `start`, skipping braces inside
+ * JSON strings. Returns -1 if the block never closes.
+ */
+function matchingBrace(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 /**
  * Parse a JSON response from Claude, handling markdown fences and malformed output.
+ * Order: the whole text, then fenced blocks, then each "{" position in turn until a
+ * balanced object parses.
  */
 export function parseResponse<T>(raw: string): T | null {
-  // Strip markdown code fences if present
+  // Strip a leading/trailing markdown code fence if present
   let cleaned = raw.trim();
   cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
   cleaned = cleaned.trim();
 
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch {
-    // Try to extract JSON object from the response
-    const match = cleaned.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        return JSON.parse(match[0]) as T;
-      } catch {
-        return null;
-      }
-    }
-    return null;
+  const whole = tryParse<T>(cleaned);
+  if (whole.ok) return whole.value;
+
+  // Fenced blocks anywhere in the text
+  for (const fence of raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const fenced = tryParse<T>(fence[1].trim());
+    if (fenced.ok) return fenced.value;
   }
+
+  // Each "{" in turn, so prose containing braces before the JSON does not break parsing
+  for (let start = cleaned.indexOf("{"); start !== -1; start = cleaned.indexOf("{", start + 1)) {
+    const end = matchingBrace(cleaned, start);
+    if (end === -1) continue;
+    const candidate = tryParse<T>(cleaned.slice(start, end + 1));
+    if (candidate.ok) return candidate.value;
+  }
+  return null;
 }
 
 /**

@@ -9,12 +9,18 @@ import {
 import { parseResponse, parseDebriefResponse, parseDrillResponse } from "@/lib/parseResponse";
 import { checkRateLimit, incrementRateLimit, checkRequestRateLimit, incrementRequestRateLimit } from "@/lib/rateLimit";
 import { validateInput, redactPII } from "@/lib/security";
-import { getStrategyById } from "@/lib/strategies";
-import { getDifficultyById, type Difficulty } from "@/lib/difficulty";
-import { DRILL_SCENARIOS } from "@/lib/drillScenarios";
+import { type Difficulty } from "@/lib/difficulty";
 import { CURVEBALLS } from "@/lib/curveballs";
+import { getServerStrategyById } from "@/lib/server/strategies";
+import { getServerDifficultyById } from "@/lib/server/difficulty";
+import { getServerCurveballById } from "@/lib/server/curveballs";
+import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
 
 const client = new Anthropic();
+
+/** A negotiation is always 6 turns; the client's totalTurns is ignored. */
+const TOTAL_TURNS = 6;
+const MAX_BODY_BYTES = 50_000;
 
 type MessageRole = "user" | "assistant";
 
@@ -29,24 +35,21 @@ interface TurnRequest {
   strategyId: string;
   difficulty: Difficulty;
   turnNumber: number;
-  totalTurns: number;
   messages: Message[];
-  curveballInstruction?: string;
+  curveballId?: string;
 }
 
 interface DebriefRequest {
   type: "debrief";
   scenario: string;
   strategyId: string;
-  strategyLabel: string;
-  strategyDescription: string;
   isCustomScenario: boolean;
   difficulty: Difficulty;
   messages: Message[];
   prepPlan?: {
-    batna: string;
-    walkAway: string;
-    openingStrategy: string;
+    batna?: unknown;
+    walkAway?: unknown;
+    openingStrategy?: unknown;
   };
   curveballLabel?: string;
 }
@@ -80,6 +83,77 @@ function getClientIP(request: NextRequest): string {
   );
 }
 
+/**
+ * Read the body as text, stopping as soon as it exceeds the byte limit. Covers requests
+ * without a Content-Length header (e.g. chunked). Returns null when the body is too large.
+ */
+async function readBodyWithLimit(request: NextRequest, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validate a conversation: an array of exactly `expectedLength` messages, roles alternating
+ * user/assistant starting with user, every content a string that passes validateInput.
+ * Returns an error response, or null if valid.
+ */
+function validateConversation(messages: unknown, expectedLength: number): NextResponse | null {
+  if (!Array.isArray(messages) || messages.length !== expectedLength) {
+    return NextResponse.json({ error: "Invalid conversation history" }, { status: 400 });
+  }
+  for (let i = 0; i < messages.length; i++) {
+    const m: unknown = messages[i];
+    const expectedRole = i % 2 === 0 ? "user" : "assistant";
+    if (!isPlainObject(m) || m.role !== expectedRole || typeof m.content !== "string") {
+      return NextResponse.json({ error: "Invalid conversation history" }, { status: 400 });
+    }
+  }
+  for (const m of messages as Message[]) {
+    const check = validateInput(m.content);
+    if (!check.valid) {
+      return NextResponse.json({ error: check.reason }, { status: 400 });
+    }
+  }
+  return null;
+}
+
+/** Apply redactPII to every string in a value, recursing into arrays and objects. */
+function redactIfString<T>(value: T): T {
+  if (typeof value === "string") return redactPII(value) as T;
+  if (Array.isArray(value)) return value.map(redactIfString) as T;
+  if (isPlainObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactIfString(v)])) as T;
+  }
+  return value;
+}
+
+function redactArray<T>(values: T[]): T[] {
+  return values.map(redactIfString);
+}
+
 export async function POST(request: NextRequest) {
   try {
     // Origin validation
@@ -87,9 +161,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    // Size limit (50KB)
+    // Size limit (50KB): fast path on the declared length, then enforced on the bytes read
     const contentLength = request.headers.get("content-length");
-    if (contentLength && parseInt(contentLength) > 50_000) {
+    if (contentLength && parseInt(contentLength) > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        { error: "Request too large" },
+        { status: 413 }
+      );
+    }
+    const rawBody = await readBodyWithLimit(request, MAX_BODY_BYTES);
+    if (rawBody === null) {
       return NextResponse.json(
         { error: "Request too large" },
         { status: 413 }
@@ -98,7 +179,16 @@ export async function POST(request: NextRequest) {
 
     const ip = getClientIP(request);
 
-    const body: NegotiateRequest = await request.json();
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    if (!isPlainObject(parsedBody)) {
+      return NextResponse.json({ error: "Invalid request type" }, { status: 400 });
+    }
+    const body = parsedBody as unknown as NegotiateRequest;
 
     // Validate scenario input (turn and debrief only — drills validate userResponse instead)
     if (body.type === "turn" || body.type === "debrief") {
@@ -111,12 +201,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // `return await` so a failed model call is caught below and gets the generic 500
     if (body.type === "turn") {
-      return handleTurn(body, ip);
+      return await handleTurn(body, ip);
     } else if (body.type === "debrief") {
-      return handleDebrief(body, ip);
+      return await handleDebrief(body, ip);
     } else if (body.type === "drill") {
-      return handleDrill(body, ip);
+      return await handleDrill(body, ip);
     } else {
       return NextResponse.json({ error: "Invalid request type" }, { status: 400 });
     }
@@ -130,7 +221,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function handleTurn(body: TurnRequest, ip: string) {
-  // Per-IP request rate limit (checked on every request)
+  // Per-IP and global request rate limits (checked on every request)
   const requestRateCheck = checkRequestRateLimit(ip);
   if (!requestRateCheck.allowed) {
     return NextResponse.json(
@@ -139,8 +230,23 @@ async function handleTurn(body: TurnRequest, ip: string) {
     );
   }
 
-  // Session rate limit on first turn only
-  if (body.turnNumber === 1) {
+  // turnNumber must be an integer 1..TOTAL_TURNS
+  const turnNumber: unknown = body.turnNumber;
+  if (
+    typeof turnNumber !== "number" ||
+    !Number.isInteger(turnNumber) ||
+    turnNumber < 1 ||
+    turnNumber > TOTAL_TURNS
+  ) {
+    return NextResponse.json(
+      { error: "Invalid conversation history" },
+      { status: 400 }
+    );
+  }
+
+  // Session rate limit on first turn only (counted once validation passes)
+  const isNewSession = turnNumber === 1;
+  if (isNewSession) {
     const rateCheck = checkRateLimit(ip);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -148,11 +254,10 @@ async function handleTurn(body: TurnRequest, ip: string) {
         { status: 429 }
       );
     }
-    incrementRateLimit(ip);
   }
 
   // Resolve strategy server-side
-  const strategy = getStrategyById(body.strategyId);
+  const strategy = getServerStrategyById(body.strategyId);
   if (!strategy) {
     return NextResponse.json(
       { error: "Invalid strategy" },
@@ -161,45 +266,18 @@ async function handleTurn(body: TurnRequest, ip: string) {
   }
 
   // Resolve difficulty (default to medium if not found)
-  const difficulty = getDifficultyById(body.difficulty) ?? getDifficultyById("medium")!;
+  const difficulty = getServerDifficultyById(body.difficulty) ?? getServerDifficultyById("medium")!;
 
-  // Validate conversation history length
-  const expectedLength = (body.turnNumber - 1) * 2 + 1;
-  if (body.messages.length !== expectedLength) {
-    return NextResponse.json(
-      { error: "Invalid conversation history" },
-      { status: 400 }
-    );
-  }
+  // Validate the whole conversation: length, role alternation, and every message's content
+  const historyError = validateConversation(body.messages, (turnNumber - 1) * 2 + 1);
+  if (historyError) return historyError;
 
-  // Validate message roles alternate correctly (user, assistant, user, assistant, ...)
-  for (let i = 0; i < body.messages.length; i++) {
-    const expectedRole = i % 2 === 0 ? "user" : "assistant";
-    if (body.messages[i].role !== expectedRole) {
-      return NextResponse.json(
-        { error: "Invalid conversation history" },
-        { status: 400 }
-      );
-    }
-  }
+  // Resolve curveball server-side by id (unknown ids are dropped)
+  const curveball = getServerCurveballById(body.curveballId);
+  const validatedCurveballInstruction = curveball?.promptInstruction;
 
-  // Validate the latest user message
-  const lastUserMsg = body.messages[body.messages.length - 1];
-  if (lastUserMsg?.role === "user") {
-    const msgCheck = validateInput(lastUserMsg.content);
-    if (!msgCheck.valid) {
-      return NextResponse.json({ error: msgCheck.reason }, { status: 400 });
-    }
-  }
-
-  // Validate curveball instruction if provided
-  let validatedCurveballInstruction: string | undefined;
-  if (body.curveballInstruction) {
-    const match = CURVEBALLS.find((c) => c.promptInstruction === body.curveballInstruction);
-    validatedCurveballInstruction = match ? match.promptInstruction : undefined;
-  }
-
-  // Increment request count after all validation passes
+  // Increment counters only after all validation passes
+  if (isNewSession) incrementRateLimit(ip);
   incrementRequestRateLimit(ip);
 
   // Build conversation history with input wrapping
@@ -219,8 +297,8 @@ async function handleTurn(body: TurnRequest, ip: string) {
       system: buildNegotiatorPrompt(
         body.scenario,
         strategy.promptFragment,
-        body.turnNumber,
-        body.totalTurns,
+        turnNumber,
+        TOTAL_TURNS,
         difficulty.promptModifier,
         validatedCurveballInstruction
       ),
@@ -241,19 +319,37 @@ async function handleTurn(body: TurnRequest, ip: string) {
       : "";
   const negotiatorParsed = parseResponse<{ message: string }>(negotiatorText);
   const aiMessage = redactPII(
-    negotiatorParsed?.message || negotiatorText.slice(0, 300)
+    (typeof negotiatorParsed?.message === "string" && negotiatorParsed.message) ||
+      negotiatorText.slice(0, 300)
   );
 
-  // Parse momentum response
+  // Parse momentum response; anything that is not a finite number falls back to 50
   const momentumText =
     momentumResult.content[0].type === "text"
       ? momentumResult.content[0].text
       : "";
-  const momentumParsed = parseResponse<{ score: number }>(momentumText);
-  const score = Math.max(
-    0,
-    Math.min(100, momentumParsed?.score ?? 50)
-  );
+  const momentumParsed = parseResponse<{ score: unknown }>(momentumText);
+  const rawScore = momentumParsed?.score;
+  const numericScore =
+    typeof rawScore === "number"
+      ? rawScore
+      : typeof rawScore === "string" && rawScore.trim() !== ""
+        ? Number(rawScore)
+        : NaN;
+  const score = Number.isFinite(numericScore)
+    ? Math.max(0, Math.min(100, numericScore))
+    : 50;
+
+  // The reply comes back as an assistant turn on every later request, where it must pass the
+  // same validation as user input. A reply that would not (empty, or tripping the injection
+  // filter) is not sent, so the client keeps a history it can continue; the user can retry.
+  if (!validateInput(aiMessage).valid) {
+    console.error("API error: opponent reply failed validation");
+    return NextResponse.json(
+      { error: "Something went wrong. Try again." },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({
     message: aiMessage,
@@ -262,7 +358,7 @@ async function handleTurn(body: TurnRequest, ip: string) {
 }
 
 async function handleDebrief(body: DebriefRequest, ip: string) {
-  // Per-IP request rate limit (checked on every request)
+  // Per-IP and global request rate limits (checked on every request)
   const requestRateCheck = checkRequestRateLimit(ip);
   if (!requestRateCheck.allowed) {
     return NextResponse.json(
@@ -270,22 +366,45 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
       { status: 429 }
     );
   }
-  incrementRequestRateLimit(ip);
+
+  // Resolve strategy label and description server-side; the client's copies are ignored
+  const strategy = getServerStrategyById(body.strategyId);
+  if (!strategy) {
+    return NextResponse.json(
+      { error: "Invalid strategy" },
+      { status: 400 }
+    );
+  }
 
   // Resolve difficulty server-side
-  const difficulty = getDifficultyById(body.difficulty) ?? getDifficultyById("medium")!;
+  const difficulty = getServerDifficultyById(body.difficulty) ?? getServerDifficultyById("medium")!;
 
-  // Validate prep plan fields if provided
-  const prepPlan = body.prepPlan;
-  if (prepPlan) {
-    for (const field of [prepPlan.batna, prepPlan.walkAway, prepPlan.openingStrategy]) {
-      if (field && field.trim()) {
+  // Validate the whole transcript: exactly 6 exchanges, alternating, every message checked
+  const transcriptError = validateConversation(body.messages, TOTAL_TURNS * 2);
+  if (transcriptError) return transcriptError;
+
+  // Validate prep plan fields if provided: strings only, a missing field counts as empty
+  let prepPlan: { batna: string; walkAway: string; openingStrategy: string } | undefined;
+  if (body.prepPlan !== undefined && body.prepPlan !== null) {
+    if (!isPlainObject(body.prepPlan)) {
+      return NextResponse.json({ error: "Invalid prep plan" }, { status: 400 });
+    }
+    const fields = [body.prepPlan.batna, body.prepPlan.walkAway, body.prepPlan.openingStrategy].map(
+      (field) => (field === undefined || field === null ? "" : field)
+    );
+    for (const field of fields) {
+      if (typeof field !== "string") {
+        return NextResponse.json({ error: "Invalid prep plan" }, { status: 400 });
+      }
+      if (field.trim()) {
         const check = validateInput(field);
         if (!check.valid) {
           return NextResponse.json({ error: check.reason }, { status: 400 });
         }
       }
     }
+    const [batna, walkAway, openingStrategy] = fields as string[];
+    prepPlan = { batna, walkAway, openingStrategy };
   }
 
   // Validate curveball label if provided
@@ -294,6 +413,9 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     const match = CURVEBALLS.find((c) => c.label === body.curveballLabel);
     validatedCurveballLabel = match ? match.label : undefined;
   }
+
+  // Increment counters only after all validation passes
+  incrementRequestRateLimit(ip);
 
   // Determine if prep plan has content
   const hasPrepContent = prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim());
@@ -311,9 +433,9 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     max_tokens: 1000,
     system: buildDebriefPrompt(
       body.scenario,
-      body.strategyLabel,
-      body.strategyDescription,
-      body.isCustomScenario,
+      strategy.label,
+      strategy.description,
+      body.isCustomScenario === true,
       difficulty.label,
       hasPrepContent ? prepPlan : undefined,
       validatedCurveballLabel
@@ -339,21 +461,34 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     );
   }
 
+  const planAdherence = debriefParsed.planAdherence
+    ? {
+        ...debriefParsed.planAdherence,
+        assessment: redactPII(debriefParsed.planAdherence.assessment),
+        stuckTo: redactArray(debriefParsed.planAdherence.stuckTo),
+        deviations: redactArray(debriefParsed.planAdherence.deviations),
+      }
+    : undefined;
+
   return NextResponse.json({
     overallScore: Math.max(0, Math.min(100, debriefParsed.overallScore)),
-    strategy: body.strategyId,
-    strategyLabel: body.strategyLabel,
-    annotations: debriefParsed.annotations,
-    keyTakeaway: debriefParsed.keyTakeaway,
-    tacticsUsed: debriefParsed.tacticsUsed,
-    missedOpportunities: debriefParsed.missedOpportunities,
-    languageFlags: debriefParsed.languageFlags,
-    planAdherence: debriefParsed.planAdherence,
+    strategy: strategy.id,
+    strategyLabel: strategy.label,
+    annotations: redactArray(debriefParsed.annotations),
+    keyTakeaway: redactPII(debriefParsed.keyTakeaway),
+    tacticsUsed: redactArray(debriefParsed.tacticsUsed),
+    missedOpportunities: redactArray(debriefParsed.missedOpportunities),
+    languageFlags: debriefParsed.languageFlags.map((f) => ({
+      ...f,
+      label: redactIfString(f.label),
+      detail: redactIfString(f.detail),
+    })),
+    planAdherence,
   });
 }
 
 async function handleDrill(body: DrillRequest, ip: string) {
-  // Per-IP request rate limit
+  // Per-IP and global request rate limits (checked on every request)
   const requestRateCheck = checkRequestRateLimit(ip);
   if (!requestRateCheck.allowed) {
     return NextResponse.json(
@@ -362,8 +497,8 @@ async function handleDrill(body: DrillRequest, ip: string) {
     );
   }
 
-  // Look up scenario server-side
-  const scenario = DRILL_SCENARIOS.find((s) => s.id === body.scenarioId);
+  // Look up scenario and grading criteria server-side
+  const scenario = getServerDrillScenarioById(body.scenarioId);
   if (!scenario) {
     return NextResponse.json(
       { error: "Invalid scenario" },
@@ -377,6 +512,7 @@ async function handleDrill(body: DrillRequest, ip: string) {
     return NextResponse.json({ error: responseCheck.reason }, { status: 400 });
   }
 
+  // Increment counters only after all validation passes
   incrementRequestRateLimit(ip);
 
   const systemPrompt = getDrillSystemPrompt(
@@ -411,5 +547,10 @@ async function handleDrill(body: DrillRequest, ip: string) {
     );
   }
 
-  return NextResponse.json(parsed);
+  return NextResponse.json({
+    ...parsed,
+    verdict: redactPII(parsed.verdict),
+    whatWorked: redactArray(parsed.whatWorked),
+    whatToImprove: redactArray(parsed.whatToImprove),
+  });
 }

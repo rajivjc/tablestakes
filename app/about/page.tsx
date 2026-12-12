@@ -102,12 +102,12 @@ const SAFETY: Item[] = [
   {
     term: "Injection detection",
     detail:
-      "Your scenario, each new message, prep fields and drill answers are screened for attempts to override the model's instructions. Matches are rejected before any model call.",
+      "Your scenario, every message in the conversation, prep fields and drill answers are screened for attempts to override the model's instructions. Matches are rejected before any model call.",
   },
   {
     term: "Input wrapping",
     detail:
-      "In a negotiation, your scenario, messages and prep plan reach the model inside XML tags, so they read as content to respond to rather than instructions to follow.",
+      "Your scenario, messages, prep plan and drill answers reach the model inside XML tags, so they read as content to respond to rather than instructions to follow.",
   },
   {
     term: "Conversation checks",
@@ -117,7 +117,7 @@ const SAFETY: Item[] = [
   {
     term: "Rate limits",
     detail:
-      "15 games and 100 requests per IP per day, 500 games per day across everyone.",
+      "15 games and 100 requests per IP per day, plus daily ceilings across everyone. Only valid requests count.",
   },
   {
     term: "Size limits",
@@ -126,7 +126,7 @@ const SAFETY: Item[] = [
   {
     term: "PII redaction",
     detail:
-      "Anything in the opponent's reply shaped like an email address, phone number, card number or US Social Security number is replaced with a placeholder.",
+      "Anything in a reply, debrief or drill grade shaped like an email address, phone number, card number or US Social Security number is replaced with a placeholder.",
   },
   {
     term: "Generic errors",

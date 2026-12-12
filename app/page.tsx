@@ -75,7 +75,6 @@ export default function Home() {
     id: string;
     label: string;
     description: string;
-    promptFragment: string;
   } | null>(null);
 
   // Debrief state
@@ -285,7 +284,7 @@ export default function Home() {
           turnNumber: currentTurn,
           totalTurns: TOTAL_TURNS,
           messages: newMessages,
-          ...(curveball && curveballTurn === currentTurn ? { curveballInstruction: curveball.promptInstruction } : {}),
+          ...(curveball && curveballTurn === currentTurn ? { curveballId: curveball.id } : {}),
         }),
       });
 

@@ -31,8 +31,8 @@ import PassOffer from "@/components/PassOffer";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
 import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
+import { TOTAL_TURNS } from "@/lib/config";
 
-const TOTAL_TURNS = 6;
 const ANALYZING_MIN_MS = 800;
 // The opponent's reply bubble appears no sooner than this after Send
 const REPLY_MIN_MS = 600;
@@ -528,7 +528,6 @@ export default function Home() {
           strategyId: activeStrategy.id,
           difficulty,
           turnNumber: currentTurn,
-          totalTurns: TOTAL_TURNS,
           messages: newMessages,
           ...(curveball && curveballTurn === currentTurn ? { curveballId: curveball.id } : {}),
         }),
@@ -599,8 +598,6 @@ export default function Home() {
           type: "debrief",
           scenario,
           strategyId: activeStrategy.id,
-          strategyLabel: activeStrategy.label,
-          strategyDescription: activeStrategy.description,
           isCustomScenario,
           difficulty,
           messages: finalMessages,
@@ -1295,7 +1292,7 @@ export default function Home() {
               </summary>
               <div className="mt-3 space-y-2 text-sm text-gray-400 pl-4 border-l border-subtle">
                 <p>
-                  You negotiate for 6 rounds against an AI opponent. A momentum
+                  You negotiate for {TOTAL_TURNS} rounds against an AI opponent. A momentum
                   meter tracks who has the upper hand after each exchange.
                 </p>
                 <p>

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { SessionResult } from "@/lib/storage";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
+import { TOTAL_TURNS } from "@/lib/config";
 
 interface SessionCardProps {
   session: SessionResult;
@@ -178,7 +179,7 @@ export default function SessionCard({ session }: SessionCardProps) {
           {session.turns.length > 0 && (
             <div className="space-y-2">
               <p className="text-xs font-mono text-muted tracking-wider uppercase">Delivery</p>
-              <ToneCard profile={toneForSession(session.turns)} turns={6} />
+              <ToneCard profile={toneForSession(session.turns)} turns={TOTAL_TURNS} />
             </div>
           )}
 

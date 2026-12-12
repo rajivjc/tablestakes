@@ -7,9 +7,9 @@
 import { STRATEGIES } from "./strategies";
 import { DIFFICULTIES, type Difficulty } from "./difficulty";
 import { CURVEBALLS } from "./curveballs";
+import { TOTAL_TURNS } from "./config";
 
 export const IN_PROGRESS_KEY = "tablestakes-inprogress";
-const TOTAL_TURNS = 6;
 
 export interface InProgressMessage {
   role: "user" | "assistant";

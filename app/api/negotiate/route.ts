@@ -16,17 +16,19 @@ import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
-import {
-  DEBRIEF_MODEL,
-  DEBRIEF_MAX_TOKENS,
-  formatDebriefTranscript,
-  buildDebriefUserMessage,
-} from "@/lib/server/debrief";
+import { formatDebriefTranscript, buildDebriefUserMessage } from "@/lib/server/debrief";
+import { readModelText } from "@/lib/server/modelText";
+import { TOTAL_TURNS, MODEL_ID, MAX_TOKENS, MODEL_TIMEOUT_MS, MODEL_MAX_RETRIES } from "@/lib/config";
 
 const client = new Anthropic();
 
-/** A negotiation is always 6 turns; the client's totalTurns is ignored. */
-const TOTAL_TURNS = 6;
+/**
+ * Longest a request may run, in seconds. The slowest handler is the debrief: one call with a
+ * MODEL_TIMEOUT_MS.debrief (25s) timeout and one retry, about 51s at worst, plus the shared
+ * rate-limit check (2s timeout). Turn and drill calls are bounded at about 25s.
+ */
+export const maxDuration = 60;
+
 const MAX_BODY_BYTES = 50_000;
 
 type MessageRole = "user" | "assistant";
@@ -155,6 +157,18 @@ function redactIfString<T>(value: T): T {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactIfString(v)])) as T;
   }
   return value;
+}
+
+/**
+ * The opponent's line from the negotiator's text: the "message" field of its JSON. If the
+ * JSON does not parse, plain prose (no braces) is used as is, up to 300 characters; anything
+ * that looks like JSON is never shown and "" is returned, which the caller rejects.
+ */
+function opponentReply(text: string): string {
+  const parsed = parseResponse<{ message?: unknown }>(text);
+  if (isPlainObject(parsed) && typeof parsed.message === "string") return parsed.message;
+  if (/[{}]/.test(text)) return "";
+  return text.trim().slice(0, 300);
 }
 
 function redactArray<T>(values: T[]): T[] {
@@ -299,10 +313,11 @@ async function handleTurn(body: TurnRequest, ip: string) {
   }));
 
   // Call negotiator and momentum in parallel
+  const requestOptions = { timeout: MODEL_TIMEOUT_MS.turn, maxRetries: MODEL_MAX_RETRIES };
   const [negotiatorResult, momentumResult] = await Promise.all([
     client.messages.create({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: validatedCurveballInstruction ? 150 : 100,
+      model: MODEL_ID,
+      max_tokens: validatedCurveballInstruction ? MAX_TOKENS.negotiatorCurveball : MAX_TOKENS.negotiator,
       system: buildNegotiatorPrompt(
         body.scenario,
         strategy.promptFragment,
@@ -312,31 +327,25 @@ async function handleTurn(body: TurnRequest, ip: string) {
         validatedCurveballInstruction
       ),
       messages: wrappedMessages,
-    }),
+    }, requestOptions),
     client.messages.create({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: 50,
+      model: MODEL_ID,
+      max_tokens: MAX_TOKENS.momentum,
       system: buildMomentumPrompt(body.scenario, difficulty.label),
       messages: wrappedMessages,
-    }),
+    }, requestOptions),
   ]);
 
-  // Parse negotiator response
-  const negotiatorText =
-    negotiatorResult.content[0].type === "text"
-      ? negotiatorResult.content[0].text
-      : "";
-  const negotiatorParsed = parseResponse<{ message: string }>(negotiatorText);
-  const aiMessage = redactPII(
-    (typeof negotiatorParsed?.message === "string" && negotiatorParsed.message) ||
-      negotiatorText.slice(0, 300)
-  );
+  // Parse negotiator response. A truncated reply reads as "" and fails validation below.
+  const negotiator = readModelText(negotiatorResult);
+  if (negotiator.incomplete) console.error("API error: opponent reply incomplete");
+  const aiMessage = redactPII(opponentReply(negotiator.text));
 
-  // Parse momentum response; anything that is not a finite number falls back to 50
-  const momentumText =
-    momentumResult.content[0].type === "text"
-      ? momentumResult.content[0].text
-      : "";
+  // Parse momentum response; anything that is not a finite number (including a truncated
+  // response) falls back to 50
+  const momentum = readModelText(momentumResult);
+  if (momentum.incomplete) console.error("API error: momentum reply incomplete");
+  const momentumText = momentum.text;
   const momentumParsed = parseResponse<{ score: unknown }>(momentumText);
   const rawScore = momentumParsed?.score;
   const numericScore =
@@ -436,8 +445,8 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
   const conversationText = formatDebriefTranscript(body.messages);
 
   const debriefResult = await client.messages.create({
-    model: DEBRIEF_MODEL,
-    max_tokens: DEBRIEF_MAX_TOKENS,
+    model: MODEL_ID,
+    max_tokens: MAX_TOKENS.debrief,
     system: buildDebriefPrompt(
       body.scenario,
       strategy.label,
@@ -453,13 +462,12 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
         content: buildDebriefUserMessage(conversationText),
       },
     ],
-  });
+  }, { timeout: MODEL_TIMEOUT_MS.debrief, maxRetries: MODEL_MAX_RETRIES });
 
-  const debriefText =
-    debriefResult.content[0].type === "text"
-      ? debriefResult.content[0].text
-      : "";
-  const debriefParsed = parseDebriefResponse(debriefText);
+  // A truncated debrief reads as "" and takes the parse-failure path
+  const debrief = readModelText(debriefResult);
+  if (debrief.incomplete) console.error("API error: debrief reply incomplete");
+  const debriefParsed = parseDebriefResponse(debrief.text);
 
   if (!debriefParsed) {
     return NextResponse.json(
@@ -535,8 +543,8 @@ async function handleDrill(body: DrillRequest, ip: string) {
   );
 
   const result = await client.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 300,
+    model: MODEL_ID,
+    max_tokens: MAX_TOKENS.drill,
     temperature: 0.3,
     system: systemPrompt,
     messages: [
@@ -545,10 +553,12 @@ async function handleDrill(body: DrillRequest, ip: string) {
         content: "Grade this drill response. Return only the JSON object.",
       },
     ],
-  });
+  }, { timeout: MODEL_TIMEOUT_MS.drill, maxRetries: MODEL_MAX_RETRIES });
 
-  const text = result.content[0].type === "text" ? result.content[0].text : "";
-  const parsed = parseDrillResponse(text);
+  // A truncated grade reads as "" and takes the parse-failure path
+  const drill = readModelText(result);
+  if (drill.incomplete) console.error("API error: drill reply incomplete");
+  const parsed = parseDrillResponse(drill.text);
 
   if (!parsed) {
     return NextResponse.json(

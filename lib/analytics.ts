@@ -12,6 +12,8 @@
  * - With ?debug_analytics=1 in the URL every event is also logged to console.debug.
  */
 
+import { TOTAL_TURNS } from "./config";
+
 export type ReferralSource = "direct" | "x" | "li" | "copy" | "hn" | "ph" | "reddit" | "native";
 export type ScoreBucket = "0-19" | "20-39" | "40-59" | "60-79" | "80-100";
 export type AnalyticsDifficulty = "easy" | "medium" | "hard";
@@ -67,7 +69,7 @@ const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   landing_view: { src: oneOf(...REFERRAL_SOURCES) },
   scenario_selected: { kind: oneOf("preset", "custom") },
   start: { mode: oneOf("prep", "skip", "drill") },
-  turn_sent: { n: intIn(1, 6) },
+  turn_sent: { n: intIn(1, TOTAL_TURNS) },
   debrief_viewed: { score_bucket: oneOf(...SCORE_BUCKETS), difficulty: oneOf(...DIFFICULTIES) },
   debrief_failed: {},
   share_clicked: { platform: oneOf("x", "li", "copy", "native", "download") },

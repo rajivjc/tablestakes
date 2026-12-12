@@ -74,7 +74,25 @@ function streamRequest(raw: string, ip = "203.0.113.7"): NextRequest {
 }
 
 function text(t: string) {
-  return { content: [{ type: "text", text: t }] };
+  return { content: [{ type: "text", text: t }], stop_reason: "end_turn" };
+}
+
+/** A response cut off at the token ceiling. */
+function truncated(t: string) {
+  return { content: [{ type: "text", text: t }], stop_reason: "max_tokens" };
+}
+
+/** A response whose first content block is not text (as with thinking or tool blocks). */
+function afterOtherBlock(t: string) {
+  return {
+    content: [{ type: "thinking", thinking: "{\"message\":\"hidden\"}", signature: "x" }, { type: "text", text: t }],
+    stop_reason: "end_turn",
+  };
+}
+
+/** The request options (second argument) passed to every messages.create call. */
+function callOptions(): unknown[] {
+  return mockCreate.mock.calls.map((c) => c[1]);
 }
 
 /** Route negotiator and momentum calls (max_tokens 50 is the momentum call). */
@@ -116,7 +134,6 @@ function turnBody(overrides: Record<string, unknown> = {}) {
     strategyId: "hardball",
     difficulty: "medium",
     turnNumber,
-    totalTurns: 6,
     messages: history(turnNumber),
     ...overrides,
   };
@@ -132,8 +149,6 @@ function debriefBody(overrides: Record<string, unknown> = {}) {
     type: "debrief",
     scenario: SCENARIOS[0].briefing,
     strategyId: "hardball",
-    strategyLabel: "Hardball",
-    strategyDescription: "Extreme opening positions, slow concessions, pressure tactics",
     isCustomScenario: false,
     difficulty: "medium",
     messages,
@@ -485,7 +500,7 @@ describe("turn", () => {
     }
   });
 
-  it("ignores the client's totalTurns and always uses 6", async () => {
+  it("ignores a totalTurns sent by an older client and always uses 6", async () => {
     mockTurnReplies('{"message":"No."}', '{"score":50}');
     const res = await POST(makeRequest(turnBody({ turnNumber: 2, totalTurns: 2 })));
     expect(res.status).toBe(200);
@@ -1063,6 +1078,149 @@ describe("route-level rate limiting", () => {
     }
     expect(mockCreate).not.toHaveBeenCalled();
   }, 30_000);
+});
+
+describe("model response handling", () => {
+  it("turn: reads the first text block when content[0] is another block type", async () => {
+    mockCreate.mockImplementation(async (args: CreateArgs) =>
+      afterOtherBlock(args.max_tokens === 50 ? '{"score":71}' : '{"message":"We can talk about $170K."}')
+    );
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ message: "We can talk about $170K.", momentum: 71 });
+  });
+
+  it("turn: a truncated opponent reply is a generic 500, never raw JSON", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockImplementation(async (args: CreateArgs) =>
+      args.max_tokens === 50 ? text('{"score":60}') : truncated('{"message":"I hear you, but the budget for this role is')
+    );
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(500);
+    const json = await res.json();
+    expect(json).toEqual(GENERIC_ERROR);
+    expect(JSON.stringify(json)).not.toContain("budget");
+    expect(consoleError).toHaveBeenCalledWith("API error: opponent reply incomplete");
+  });
+
+  it("turn: a complete-looking reply that hit max_tokens is still treated as a failure", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockImplementation(async (args: CreateArgs) =>
+      args.max_tokens === 50 ? text('{"score":60}') : truncated('{"message":"No."}')
+    );
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(GENERIC_ERROR);
+  });
+
+  it.each([
+    ["an unclosed object", '{"message": "We could go to'],
+    ["an object without a message", '{"reply":"Fine."}'],
+    ["a message that is not a string", '{"message": 42}'],
+    ["JSON after prose", 'Sure: {"message": "Fine." '],
+  ])("turn: never shows unparseable JSON-like text as the reply (%s)", async (_label, raw) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockTurnReplies(raw, '{"score":55}');
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(500);
+    const json = await res.json();
+    expect(json).toEqual(GENERIC_ERROR);
+  });
+
+  it("turn: an empty content array is a generic 500", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockResolvedValue({ content: [], stop_reason: "end_turn" });
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(GENERIC_ERROR);
+  });
+
+  it("turn: a truncated momentum reply falls back to 50 even if it parses", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockImplementation(async (args: CreateArgs) =>
+      args.max_tokens === 50 ? truncated('{"score":90}') : text('{"message":"No."}')
+    );
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ message: "No.", momentum: 50 });
+    expect(consoleError).toHaveBeenCalledWith("API error: momentum reply incomplete");
+  });
+
+  it("debrief: reads the first text block when content[0] is another block type", async () => {
+    mockCreate.mockResolvedValue(afterOtherBlock(JSON.stringify(DEBRIEF_JSON)));
+    const res = await POST(makeRequest(debriefBody()));
+    expect(res.status).toBe(200);
+    expect((await res.json()).overallScore).toBe(DEBRIEF_JSON.overallScore);
+  });
+
+  it("debrief: a truncated reply takes the parse-failure path, even when it would parse", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockResolvedValue(truncated(JSON.stringify(DEBRIEF_JSON)));
+    const res = await POST(makeRequest(debriefBody()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Failed to analyze negotiation. Try again." });
+    expect(consoleError).toHaveBeenCalledWith("API error: debrief reply incomplete");
+  });
+
+  it("drill: reads the first text block when content[0] is another block type", async () => {
+    mockCreate.mockResolvedValue(afterOtherBlock(JSON.stringify(DRILL_JSON)));
+    const res = await POST(makeRequest(drillBody()));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(DRILL_JSON);
+  });
+
+  it("drill: a truncated reply takes the parse-failure path", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockResolvedValue(truncated('{"score": 70, "verdict": "Solid anchor, but'));
+    const res = await POST(makeRequest(drillBody()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Failed to grade drill response. Try again." });
+    expect(consoleError).toHaveBeenCalledWith("API error: drill reply incomplete");
+  });
+
+  it.each(["refusal", "model_context_window_exceeded"])(
+    "drill: a response that stopped with %s is not parsed",
+    async (stop_reason) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockCreate.mockResolvedValue({ content: [{ type: "text", text: JSON.stringify(DRILL_JSON) }], stop_reason });
+      const res = await POST(makeRequest(drillBody()));
+      expect(res.status).toBe(500);
+    }
+  );
+});
+
+describe("request timeouts", () => {
+  it("turn: both calls carry the turn timeout and one retry", async () => {
+    mockTurnReplies('{"message":"No."}', '{"score":50}');
+    await POST(makeRequest(turnBody()));
+    expect(callOptions()).toEqual([
+      { timeout: 12_000, maxRetries: 1 },
+      { timeout: 12_000, maxRetries: 1 },
+    ]);
+  });
+
+  it("debrief: the call carries the debrief timeout and one retry", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify(DEBRIEF_JSON)));
+    await POST(makeRequest(debriefBody()));
+    expect(callOptions()).toEqual([{ timeout: 25_000, maxRetries: 1 }]);
+  });
+
+  it("drill: the call carries the drill timeout and one retry", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
+    await POST(makeRequest(drillBody()));
+    expect(callOptions()).toEqual([{ timeout: 12_000, maxRetries: 1 }]);
+  });
+
+  it("exports a maxDuration that covers the slowest handler's worst case", async () => {
+    const route = await import("@/app/api/negotiate/route");
+    const { MODEL_TIMEOUT_MS, MODEL_MAX_RETRIES } = await import("@/lib/config");
+    const { SHARED_LIMIT_TIMEOUT_MS } = await import("@/lib/server/sharedRateLimit");
+    const slowestCallMs = Math.max(...Object.values(MODEL_TIMEOUT_MS)) * (1 + MODEL_MAX_RETRIES);
+    // SDK backoff before the single retry is under a second; allow two.
+    const worstCaseS = (slowestCallMs + SHARED_LIMIT_TIMEOUT_MS + 2_000) / 1000;
+    expect(route.maxDuration).toBe(60);
+    expect(route.maxDuration).toBeGreaterThanOrEqual(worstCaseS);
+  });
 });
 
 describe("SDK failures", () => {

@@ -1,4 +1,5 @@
 import { toneSummary, type ToneProfile } from "@/lib/tone";
+import { TOTAL_TURNS } from "@/lib/config";
 
 // Re-exported so the debrief can build a profile straight from stored messages.
 export { toneForSession } from "@/lib/tone";
@@ -20,7 +21,7 @@ function band(score: number): string {
  * Presentational card for lexical tone: overall confidence, a per-turn strip, a one-line
  * summary and the phrases to cut. No data fetching and no wiring; pass a ToneProfile.
  */
-export default function ToneCard({ profile, turns = 6 }: ToneCardProps) {
+export default function ToneCard({ profile, turns = TOTAL_TURNS }: ToneCardProps) {
   const { line, cut } = toneSummary(profile);
   const overall = profile?.overall?.confidence ?? null;
   const cells = Array.from({ length: turns }, (_, i) => profile?.messages?.[i]?.confidence ?? null);

@@ -9,7 +9,7 @@
  *
  * The request is built exactly as app/api/negotiate/route.ts builds it: same prompt builder,
  * same server-side strategy/difficulty lookup, same transcript formatting, same model and
- * max_tokens (shared constants in lib/server/debrief.ts), same parser and score clamp.
+ * max_tokens (shared constants in lib/config.ts), same text extraction, parser and score clamp.
  *
  * Env:
  *   EVAL_RUNS          runs per fixture (default 20)
@@ -30,9 +30,9 @@ import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
+import { MODEL_ID, MAX_TOKENS } from "@/lib/config";
+import { readModelText } from "@/lib/server/modelText";
 import {
-  DEBRIEF_MODEL,
-  DEBRIEF_MAX_TOKENS,
   formatDebriefTranscript,
   buildDebriefUserMessage,
   type DebriefTranscriptMessage,
@@ -180,15 +180,14 @@ function realClient(): DebriefClient {
   return {
     async create(req) {
       const res = await client.messages.create({
-        model: DEBRIEF_MODEL,
-        max_tokens: DEBRIEF_MAX_TOKENS,
+        model: MODEL_ID,
+        max_tokens: MAX_TOKENS.debrief,
         system: req.system,
         messages: [{ role: "user", content: req.user }],
       });
-      // Same extraction as the route: first block if it is text, otherwise empty.
-      const text = res.content[0]?.type === "text" ? res.content[0].text : "";
+      // Same extraction as the route: first text block; a truncated reply reads as "".
       return {
-        text,
+        text: readModelText(res).text,
         inputTokens: res.usage.input_tokens,
         outputTokens: res.usage.output_tokens,
       };
@@ -345,11 +344,11 @@ async function main() {
     0
   );
   const estInput = inputPerRound * RUNS;
-  const estOutputMax = DEBRIEF_MAX_TOKENS * totalCalls;
+  const estOutputMax = MAX_TOKENS.debrief * totalCalls;
   const estCostMax = (estInput * PRICE_IN + estOutputMax * PRICE_OUT) / 1_000_000;
 
   console.log(`Debrief grader eval — ${MOCK ? "MOCK (stub client, no API calls)" : "LIVE"}`);
-  console.log(`  model ${DEBRIEF_MODEL}, max_tokens ${DEBRIEF_MAX_TOKENS}`);
+  console.log(`  model ${MODEL_ID}, max_tokens ${MAX_TOKENS.debrief}`);
   console.log(`  ${prepared.length} fixtures x ${RUNS} runs = ${totalCalls} calls, concurrency ${CONCURRENCY}`);
   console.log(`  estimated input tokens  ~${estInput.toLocaleString("en-US")} (chars/4)`);
   console.log(`  output tokens, upper bound ${estOutputMax.toLocaleString("en-US")} (max_tokens x calls)`);
@@ -453,8 +452,8 @@ async function main() {
     mode: MOCK ? "mock" : "live",
     startedAt: startedAt.toISOString(),
     finishedAt: new Date().toISOString(),
-    model: DEBRIEF_MODEL,
-    maxTokens: DEBRIEF_MAX_TOKENS,
+    model: MODEL_ID,
+    maxTokens: MAX_TOKENS.debrief,
     runsPerFixture: RUNS,
     concurrency: CONCURRENCY,
     seed: MOCK ? SEED : undefined,
@@ -489,7 +488,7 @@ async function main() {
     md.push("> Mock run: scores come from a seeded stub, not the model. These figures test the pipeline only.");
     md.push("");
   }
-  md.push(`Model \`${DEBRIEF_MODEL}\`, max_tokens ${DEBRIEF_MAX_TOKENS}, ${RUNS} runs per fixture, concurrency ${CONCURRENCY}. Fixtures are synthetic.`);
+  md.push(`Model \`${MODEL_ID}\`, max_tokens ${MAX_TOKENS.debrief}, ${RUNS} runs per fixture, concurrency ${CONCURRENCY}. Fixtures are synthetic.`);
   md.push("");
   md.push("| Rank | Fixture | Tier | Scenario | Strategy | Difficulty | Mean | Stdev | Min | Max | Scored | Parse fail | Call err |");
   md.push("|---:|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|");

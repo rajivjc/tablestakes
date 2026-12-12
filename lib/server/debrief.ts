@@ -1,14 +1,10 @@
 /**
- * Server-only: debrief request settings and message shaping, shared by the route and the
- * offline eval harness (tests/eval) so both send exactly the same request. Never import from
- * client components.
+ * Server-only: debrief message shaping, shared by the route and the offline eval harness
+ * (tests/eval) so both send exactly the same request. The model id and token ceiling live in
+ * lib/config.ts. Never import from client components.
  */
 // Build error if a client component imports this module (Next aliases "server-only" itself).
 import "server-only";
-
-/** Model and token ceiling for the debrief call. Changing these changes production behaviour. */
-export const DEBRIEF_MODEL = "claude-haiku-4-5-20251001";
-export const DEBRIEF_MAX_TOKENS = 1000;
 
 export interface DebriefTranscriptMessage {
   role: "user" | "assistant";

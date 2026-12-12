@@ -23,8 +23,10 @@ Without a key and without `EVAL_MOCK=1` it exits 1 with `Set ANTHROPIC_API_KEY o
 
 The runner sends the same request as `handleDebrief` in `app/api/negotiate/route.ts` for a preset
 scenario with no prep plan and no curveball: `buildDebriefPrompt` from `lib/prompts.ts`, strategy and
-difficulty resolved from `lib/server/*`, transcript formatting, model id and `max_tokens` from
-`lib/server/debrief.ts` (which the route also uses), `parseDebriefResponse`, and the 0–100 clamp.
+difficulty resolved from `lib/server/*`, transcript formatting from `lib/server/debrief.ts`, model id
+and `max_tokens` from `lib/config.ts`, text extraction from `lib/server/modelText.ts` (a truncated
+reply counts as a parse failure), `parseDebriefResponse`, and the 0–100 clamp; the route uses the same
+modules.
 Every fixture message is checked with the route's `validateInput`.
 
 ## Output

@@ -61,7 +61,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `app/manifest.ts` — PWA manifest (`/manifest.webmanifest`); icons from `app/icons/{192,512,maskable-512}/route.tsx`. No service worker by design
 - `lib/ogCard.tsx` — shared OG/Twitter card and icon mark for `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`, `app/icons/*`; fonts vendored in `lib/og-fonts/` (OFL)
 - `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
-- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage, analytics, skills, compare, tone), `toneCard.test.tsx` (server-rendered component test; `*.test.tsx` use the Oxc automatic JSX runtime set in `vitest.config.ts`), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
+- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage, analytics, skills, compare, tone, shareCard), `card-route.test.ts`, `toneCard.test.tsx` and `historyComponents.test.tsx` (server-rendered component test; `*.test.tsx` use the Oxc automatic JSX runtime set in `vitest.config.ts`), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
 - `components/` — ToneCard (presentational, not yet placed), CompareView (+ ComparePicker), SkillRadar, MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
 
 ## Design DNA
@@ -95,6 +95,7 @@ SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-history-transfer.mjs  # hist
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-analytics.mjs  # analytics events at 375px with ?debug_analytics=1, exits 1 on failure (same prerequisites)
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-radar.mjs  # skill radar at 375 and 1280 with seeded history, exits 1 on failure (same prerequisites)
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-compare.mjs  # session comparison at 375 and 1280 (enter, pick two, view, back), exits 1 on failure (same prerequisites)
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-return.mjs  # return-visit UI at 375 (picker recommendation and Best/Last, one-session trend, card takeaway, insight order, Clear History link), exits 1 on failure (same prerequisites)
 ```
 
 ## Coding preferences

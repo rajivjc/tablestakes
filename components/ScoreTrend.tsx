@@ -15,7 +15,7 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
     return () => clearTimeout(timer);
   }, []);
 
-  if (sessions.length < 2) {
+  if (sessions.length === 0) {
     return (
       <div className="bg-surface-raised border border-subtle rounded-lg p-6 text-center">
         <p className="text-sm text-muted">
@@ -24,6 +24,8 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
       </div>
     );
   }
+  // One session: plot the single point, skip the average line, and say when the trend starts
+  const single = sessions.length === 1;
 
   // Reverse so oldest is first (left) and newest is last (right)
   const ordered = [...sessions].reverse();
@@ -96,7 +98,8 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
           );
         })}
 
-        {/* Average line */}
+        {/* Average line (meaningless with one point) */}
+        {!single && (<>
         <line
           x1={padX}
           y1={avgY}
@@ -117,6 +120,7 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
         >
           avg
         </text>
+        </>)}
 
         {/* Score line */}
         <polyline
@@ -165,6 +169,11 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
           </text>
         ))}
       </svg>
+      {single && (
+        <p className="text-xs text-muted text-center mt-1" data-testid="trend-single">
+          1 down. Trend appears after 2.
+        </p>
+      )}
     </div>
   );
 }

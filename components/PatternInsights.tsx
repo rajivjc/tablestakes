@@ -20,8 +20,15 @@ const colorMap: Record<string, string> = {
   strength: "text-emerald-400 border-emerald-400/20 bg-emerald-400/5",
 };
 
-export default function PatternInsights({ insights }: PatternInsightsProps) {
-  if (insights.length === 0) return null;
+// Display order only: weaknesses first, then everything else in detectPatterns' order.
+// detectPatterns itself (which insights, their text, the cap of 3) is unchanged.
+function displayOrder(insights: PatternInsight[]): PatternInsight[] {
+  return [...insights.filter((i) => i.type === "weakness"), ...insights.filter((i) => i.type !== "weakness")];
+}
+
+export default function PatternInsights({ insights: raw }: PatternInsightsProps) {
+  if (raw.length === 0) return null;
+  const insights = displayOrder(raw);
 
   return (
     <div className="space-y-2">

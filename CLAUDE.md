@@ -40,6 +40,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/scenarios.ts` — 3 preset negotiation scenarios
 - `lib/drillScenarios.ts` — 16 drill scenarios (4 types × 4 each), types, random selection helper
 - `lib/curveballs.ts` — 6 curveball types for Hard difficulty, random selection helpers
+- `lib/analytics.ts` — vendor-free analytics: `track(event, props)` over a typed, enum-only event set, re-validated at runtime; no-op unless `?debug_analytics=1` (then `console.debug`); `send()` is the only vendor hook and does nothing. Never pass typed text, AI text, ids or timestamps
 - `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys)
 - `lib/patterns.ts` — 8 pattern detection checks for negotiation history
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
@@ -50,7 +51,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
 - `app/page.tsx` — main SPA (all 7 screens)
 - `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
-- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
+- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage, analytics), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
 - `components/` — MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
 
 ## Design DNA
@@ -79,6 +80,7 @@ npm run lint   # linting (next lint — deprecated, removed in Next 16); covers 
 npm test       # vitest run — unit + API-contract tests, no network, no API key needed
 npm audit      # dependency advisories; currently clean
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs  # 375px UI regression walk, API stubbed (needs dev server + global Playwright)
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-analytics.mjs  # analytics events at 375px with ?debug_analytics=1, exits 1 on failure (same prerequisites)
 ```
 
 ## Coding preferences

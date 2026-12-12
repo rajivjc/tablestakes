@@ -49,13 +49,15 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `app/api/negotiate/route.ts` — single POST endpoint (turn, debrief, drill handlers)
 - `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
 - `app/page.tsx` — main SPA (all 7 screens)
+- `app/layout.tsx` — fonts via `next/font/google` (CSS variables `--font-instrument-serif`, `--font-dm-sans`, `--font-jetbrains-mono`, used by Tailwind `fontFamily`), metadata, WebApplication JSON-LD
+- `lib/ogCard.tsx` — shared OG/Twitter card and icon mark for `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`; fonts vendored in `lib/og-fonts/` (OFL)
 - `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
 - `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
 - `components/` — MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
 
 ## Design DNA
 - Dark surface (#0a0a0c), amber/gold accent (#d4a843)
-- Instrument Serif (display), DM Sans (body), JetBrains Mono (labels)
+- Instrument Serif (display), DM Sans (body), JetBrains Mono (labels), loaded via `next/font` (no Google requests from the browser)
 - Mobile-first, iOS PWA test environment
 - Noise texture overlay, animated transitions
 - Deadpan copy, no emojis, no sycophancy

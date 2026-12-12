@@ -88,7 +88,7 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
                 textAnchor="end"
                 fill="#6b6b78"
                 fontSize={9}
-                fontFamily="JetBrains Mono, monospace"
+                className="font-mono"
               >
                 {val}
               </text>
@@ -112,7 +112,7 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
           y={avgY + 3}
           fill="#d4a843"
           fontSize={8}
-          fontFamily="JetBrains Mono, monospace"
+          className="font-mono"
           opacity={0.7}
         >
           avg
@@ -159,7 +159,7 @@ export default function ScoreTrend({ sessions }: ScoreTrendProps) {
             textAnchor="middle"
             fill="#6b6b78"
             fontSize={8}
-            fontFamily="JetBrains Mono, monospace"
+            className="font-mono"
           >
             {i + 1}
           </text>

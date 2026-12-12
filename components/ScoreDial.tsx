@@ -93,7 +93,7 @@ export default function ScoreDial({ score }: ScoreDialProps) {
           textAnchor="middle"
           fill="#6b6b78"
           fontSize="9"
-          fontFamily="JetBrains Mono, monospace"
+          className="font-mono"
         >
           / 100
         </text>

@@ -10,6 +10,7 @@ import {
   type StrategyGuess,
   isStorageAvailable,
   getSessions,
+  getDrillResults,
   type SessionResult,
   type LanguageFlag,
   type Annotation,
@@ -26,6 +27,8 @@ import HistoryScreen from "@/components/HistoryScreen";
 import DrillPicker from "@/components/DrillPicker";
 import DrillActive from "@/components/DrillActive";
 import PrepScreen, { type PrepPlan } from "@/components/PrepScreen";
+import ToneCard, { toneForSession } from "@/components/ToneCard";
+import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
 import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
 
 const TOTAL_TURNS = 6;
@@ -233,6 +236,9 @@ export default function Home() {
   // History state
   const [storageAvailable, setStorageAvailable] = useState(false);
   const [sessionCount, setSessionCount] = useState(0);
+  // Return-visit strip on setup: the latest game and the recommended next drill
+  const [lastGame, setLastGame] = useState<{ score: number; strategyName: string } | null>(null);
+  const [drillRec, setDrillRec] = useState<DrillRecommendation | null>(null);
   const [showToast, setShowToast] = useState(false);
 
   // Refs
@@ -245,9 +251,6 @@ export default function Home() {
     trackLandingView();
     const available = isStorageAvailable();
     setStorageAvailable(available);
-    if (available) {
-      setSessionCount(getSessions().length);
-    }
     // A game in progress from before a reload (sessionStorage, validated on read)
     setResumable(loadInProgress());
     // Setup preference: plan first. Skipped silently if storage is unavailable.
@@ -261,6 +264,17 @@ export default function Home() {
       // ignore
     }
   }, []);
+
+  // Re-read history whenever setup is shown, so the History badge and the return strip are
+  // current after a Clear or Import in History (no reload needed).
+  useEffect(() => {
+    if (screen !== "setup" || !storageAvailable) return;
+    const sessions = getSessions();
+    const drills = getDrillResults();
+    setSessionCount(sessions.length);
+    setLastGame(sessions[0] ? { score: sessions[0].score, strategyName: sessions[0].strategy.name } : null);
+    setDrillRec(sessions.length > 0 || drills.length > 0 ? recommendDrill(sessions, drills) : null);
+  }, [screen, storageAvailable]);
 
   const togglePlanFirst = () => {
     const next = !planFirst;
@@ -656,6 +670,8 @@ export default function Home() {
     setHeldDebrief(null);
   };
 
+  const toneProfileForDebrief = useMemo(() => toneForSession(messages), [messages]);
+
   // Opponent's role on chat bubbles (display only, never sent)
   const counterpartRole =
     SCENARIOS.find((sc) => sc.briefing === scenario)?.counterpartRole ?? CUSTOM_COUNTERPART_ROLE;
@@ -877,7 +893,7 @@ export default function Home() {
     setMomentumHistory([50]);
     setDebrief(null);
     setActiveStrategy(null);
-    setDifficulty("medium");
+    // Setup choices (scenario, strategy, difficulty, Plan first) are kept: only game state resets
     setActiveDrillType(null);
     setPrepPlan(null);
     setCurveball(null);
@@ -1041,6 +1057,29 @@ export default function Home() {
                 Six moves. Then the truth about how you did.
               </p>
             </div>
+
+            {/* Return visit: last game and the recommended drill (hidden on the default rule) */}
+            {lastGame && (
+              <div
+                data-testid="return-strip"
+                className="bg-surface-raised border border-subtle rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3"
+              >
+                <p className="text-xs text-gray-300">
+                  Last time: {lastGame.score} vs {lastGame.strategyName}.
+                </p>
+                {drillRec && drillRec.rule !== "default" && (
+                  <button
+                    onClick={() => {
+                      track("start", { mode: "drill" });
+                      startDrill(drillRec.type);
+                    }}
+                    className="min-h-[44px] -my-1 text-left text-xs font-mono text-accent hover:text-accent-bright transition-colors underline decoration-accent/40 underline-offset-4"
+                  >
+                    {drillRec.reason} &rarr;
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Example debrief (static illustration, not a result) */}
             <figure
@@ -1691,6 +1730,14 @@ export default function Home() {
                 />
               </section>
 
+              {/* Delivery: lexical tone of the user's own messages, computed here (no API call) */}
+              <section className="space-y-3" data-testid="delivery">
+                <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                  Delivery
+                </h2>
+                <ToneCard profile={toneProfileForDebrief} turns={TOTAL_TURNS} />
+              </section>
+
               {/* Language Flags */}
               {debrief.languageFlags && debrief.languageFlags.length > 0 && (
                 <section className="space-y-3">
@@ -1871,6 +1918,7 @@ export default function Home() {
           <HistoryScreen
             onBack={resetGame}
             onNewSession={resetGame}
+            onOpenDrills={startDrillPicker}
           />
         )}
       </div>

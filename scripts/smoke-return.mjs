@@ -64,7 +64,13 @@ console.log('── 1. Empty storage ──');
   await openHistory(page);
   await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(300);
   const cta = await page.getByRole('button', { name: 'Try a one-move drill' }).count();
-  expectTrue('Drills tab CTA hidden until page.tsx passes onOpenDrills (pending lane A)', cta === 0, `count=${cta}`);
+  // WIRE-1 passes onOpenDrills from page.tsx, so the empty Drills tab now offers the CTA
+  let opensPicker = false;
+  if (cta === 1) {
+    await page.getByRole('button', { name: 'Try a one-move drill' }).click(); await page.waitForTimeout(500);
+    opensPicker = await page.getByRole('button', { name: /Anchoring/ }).first().isVisible().catch(() => false);
+  }
+  expectTrue('Drills tab CTA shown and opens the picker (WIRE-1 wired onOpenDrills)', cta === 1 && opensPicker, `count=${cta}, opensPicker=${opensPicker}`);
   expectTrue('no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   await browser.close();
 }

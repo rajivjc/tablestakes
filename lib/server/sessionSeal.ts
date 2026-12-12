@@ -46,7 +46,13 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 /** The turn on which a Hard game's curveball lands: 3 or 4. */
 const CURVEBALL_TURNS = [3, 4] as const;
-const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/**
+ * A 32-byte MAC in canonical unpadded base64url. The 43rd character carries 4 data bits
+ * and 2 padding bits, which must be zero; Node's decoder ignores them, so without this
+ * check four different strings would decode to the same MAC. Only the canonical one is
+ * accepted, so a MAC string identifies one MAC (safe to compare or store as text).
+ */
+const MAC_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 
 /** What the token carries. Only the server can read it. */
 export interface SessionClaims {

@@ -776,7 +776,10 @@ export default function Home() {
     setResumable(null);
   };
 
-  // Runs after the resumed state has rendered, so requestDebrief sees it
+  // Runs after the resumed state has rendered, so requestDebrief sees it. resumeGame sets
+  // pendingDebrief and sessionToken in the same batch, so this fires once with both. In a
+  // Random game finishGame only opens the guess; no debrief request is made before the
+  // answer (smoke G0/G1b pin that order).
   useEffect(() => {
     if (!pendingDebrief || !sessionToken) return;
     setPendingDebrief(false);

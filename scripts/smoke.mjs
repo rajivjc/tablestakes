@@ -751,11 +751,15 @@ async function sendMove(text) {
   const before = await historyCount();
   await page.reload({ waitUntil: 'networkidle' });
   const bannerText = (await page.getByTestId('resume-banner').textContent().catch(() => '')) || '';
+  const debriefsBeforeResume = allApiBodies.filter(b => b.type === 'debrief').length;
   await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(200);
   const overlay = await page.locator('[data-testid="analyzing-overlay"]').count();
   // This game is Random (the reload reset the choice), so GUESS-1's question must reappear on resume
   const question = await page.getByTestId('guess-question').waitFor({ timeout: 3000 }).then(() => true, () => false);
   assert(question, 'G8. a game resumed at turn 6 still asks "What were they playing?"');
+  await page.waitForTimeout(1000);
+  const resumedDebriefs = allApiBodies.filter(b => b.type === 'debrief').length - debriefsBeforeResume;
+  assert(resumedDebriefs === 0, `G8b. the resumed game requests no debrief before the answer ${JSON.stringify({ resumedDebriefs })}`);
   if (question) await page.getByTestId('guess-question').getByRole('button', { name: 'Skip', exact: true }).click();
   await page.waitForSelector('[data-testid="debrief-dial"]', { timeout: 8000 });
   await page.waitForTimeout(400);

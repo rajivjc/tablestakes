@@ -257,6 +257,24 @@ describe("reply MACs", () => {
     expect(verifyReplyMacs(c, swapped, [macs[1], macs[0]])).toBe(false);
   });
 
+  it("accepts only the canonical encoding of a MAC", () => {
+    const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const c = claims();
+    const msgs = transcript(2);
+    const macs = macsFor(c, msgs);
+    for (const mac of macs) expect(mac).toMatch(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
+    const last = macs[1].at(-1)!;
+    const base = B64URL.indexOf(last);
+    // The three other last characters that differ only in the 2 padding bits decode to
+    // the same bytes; each is refused
+    for (let low = 1; low < 4; low++) {
+      const variant = macs[1].slice(0, -1) + B64URL[base + low];
+      expect(Buffer.from(variant, "base64url").equals(Buffer.from(macs[1], "base64url"))).toBe(true);
+      expect(verifyReplyMacs(c, msgs, [macs[0], variant])).toBe(false);
+    }
+    expect(verifyReplyMacs(c, msgs, macs)).toBe(true);
+  });
+
   it("rejects MACs from another session", () => {
     const a = claims();
     const b = claims({ sid: "BBBBBBBBBBBBBBBBBBBBBB" });

@@ -96,6 +96,10 @@ export default function TermsPage() {
                 They are not professional, legal, financial or career advice. Use your own judgement
                 before you rely on any of it in a real negotiation.
               </p>
+              <p data-testid="terms-practice-only">
+                The scores and ratings are practice feedback only. They are not for hiring,
+                promotion or performance decisions, about you or anyone else.
+              </p>
             </div>
           </section>
 

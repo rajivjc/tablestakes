@@ -1090,11 +1090,16 @@ export default function Home() {
     }
   };
 
+  // Setup and the debrief use the width from lg up (two columns); every other screen keeps the
+  // phone-width column. The header follows, so its edges line up with the content.
+  const wideScreen = screen === "setup" || screen === "debrief";
+  const frameWidth = wideScreen ? "max-w-lg lg:max-w-5xl" : "max-w-lg";
+
   return (
     <main className="min-h-dvh flex flex-col overflow-x-clip max-w-full">
       {/* Header - always visible */}
       <header className="sticky top-0 z-50 bg-surface/80 backdrop-blur-md border-b border-subtle/30">
-        <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between">
+        <div className={`${frameWidth} mx-auto px-4 py-3 flex items-center justify-between`}>
           <button
             onClick={requestNewGame}
             className="-my-2 min-h-[44px] flex items-center gap-1.5 hover:opacity-80 transition-opacity"
@@ -1137,7 +1142,7 @@ export default function Home() {
             aria-labelledby="confirm-new-game-title"
             className="absolute left-0 right-0 top-full bg-surface-raised border-b border-subtle"
           >
-            <div className="max-w-lg mx-auto px-4 py-3 space-y-3">
+            <div className={`${frameWidth} mx-auto px-4 py-3 space-y-3`}>
               <p id="confirm-new-game-title" className="text-sm text-gray-200">
                 {isClient
                   ? "Leave this conversation? It won't be saved."
@@ -1176,15 +1181,18 @@ export default function Home() {
         />
       )}
 
-      <div className="flex-1 max-w-lg mx-auto w-full">
+      <div className={`flex-1 ${frameWidth} mx-auto w-full`}>
         {/* ── SCREEN 1: SETUP ── */}
         {screen === "setup" && (
-          <div data-testid="setup-screen" className={`${animateSetup ? "screen-enter " : ""}px-4 py-6 space-y-8`}>
-            {/* Resume a game interrupted by a reload */}
+          <div
+            data-testid="setup-screen"
+            className={`${animateSetup ? "screen-enter " : ""}px-4 py-6 space-y-8 lg:space-y-0 lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-x-12 lg:gap-y-8 lg:items-start`}
+          >
+            {/* Resume a game interrupted by a reload (full width on desktop) */}
             {resumable && (
               <div
                 data-testid="resume-banner"
-                className="bg-surface-raised border border-accent/30 rounded-lg p-4 space-y-3"
+                className="bg-surface-raised border border-accent/30 rounded-lg p-4 space-y-3 lg:col-span-2"
               >
                 <p className="text-sm text-gray-200">
                   {resumable.mode === "client" ? "Resume your conversation" : "Resume your game"} (Move{" "}
@@ -1207,428 +1215,436 @@ export default function Home() {
               </div>
             )}
 
-            {/* Hero */}
-            <div className="text-center space-y-2 pt-4">
-              <p className="font-display text-2xl text-gray-100 italic">
-                {isClient ? "Rehearse the client conversation before it happens." : "Practice tough negotiations."}
-              </p>
-              <p className="text-sm text-muted">
-                {isClient
-                  ? "Renewals, fee pushback, discount requests. Six exchanges with an AI client, then a scored review."
-                  : "Six moves. Then the truth about how you did."}
-              </p>
-            </div>
-
-            {/* Mode: Client conversations (default) or Personal, saved with Plan first */}
-            <div
-              role="group"
-              aria-label="Practice mode"
-              data-testid="mode-toggle"
-              className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-subtle bg-surface-raised"
-            >
-              {MODES.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => changeMode(m)}
-                  aria-pressed={mode === m}
-                  className={`min-h-[44px] rounded-md text-sm font-medium transition-colors ${
-                    mode === m ? "bg-accent text-surface" : "text-muted hover:text-gray-200"
-                  }`}
-                >
-                  {MODE_LABELS[m]}
-                </button>
-              ))}
-            </div>
-
-            {/* Return visit: last game and the recommended drill (hidden on the default rule) */}
-            {lastGame && (
-              <div
-                data-testid="return-strip"
-                className="bg-surface-raised border border-subtle rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3"
-              >
-                <p className="text-xs text-gray-300">
-                  {lastGame.mode === "client"
-                    ? lastGame.score !== null
-                      ? `Last time: ${lastGame.score} on ${lastGame.title}.`
-                      : `Last time on ${lastGame.title}: not enough evidence for an overall score.`
-                    : lastGame.score !== null
-                      ? `Last time: ${lastGame.score} vs ${lastGame.strategyName}.`
-                      : `Last time vs ${lastGame.strategyName}: not enough evidence for an overall score.`}
+            {/* Left column on desktop (stays in view while the form scrolls): hero, mode, return
+                strip, example. On phones the two columns stack in this same order. */}
+            <div data-testid="setup-intro" data-setup-column="" className="space-y-8 lg:sticky lg:top-20">
+              {/* Hero */}
+              <div className="text-center lg:text-left space-y-2 pt-4">
+                <p className="font-display text-2xl text-gray-100 italic">
+                  {isClient ? "Rehearse the client conversation before it happens." : "Practice tough negotiations."}
                 </p>
-                {drillRec && drillRec.rule !== "default" && (
+                <p className="text-sm text-muted">
+                  {isClient
+                    ? "Renewals, fee pushback, discount requests. Six exchanges with an AI client, then a scored review."
+                    : "Six moves. Then the truth about how you did."}
+                </p>
+              </div>
+
+              {/* Mode: Client conversations (default) or Personal, saved with Plan first */}
+              <div
+                role="group"
+                aria-label="Practice mode"
+                data-testid="mode-toggle"
+                className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-subtle bg-surface-raised"
+              >
+                {MODES.map((m) => (
                   <button
-                    onClick={() => {
-                      track("start", { mode: "drill" });
-                      startDrill(drillRec.type);
-                    }}
-                    className="min-h-[44px] -my-1 text-left text-xs font-mono text-accent hover:text-accent-bright transition-colors underline decoration-accent/40 underline-offset-4"
+                    key={m}
+                    type="button"
+                    onClick={() => changeMode(m)}
+                    aria-pressed={mode === m}
+                    className={`min-h-[44px] rounded-md text-sm font-medium transition-colors ${
+                      mode === m ? "bg-accent text-surface" : "text-muted hover:text-gray-200"
+                    }`}
                   >
-                    {drillRec.reason} &rarr;
+                    {MODE_LABELS[m]}
                   </button>
-                )}
+                ))}
               </div>
-            )}
 
-            {/* Example debrief (static illustration, not a result) */}
-            <figure
-              aria-label={isClient ? "Example review" : "Example debrief"}
-              className="rounded-lg border border-dashed border-subtle px-4 py-3"
-            >
-              <figcaption className="text-[11px] font-mono text-muted tracking-wider uppercase">
-                {isClient ? "Example review" : "Example debrief"}
-              </figcaption>
-              <div className="mt-2 flex items-center gap-3">
-                <div aria-hidden="true" className="shrink-0">
-                  <ScoreDial score={74} compact showLabel={false} />
-                </div>
-                <div className="min-w-0 space-y-1.5">
-                  <p className="text-xs text-muted">
-                    Positions and concessions: <span className="text-red-400">Weak</span>
+              {/* Return visit: last game and the recommended drill (hidden on the default rule) */}
+              {lastGame && (
+                <div
+                  data-testid="return-strip"
+                  className="bg-surface-raised border border-subtle rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3"
+                >
+                  <p className="text-xs text-gray-300">
+                    {lastGame.mode === "client"
+                      ? lastGame.score !== null
+                        ? `Last time: ${lastGame.score} on ${lastGame.title}.`
+                        : `Last time on ${lastGame.title}: not enough evidence for an overall score.`
+                      : lastGame.score !== null
+                        ? `Last time: ${lastGame.score} vs ${lastGame.strategyName}.`
+                        : `Last time vs ${lastGame.strategyName}: not enough evidence for an overall score.`}
                   </p>
-                  <p className="text-xs text-gray-400 leading-snug">
-                    <span className="font-mono text-[11px] text-muted mr-1">Turn 2</span>
-                    {isClient ? (
-                      <>
-                        You said &ldquo;I suppose we could drop the rise.&rdquo; Stronger:
-                        &ldquo;The 9% covers two new sites. Which matters more to you?&rdquo;
-                      </>
-                    ) : (
-                      <>
-                        You said &ldquo;I could maybe do 150.&rdquo; Stronger: &ldquo;165, based
-                        on the offer I already have.&rdquo;
-                      </>
-                    )}
-                  </p>
+                  {drillRec && drillRec.rule !== "default" && (
+                    <button
+                      onClick={() => {
+                        track("start", { mode: "drill" });
+                        startDrill(drillRec.type);
+                      }}
+                      className="min-h-[44px] -my-1 text-left text-xs font-mono text-accent hover:text-accent-bright transition-colors underline decoration-accent/40 underline-offset-4"
+                    >
+                      {drillRec.reason} &rarr;
+                    </button>
+                  )}
                 </div>
-              </div>
-            </figure>
+              )}
 
-            {/* Scenario Selection */}
-            <section className="space-y-3">
-              <label className="text-xs font-mono text-muted tracking-wider uppercase block">
-                {isClient ? "Client conversation" : "Scenario"}
-              </label>
-              <div className="space-y-2">
-                {presetsFor(mode).map((s) => (
+              {/* Example debrief (static illustration, not a result) */}
+              <figure
+                aria-label={isClient ? "Example review" : "Example debrief"}
+                className="rounded-lg border border-dashed border-subtle px-4 py-3"
+              >
+                <figcaption className="text-[11px] font-mono text-muted tracking-wider uppercase">
+                  {isClient ? "Example review" : "Example debrief"}
+                </figcaption>
+                <div className="mt-2 flex items-center gap-3">
+                  <div aria-hidden="true" className="shrink-0">
+                    <ScoreDial score={74} compact showLabel={false} />
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <p className="text-xs text-muted">
+                      Positions and concessions: <span className="text-red-400">Weak</span>
+                    </p>
+                    <p className="text-xs text-gray-400 leading-snug">
+                      <span className="font-mono text-[11px] text-muted mr-1">Turn 2</span>
+                      {isClient ? (
+                        <>
+                          You said &ldquo;I suppose we could drop the rise.&rdquo; Stronger:
+                          &ldquo;The 9% covers two new sites. Which matters more to you?&rdquo;
+                        </>
+                      ) : (
+                        <>
+                          You said &ldquo;I could maybe do 150.&rdquo; Stronger: &ldquo;165, based
+                          on the offer I already have.&rdquo;
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </figure>
+
+            </div>
+
+            {/* Right column on desktop: what to practise, then start */}
+            <div data-testid="setup-form" data-setup-column="" className="space-y-8">
+              {/* Scenario Selection */}
+              <section className="space-y-3">
+                <label className="text-xs font-mono text-muted tracking-wider uppercase block">
+                  {isClient ? "Client conversation" : "Scenario"}
+                </label>
+                <div className="space-y-2">
+                  {presetsFor(mode).map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => selectPreset(s.id)}
+                      aria-pressed={selectedPreset === s.id}
+                      className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
+                        selectedPreset === s.id
+                          ? "border-accent bg-accent/10"
+                          : "border-subtle hover:border-muted"
+                      }`}
+                    >
+                      <span
+                        className={`block text-sm font-medium ${selectedPreset === s.id ? "text-accent" : "text-gray-300"}`}
+                      >
+                        {s.label}
+                      </span>
+                      <span className="block text-xs text-muted mt-0.5">
+                        {s.stake}
+                      </span>
+                    </button>
+                  ))}
                   <button
-                    key={s.id}
-                    onClick={() => selectPreset(s.id)}
-                    aria-pressed={selectedPreset === s.id}
+                    onClick={selectCustom}
+                    aria-pressed={isCustomScenario}
+                    className={`chip min-h-[44px] px-4 py-1.5 rounded-full text-sm border ${
+                      isCustomScenario
+                        ? "chip-selected border-accent"
+                        : "border-subtle text-gray-300 hover:border-muted"
+                    }`}
+                  >
+                    Write your own
+                  </button>
+                </div>
+                {activePack && (
+                  <div
+                    data-testid="pack-details"
+                    className="bg-surface-raised border border-subtle rounded-lg px-4 py-3 space-y-2 text-sm"
+                  >
+                    <p className="text-gray-300 leading-relaxed">
+                      <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">You</span>
+                      {activePack.userRole}
+                    </p>
+                    <p className="text-gray-300 leading-relaxed">
+                      <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">Client</span>
+                      {activePack.clientName}, {activePack.clientRole}
+                    </p>
+                    <p className="text-gray-400 leading-relaxed">{activePack.situation}</p>
+                    <p className="text-gray-300 leading-relaxed">
+                      <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">Goal</span>
+                      {activePack.goal}
+                    </p>
+                    <p className="text-xs text-muted">
+                      The client has a brief you can&apos;t see. Their profile is revealed after the review.
+                    </p>
+                  </div>
+                )}
+                {!activePack && (
+                <div className="relative">
+                  <textarea
+                    ref={scenarioInputRef}
+                    value={scenario}
+                    onChange={(e) => handleScenarioChange(e.target.value)}
+                    placeholder={isClient ? "Describe the client conversation..." : "Describe your own scenario..."}
+                    aria-label="Scenario briefing"
+                    rows={3}
+                    className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 pr-11 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
+                  />
+                  {scenario && (
+                    <button
+                      onClick={() => {
+                        setScenario("");
+                        setSelectedPreset(null);
+                        setIsCustomScenario(false);
+                      }}
+                      className="group absolute top-0 right-0 w-11 h-11 flex items-center justify-center rounded-lg"
+                      aria-label="Clear scenario"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-5 h-5 flex items-center justify-center rounded-full bg-subtle/50 text-muted group-hover:text-gray-200 group-hover:bg-subtle transition-colors text-xs"
+                      >
+                        &times;
+                      </span>
+                    </button>
+                  )}
+                </div>
+                )}
+                {!activePack && (
+                  <p className="text-xs text-muted">
+                    Don&apos;t use real names or confidential numbers.
+                  </p>
+                )}
+              </section>
+
+              {/* Opponent strategy (Personal only: in Client conversations the pack sets the client) */}
+              {!isClient && (
+              <section className="space-y-3">
+                <label className="text-xs font-mono text-muted tracking-wider uppercase block">
+                  Opponent Strategy
+                </label>
+                <div className="space-y-2">
+                  {/* Random option */}
+                  <button
+                    onClick={() => setStrategyChoice("random")}
                     className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
-                      selectedPreset === s.id
+                      strategyChoice === "random"
                         ? "border-accent bg-accent/10"
                         : "border-subtle hover:border-muted"
                     }`}
                   >
-                    <span
-                      className={`block text-sm font-medium ${selectedPreset === s.id ? "text-accent" : "text-gray-300"}`}
-                    >
-                      {s.label}
-                    </span>
-                    <span className="block text-xs text-muted mt-0.5">
-                      {s.stake}
-                    </span>
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`text-sm font-medium ${strategyChoice === "random" ? "text-accent" : "text-gray-300"}`}
+                      >
+                        Random
+                      </span>
+                      <span className="text-xs text-muted">Recommended</span>
+                    </div>
+                    {strategyChoice === "random" && (
+                      <p className="text-xs text-muted mt-1">
+                        Strategy revealed after the negotiation
+                      </p>
+                    )}
                   </button>
-                ))}
-                <button
-                  onClick={selectCustom}
-                  aria-pressed={isCustomScenario}
-                  className={`chip min-h-[44px] px-4 py-1.5 rounded-full text-sm border ${
-                    isCustomScenario
-                      ? "chip-selected border-accent"
-                      : "border-subtle text-gray-300 hover:border-muted"
-                  }`}
-                >
-                  Write your own
-                </button>
-              </div>
-              {activePack && (
-                <div
-                  data-testid="pack-details"
-                  className="bg-surface-raised border border-subtle rounded-lg px-4 py-3 space-y-2 text-sm"
-                >
-                  <p className="text-gray-300 leading-relaxed">
-                    <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">You</span>
-                    {activePack.userRole}
-                  </p>
-                  <p className="text-gray-300 leading-relaxed">
-                    <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">Client</span>
-                    {activePack.clientName}, {activePack.clientRole}
-                  </p>
-                  <p className="text-gray-400 leading-relaxed">{activePack.situation}</p>
-                  <p className="text-gray-300 leading-relaxed">
-                    <span className="font-mono text-[11px] text-muted tracking-wider uppercase mr-2">Goal</span>
-                    {activePack.goal}
-                  </p>
-                  <p className="text-xs text-muted">
-                    The client has a brief you can&apos;t see. Their profile is revealed after the review.
-                  </p>
+
+                  {/* Named strategies, behind a disclosure. Stays open while one is selected. */}
+                  {(() => {
+                    const strategiesOpen = showStrategies || strategyChoice !== "random";
+                    return (
+                      <>
+                        <button
+                          onClick={() => setShowStrategies(!strategiesOpen)}
+                          aria-expanded={strategiesOpen}
+                          aria-controls="strategy-options"
+                          className="min-h-[44px] text-xs font-mono text-muted hover:text-gray-300 tracking-wider uppercase flex items-center gap-1.5 transition-colors"
+                        >
+                          <span className={`transition-transform ${strategiesOpen ? "rotate-90" : ""}`}>
+                            ▸
+                          </span>
+                          Choose opponent style
+                        </button>
+                        {strategiesOpen && (
+                          <div id="strategy-options" className="space-y-2">
+                            {STRATEGIES.map((s) => (
+                              <button
+                                key={s.id}
+                                onClick={() => setStrategyChoice(s.id)}
+                                className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
+                                  strategyChoice === s.id
+                                    ? "border-accent bg-accent/10"
+                                    : "border-subtle hover:border-muted"
+                                }`}
+                              >
+                                <span
+                                  className={`text-sm font-medium ${strategyChoice === s.id ? "text-accent" : "text-gray-300"}`}
+                                >
+                                  {s.label}
+                                </span>
+                                {strategyChoice === s.id && (
+                                  <p className="text-xs text-muted mt-1">
+                                    {s.description}
+                                  </p>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
+              </section>
               )}
-              {!activePack && (
-              <div className="relative">
-                <textarea
-                  ref={scenarioInputRef}
-                  value={scenario}
-                  onChange={(e) => handleScenarioChange(e.target.value)}
-                  placeholder={isClient ? "Describe the client conversation..." : "Describe your own scenario..."}
-                  aria-label="Scenario briefing"
-                  rows={3}
-                  className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 pr-11 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
-                />
-                {scenario && (
+
+              {/* Difficulty */}
+              <section className="space-y-3">
+                <label className="text-xs font-mono text-muted tracking-wider uppercase block">
+                  Difficulty
+                </label>
+                <div className="flex gap-2">
+                  {DIFFICULTIES.map((d) => (
+                    <button
+                      key={d.id}
+                      onClick={() => setDifficulty(d.id)}
+                      className={`flex-1 min-h-[44px] px-3 py-1.5 rounded-full text-sm font-medium border transition-all ${
+                        difficulty === d.id
+                          ? "bg-accent text-surface border-accent"
+                          : "border-subtle text-muted hover:border-muted"
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted">
+                  {(() => {
+                    const d = DIFFICULTIES.find((x) => x.id === difficulty);
+                    return isClient ? d?.clientDescription : d?.description;
+                  })()}
+                  {difficulty === "hard" && " Expect one surprise."}
+                </p>
+              </section>
+
+              {/* How this works (collapsible) */}
+              <details className="group">
+                <summary className="min-h-[44px] text-xs font-mono text-muted tracking-wider uppercase cursor-pointer hover:text-gray-400 transition-colors flex items-center gap-1.5">
+                  <span className="transition-transform group-open:rotate-90">
+                    ▸
+                  </span>
+                  How this works
+                </summary>
+                <div className="mt-3 space-y-2 text-sm text-gray-400 pl-4 border-l border-subtle">
+                  {isClient ? (
+                    <>
+                      <p>
+                        You have {TOTAL_TURNS} exchanges with an AI client who has a hidden brief: a
+                        real concern, limits and objections. A stance meter shows how open they are
+                        after each reply.
+                      </p>
+                      <p>
+                        At the end you get a scorecard of six competencies with your own words as
+                        evidence, rewrites of your weakest lines, and turn-by-turn notes. Then the
+                        client&apos;s profile is revealed. It is practice feedback, not a performance
+                        rating.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        You negotiate for {TOTAL_TURNS} rounds against an AI opponent. A momentum
+                        meter tracks who has the upper hand after each exchange.
+                      </p>
+                      <p>
+                        When the negotiation ends, you get a scorecard of six
+                        competencies with your own words as evidence, rewrites of
+                        your weakest lines, and turn-by-turn notes. If you chose
+                        Random, the opponent&apos;s strategy is revealed.
+                      </p>
+                    </>
+                  )}
+                  <p>
+                    Your sessions are saved locally so you can track your progress
+                    over time.
+                  </p>
+                  <Link
+                    href="/about"
+                    className="inline-block py-1 text-xs font-mono text-gray-400 hover:text-accent transition-colors tracking-wide uppercase underline decoration-subtle underline-offset-4"
+                  >
+                    How it&apos;s built &rarr;
+                  </Link>
+                </div>
+              </details>
+
+              {/* Sticky CTA bar */}
+              <div className="sticky bottom-0 z-40 -mx-4 px-4 pt-3 bg-surface border-t border-subtle/30 pb-[env(safe-area-inset-bottom)]">
+                <div className="pb-3 space-y-3">
                   <button
-                    onClick={() => {
-                      setScenario("");
-                      setSelectedPreset(null);
-                      setIsCustomScenario(false);
-                    }}
-                    className="group absolute top-0 right-0 w-11 h-11 flex items-center justify-center rounded-lg"
-                    aria-label="Clear scenario"
+                    type="button"
+                    role="switch"
+                    aria-checked={planFirst}
+                    onClick={togglePlanFirst}
+                    className="w-full min-h-[44px] flex items-center gap-3 text-left"
                   >
                     <span
-                      aria-hidden="true"
-                      className="w-5 h-5 flex items-center justify-center rounded-full bg-subtle/50 text-muted group-hover:text-gray-200 group-hover:bg-subtle transition-colors text-xs"
+                      className={`relative shrink-0 w-9 h-5 rounded-full border transition-colors ${
+                        planFirst ? "bg-accent/80 border-accent" : "bg-surface-raised border-subtle"
+                      }`}
                     >
-                      &times;
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full transition-transform ${
+                          planFirst ? "translate-x-4 bg-surface" : "bg-muted"
+                        }`}
+                      />
+                    </span>
+                    <span className="text-xs text-gray-400 leading-snug">
+                      {isClient
+                        ? "Plan first: set your fallback and your limit, and the review checks you against them"
+                        : "Plan first: set your walk-away and BATNA, and we'll grade you against it"}
                     </span>
                   </button>
-                )}
-              </div>
-              )}
-              {!activePack && (
-                <p className="text-xs text-muted">
-                  Don&apos;t use real names or confidential numbers.
-                </p>
-              )}
-            </section>
-
-            {/* Opponent strategy (Personal only: in Client conversations the pack sets the client) */}
-            {!isClient && (
-            <section className="space-y-3">
-              <label className="text-xs font-mono text-muted tracking-wider uppercase block">
-                Opponent Strategy
-              </label>
-              <div className="space-y-2">
-                {/* Random option */}
-                <button
-                  onClick={() => setStrategyChoice("random")}
-                  className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
-                    strategyChoice === "random"
-                      ? "border-accent bg-accent/10"
-                      : "border-subtle hover:border-muted"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`text-sm font-medium ${strategyChoice === "random" ? "text-accent" : "text-gray-300"}`}
-                    >
-                      Random
-                    </span>
-                    <span className="text-xs text-muted">Recommended</span>
-                  </div>
-                  {strategyChoice === "random" && (
-                    <p className="text-xs text-muted mt-1">
-                      Strategy revealed after the negotiation
+                  <button
+                    onClick={startFromSetup}
+                    disabled={!scenario.trim()}
+                    className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
+                  >
+                    {isClient ? "Start conversation" : "Start negotiation"}
+                  </button>
+                  {!scenario.trim() && (
+                    <p className="text-xs text-muted text-center">
+                      {isClient ? "Pick a client conversation or write your own." : "Write a scenario or pick one above."}
                     </p>
                   )}
-                </button>
-
-                {/* Named strategies, behind a disclosure. Stays open while one is selected. */}
-                {(() => {
-                  const strategiesOpen = showStrategies || strategyChoice !== "random";
-                  return (
-                    <>
-                      <button
-                        onClick={() => setShowStrategies(!strategiesOpen)}
-                        aria-expanded={strategiesOpen}
-                        aria-controls="strategy-options"
-                        className="min-h-[44px] text-xs font-mono text-muted hover:text-gray-300 tracking-wider uppercase flex items-center gap-1.5 transition-colors"
-                      >
-                        <span className={`transition-transform ${strategiesOpen ? "rotate-90" : ""}`}>
-                          ▸
-                        </span>
-                        Choose opponent style
-                      </button>
-                      {strategiesOpen && (
-                        <div id="strategy-options" className="space-y-2">
-                          {STRATEGIES.map((s) => (
-                            <button
-                              key={s.id}
-                              onClick={() => setStrategyChoice(s.id)}
-                              className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
-                                strategyChoice === s.id
-                                  ? "border-accent bg-accent/10"
-                                  : "border-subtle hover:border-muted"
-                              }`}
-                            >
-                              <span
-                                className={`text-sm font-medium ${strategyChoice === s.id ? "text-accent" : "text-gray-300"}`}
-                              >
-                                {s.label}
-                              </span>
-                              {strategyChoice === s.id && (
-                                <p className="text-xs text-muted mt-1">
-                                  {s.description}
-                                </p>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
+                </div>
               </div>
-            </section>
-            )}
 
-            {/* Difficulty */}
-            <section className="space-y-3">
-              <label className="text-xs font-mono text-muted tracking-wider uppercase block">
-                Difficulty
-              </label>
-              <div className="flex gap-2">
-                {DIFFICULTIES.map((d) => (
-                  <button
-                    key={d.id}
-                    onClick={() => setDifficulty(d.id)}
-                    className={`flex-1 min-h-[44px] px-3 py-1.5 rounded-full text-sm font-medium border transition-all ${
-                      difficulty === d.id
-                        ? "bg-accent text-surface border-accent"
-                        : "border-subtle text-muted hover:border-muted"
-                    }`}
-                  >
-                    {d.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-muted">
-                {(() => {
-                  const d = DIFFICULTIES.find((x) => x.id === difficulty);
-                  return isClient ? d?.clientDescription : d?.description;
-                })()}
-                {difficulty === "hard" && " Expect one surprise."}
-              </p>
-            </section>
-
-            {/* How this works (collapsible) */}
-            <details className="group">
-              <summary className="min-h-[44px] text-xs font-mono text-muted tracking-wider uppercase cursor-pointer hover:text-gray-400 transition-colors flex items-center gap-1.5">
-                <span className="transition-transform group-open:rotate-90">
-                  ▸
+              {/* Secondary: drills */}
+              <button
+                onClick={startDrillPicker}
+                className="w-full text-left px-4 py-3 rounded-lg border border-subtle hover:border-muted transition-colors flex items-center justify-between gap-3"
+              >
+                <span className="text-sm text-gray-300">
+                  {isClient ? "Short on time? Practice one moment" : "Short on time? One-move drills"}
                 </span>
-                How this works
-              </summary>
-              <div className="mt-3 space-y-2 text-sm text-gray-400 pl-4 border-l border-subtle">
-                {isClient ? (
-                  <>
-                    <p>
-                      You have {TOTAL_TURNS} exchanges with an AI client who has a hidden brief: a
-                      real concern, limits and objections. A stance meter shows how open they are
-                      after each reply.
-                    </p>
-                    <p>
-                      At the end you get a scorecard of six competencies with your own words as
-                      evidence, rewrites of your weakest lines, and turn-by-turn notes. Then the
-                      client&apos;s profile is revealed. It is practice feedback, not a performance
-                      rating.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p>
-                      You negotiate for {TOTAL_TURNS} rounds against an AI opponent. A momentum
-                      meter tracks who has the upper hand after each exchange.
-                    </p>
-                    <p>
-                      When the negotiation ends, you get a scorecard of six
-                      competencies with your own words as evidence, rewrites of
-                      your weakest lines, and turn-by-turn notes. If you chose
-                      Random, the opponent&apos;s strategy is revealed.
-                    </p>
-                  </>
-                )}
-                <p>
-                  Your sessions are saved locally so you can track your progress
-                  over time.
-                </p>
-                <Link
-                  href="/about"
-                  className="inline-block py-1 text-xs font-mono text-gray-400 hover:text-accent transition-colors tracking-wide uppercase underline decoration-subtle underline-offset-4"
-                >
-                  How it&apos;s built &rarr;
+                <span className="text-muted" aria-hidden="true">&rarr;</span>
+              </button>
+
+              {/* Legal footer */}
+              <nav
+                aria-label="Legal"
+                className="-mt-4 flex items-center justify-center gap-2 font-mono text-[11px] text-muted"
+              >
+                <Link href="/privacy" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
+                  Privacy
                 </Link>
-              </div>
-            </details>
-
-            {/* Sticky CTA bar */}
-            <div className="sticky bottom-0 z-40 -mx-4 px-4 pt-3 bg-surface border-t border-subtle/30 pb-[env(safe-area-inset-bottom)]">
-              <div className="pb-3 space-y-3">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={planFirst}
-                  onClick={togglePlanFirst}
-                  className="w-full min-h-[44px] flex items-center gap-3 text-left"
-                >
-                  <span
-                    className={`relative shrink-0 w-9 h-5 rounded-full border transition-colors ${
-                      planFirst ? "bg-accent/80 border-accent" : "bg-surface-raised border-subtle"
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full transition-transform ${
-                        planFirst ? "translate-x-4 bg-surface" : "bg-muted"
-                      }`}
-                    />
-                  </span>
-                  <span className="text-xs text-gray-400 leading-snug">
-                    {isClient
-                      ? "Plan first: set your fallback and your limit, and the review checks you against them"
-                      : "Plan first: set your walk-away and BATNA, and we'll grade you against it"}
-                  </span>
-                </button>
-                <button
-                  onClick={startFromSetup}
-                  disabled={!scenario.trim()}
-                  className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
-                >
-                  {isClient ? "Start conversation" : "Start negotiation"}
-                </button>
-                {!scenario.trim() && (
-                  <p className="text-xs text-muted text-center">
-                    {isClient ? "Pick a client conversation or write your own." : "Write a scenario or pick one above."}
-                  </p>
-                )}
-              </div>
+                <span aria-hidden="true">·</span>
+                <Link href="/terms" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
+                  Terms
+                </Link>
+              </nav>
             </div>
-
-            {/* Secondary: drills */}
-            <button
-              onClick={startDrillPicker}
-              className="w-full text-left px-4 py-3 rounded-lg border border-subtle hover:border-muted transition-colors flex items-center justify-between gap-3"
-            >
-              <span className="text-sm text-gray-300">
-                {isClient ? "Short on time? Practice one moment" : "Short on time? One-move drills"}
-              </span>
-              <span className="text-muted" aria-hidden="true">&rarr;</span>
-            </button>
-
-            {/* Legal footer */}
-            <nav
-              aria-label="Legal"
-              className="-mt-4 flex items-center justify-center gap-2 font-mono text-[11px] text-muted"
-            >
-              <Link href="/privacy" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
-                Privacy
-              </Link>
-              <span aria-hidden="true">·</span>
-              <Link href="/terms" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
-                Terms
-              </Link>
-            </nav>
           </div>
         )}
 
@@ -1863,244 +1879,267 @@ export default function Home() {
         {/* ── SCREEN 3: DEBRIEF ── */}
         {screen === "debrief" && debrief && (
           <div className="screen-enter px-4 py-6 space-y-8 pb-24">
-            <p data-testid="debrief-ai-line" className="text-[11px] font-mono text-muted">
-              AI assessment. Not professional advice.
-            </p>
-            <div className="space-y-8">
-              {/* 1. Competencies: level, why, and the player's own words as evidence */}
-              <section className="space-y-3" aria-labelledby="scorecard-heading">
-                <h2 id="scorecard-heading" className="text-xs font-mono text-muted tracking-wider uppercase">
-                  Scorecard
-                </h2>
-                <CompetencyStrip scorecard={debrief.scorecard} onJumpToTurn={jumpToTurn} />
-              </section>
-
-              {/* 2. What to change next time */}
-              <NextTime text={debrief.scorecard.nextTime} />
-
-              {/* 3. Rewrites: You said / Stronger */}
-              <Rewrites rewrites={debrief.scorecard.rewrites} onJumpToTurn={jumpToTurn} />
-
-              {/* 4. Client-conversation language flags (practice aid, unscored) */}
-              <ClientFlags flags={debrief.scorecard.languageFlags} onJumpToTurn={jumpToTurn} />
-
-              {/* 5. Overall score, secondary; the plan score beside it in prep-mode games */}
-              <div className="relative">
-                <OverallScore
-                  score={debrief.overallScore}
-                  observed={debrief.observed}
-                  difficultyLabel={DIFFICULTIES.find((d) => d.id === difficulty)?.label}
-                />
-                {debrief.planAdherence && (
-                  <span
-                    data-testid="plan-chip"
-                    className={`absolute top-0 right-0 text-[11px] font-mono px-2 py-1 rounded border ${
-                      debrief.planAdherence.score >= 70
-                        ? "border-emerald-400/30 text-emerald-400"
-                        : debrief.planAdherence.score >= 40
-                          ? "border-amber-400/30 text-amber-400"
-                          : "border-red-400/30 text-red-400"
-                    }`}
-                  >
-                    Plan {debrief.planAdherence.score}
-                  </span>
-                )}
-              </div>
-
-              {/* 6. The rest: who they were, turn by turn, delivery, plan */}
-              <div data-testid="strategy-reveal" className="text-center space-y-1">
-                {isClient && debrief.clientProfile ? (
-                  <>
-                    <p className="text-xs font-mono text-muted tracking-wider uppercase">
-                      Client profile: {debrief.clientProfile.label}
-                    </p>
-                    {debrief.clientProfile.summary && (
-                      <p className="text-sm text-gray-400">{debrief.clientProfile.summary}</p>
-                    )}
-                  </>
-                ) : strategyChoice === "random" ? (
-                  <>
-                    <p className="text-xs font-mono text-muted tracking-wider uppercase">
-                      Your opponent was playing
-                    </p>
-                    <p className="font-display text-xl text-accent italic">
-                      {debrief.strategyLabel}
-                    </p>
-                    <p className="text-sm text-gray-400">
-                      {STRATEGIES.find((s) => s.id === debrief.strategy)
-                        ?.description || ""}
-                    </p>
-                    {strategyGuess && (
-                      <p data-testid="guess-result" className="text-sm text-gray-200 pt-1">
-                        {strategyGuess.correct
-                          ? "You read it."
-                          : `You guessed ${STRATEGIES.find((s) => s.id === strategyGuess.guessedId)?.label ?? strategyGuess.guessedId}. They were playing ${debrief.strategyLabel}.`}
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <p className="text-xs font-mono text-muted tracking-wider uppercase">
-                      You practiced against
-                    </p>
-                    <p className="font-display text-xl text-accent italic">
-                      {debrief.strategyLabel}
-                    </p>
-                  </>
-                )}
-                {curveball && (
-                  <div className="flex justify-center mt-2 gap-2">
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-red-400/15 text-red-400">
-                      Curveball: {curveball.label}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Turn by turn (rows expand to You / Them or Client / momentum or stance delta) */}
-              <section className="space-y-3">
-                <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                  Turn-by-Turn Analysis
-                </h2>
-                <TurnTimeline
-                  annotations={debrief.annotations}
-                  details={turnDetails}
-                  expanded={expandedTurns}
-                  onToggle={toggleTurn}
-                  mode={mode}
-                />
-              </section>
-
-              {/* Delivery: lexical tone of the user's own messages, computed here (no API call) */}
-              <section className="space-y-3" data-testid="delivery">
-                <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                  Delivery
-                </h2>
-                <ToneCard profile={toneProfileForDebrief} turns={TOTAL_TURNS} />
-              </section>
-
-              {/* Plan adherence detail */}
-              {debrief.planAdherence && (
-                <section data-testid="plan-detail" className="space-y-4">
-                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                    Plan Adherence
+            <div className="flex flex-wrap items-center justify-between gap-x-3">
+              <p data-testid="debrief-ai-line" className="text-[11px] font-mono text-muted">
+                AI assessment. Not professional advice.
+              </p>
+              <Link
+                href="/about#assessment"
+                data-testid="debrief-how-assessed"
+                className="-my-3 min-h-[44px] inline-flex items-center text-[11px] font-mono text-muted hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+              >
+                How this is assessed
+              </Link>
+            </div>
+            {/* Desktop (lg): two columns. Left: the scorecard, next time, rewrites, flags and the
+                overall, then share and actions under it. Right: who they were, turn by turn,
+                delivery and the plan. Phones stack all of it in that order. */}
+            <div
+              data-testid="debrief-columns"
+              className="space-y-8 lg:space-y-0 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-12 lg:items-start"
+            >
+              <div data-testid="debrief-scorecard-column" className="space-y-8 lg:col-start-1 lg:row-start-1">
+                {/* 1. Competencies: level, why, and the player's own words as evidence */}
+                <section className="space-y-3" aria-labelledby="scorecard-heading">
+                  <h2 id="scorecard-heading" className="text-xs font-mono text-muted tracking-wider uppercase">
+                    Scorecard
                   </h2>
-                  <div className="text-center">
-                    <p className={`text-3xl font-display font-bold ${
-                      debrief.planAdherence.score >= 70 ? 'text-emerald-400' :
-                      debrief.planAdherence.score >= 40 ? 'text-amber-400' : 'text-red-400'
-                    }`}>
-                      {debrief.planAdherence.score}
-                    </p>
-                    <p className="text-[10px] font-mono text-muted tracking-wider uppercase mt-1">
-                      Plan Score
-                    </p>
-                  </div>
-                  <p className="text-sm text-gray-300 leading-relaxed text-center">
-                    {debrief.planAdherence.assessment}
-                  </p>
-                  {debrief.planAdherence.stuckTo.length > 0 && (
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-mono text-emerald-400/80 tracking-wider uppercase">
-                        Stuck to plan
+                  <CompetencyStrip scorecard={debrief.scorecard} onJumpToTurn={jumpToTurn} />
+                </section>
+
+                {/* 2. What to change next time */}
+                <NextTime text={debrief.scorecard.nextTime} />
+
+                {/* 3. Rewrites: You said / Stronger */}
+                <Rewrites rewrites={debrief.scorecard.rewrites} onJumpToTurn={jumpToTurn} />
+
+                {/* 4. Client-conversation language flags (practice aid, unscored) */}
+                <ClientFlags flags={debrief.scorecard.languageFlags} onJumpToTurn={jumpToTurn} />
+
+                {/* 5. Overall score, secondary; the plan score beside it in prep-mode games */}
+                <div className="relative">
+                  <OverallScore
+                    score={debrief.overallScore}
+                    observed={debrief.observed}
+                    difficultyLabel={DIFFICULTIES.find((d) => d.id === difficulty)?.label}
+                  />
+                  {debrief.planAdherence && (
+                    <span
+                      data-testid="plan-chip"
+                      className={`absolute top-0 right-0 text-[11px] font-mono px-2 py-1 rounded border ${
+                        debrief.planAdherence.score >= 70
+                          ? "border-emerald-400/30 text-emerald-400"
+                          : debrief.planAdherence.score >= 40
+                            ? "border-amber-400/30 text-amber-400"
+                            : "border-red-400/30 text-red-400"
+                      }`}
+                    >
+                      Plan {debrief.planAdherence.score}
+                    </span>
+                  )}
+                </div>
+
+              </div>
+
+              <div data-testid="debrief-detail-column" className="space-y-8 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+                {/* 6. The rest: who they were, turn by turn, delivery, plan */}
+                <div data-testid="strategy-reveal" className="text-center space-y-1">
+                  {isClient && debrief.clientProfile ? (
+                    <>
+                      <p className="text-xs font-mono text-muted tracking-wider uppercase">
+                        Client profile: {debrief.clientProfile.label}
                       </p>
-                      {debrief.planAdherence.stuckTo.map((point, i) => (
-                        <div key={i} className="flex items-start gap-2 text-sm text-gray-300">
-                          <span className="text-emerald-400 mt-0.5 shrink-0">&#10003;</span>
-                          <span>{point}</span>
-                        </div>
-                      ))}
+                      {debrief.clientProfile.summary && (
+                        <p className="text-sm text-gray-400">{debrief.clientProfile.summary}</p>
+                      )}
+                    </>
+                  ) : strategyChoice === "random" ? (
+                    <>
+                      <p className="text-xs font-mono text-muted tracking-wider uppercase">
+                        Your opponent was playing
+                      </p>
+                      <p className="font-display text-xl text-accent italic">
+                        {debrief.strategyLabel}
+                      </p>
+                      <p className="text-sm text-gray-400">
+                        {STRATEGIES.find((s) => s.id === debrief.strategy)
+                          ?.description || ""}
+                      </p>
+                      {strategyGuess && (
+                        <p data-testid="guess-result" className="text-sm text-gray-200 pt-1">
+                          {strategyGuess.correct
+                            ? "You read it."
+                            : `You guessed ${STRATEGIES.find((s) => s.id === strategyGuess.guessedId)?.label ?? strategyGuess.guessedId}. They were playing ${debrief.strategyLabel}.`}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs font-mono text-muted tracking-wider uppercase">
+                        You practiced against
+                      </p>
+                      <p className="font-display text-xl text-accent italic">
+                        {debrief.strategyLabel}
+                      </p>
+                    </>
+                  )}
+                  {curveball && (
+                    <div className="flex justify-center mt-2 gap-2">
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-red-400/15 text-red-400">
+                        Curveball: {curveball.label}
+                      </span>
                     </div>
                   )}
-                  {debrief.planAdherence.deviations.length > 0 && (
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-mono text-amber-400/80 tracking-wider uppercase">
-                        Deviations
+                </div>
+
+                {/* Turn by turn (rows expand to You / Them or Client / momentum or stance delta) */}
+                <section className="space-y-3">
+                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                    Turn-by-Turn Analysis
+                  </h2>
+                  <TurnTimeline
+                    annotations={debrief.annotations}
+                    details={turnDetails}
+                    expanded={expandedTurns}
+                    onToggle={toggleTurn}
+                    mode={mode}
+                  />
+                </section>
+
+                {/* Delivery: lexical tone of the user's own messages, computed here (no API call) */}
+                <section className="space-y-3" data-testid="delivery">
+                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                    Delivery
+                  </h2>
+                  <ToneCard profile={toneProfileForDebrief} turns={TOTAL_TURNS} />
+                </section>
+
+                {/* Plan adherence detail */}
+                {debrief.planAdherence && (
+                  <section data-testid="plan-detail" className="space-y-4">
+                    <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                      Plan Adherence
+                    </h2>
+                    <div className="text-center">
+                      <p className={`text-3xl font-display font-bold ${
+                        debrief.planAdherence.score >= 70 ? 'text-emerald-400' :
+                        debrief.planAdherence.score >= 40 ? 'text-amber-400' : 'text-red-400'
+                      }`}>
+                        {debrief.planAdherence.score}
                       </p>
-                      {debrief.planAdherence.deviations.map((point, i) => (
-                        <div key={i} className="flex items-start gap-2 text-sm text-gray-400">
-                          <span className="text-amber-400 mt-0.5 shrink-0">{"↗"}</span>
-                          <span>{point}</span>
-                        </div>
-                      ))}
+                      <p className="text-[10px] font-mono text-muted tracking-wider uppercase mt-1">
+                        Plan Score
+                      </p>
                     </div>
+                    <p className="text-sm text-gray-300 leading-relaxed text-center">
+                      {debrief.planAdherence.assessment}
+                    </p>
+                    {debrief.planAdherence.stuckTo.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-mono text-emerald-400/80 tracking-wider uppercase">
+                          Stuck to plan
+                        </p>
+                        {debrief.planAdherence.stuckTo.map((point, i) => (
+                          <div key={i} className="flex items-start gap-2 text-sm text-gray-300">
+                            <span className="text-emerald-400 mt-0.5 shrink-0">&#10003;</span>
+                            <span>{point}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {debrief.planAdherence.deviations.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-mono text-amber-400/80 tracking-wider uppercase">
+                          Deviations
+                        </p>
+                        {debrief.planAdherence.deviations.map((point, i) => (
+                          <div key={i} className="flex items-start gap-2 text-sm text-gray-400">
+                            <span className="text-amber-400 mt-0.5 shrink-0">{"↗"}</span>
+                            <span>{point}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+              </div>
+
+              {/* Under the scorecard on desktop; last on phones */}
+              <div data-testid="debrief-actions-column" className="space-y-8 lg:col-start-1 lg:row-start-2 lg:pt-8">
+                {/* Share buttons: Personal only, and only with an overall score (the image is built
+                    around the number). Client conversations have no share card. */}
+                <section className="space-y-3">
+                  {!isClient && debrief.overallScore !== null && (
+                    <>
+                    <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                      Share your result
+                    </h2>
+                    <button
+                      onClick={handleShareCard}
+                      disabled={isSharing}
+                      className="w-full min-h-[44px] rounded-lg border border-accent/50 text-sm text-accent hover:bg-accent/10 transition-colors disabled:opacity-60"
+                    >
+                      {isSharing ? "Making the image..." : "Share result"}
+                    </button>
+                    {shareError && (
+                      <p role="alert" data-testid="share-error" className="text-xs text-red-400">
+                        Couldn&apos;t make the image. Try again.
+                      </p>
+                    )}
+                    {/* Secondary text links from sm up; on phones the share sheet covers these */}
+                    <div className="hidden sm:flex items-center gap-1 text-xs font-mono text-muted">
+                      <span className="mr-1">Or post:</span>
+                      <button
+                        onClick={() => handleShare("x")}
+                        className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+                      >
+                        X
+                      </button>
+                      <button
+                        onClick={() => handleShare("linkedin")}
+                        className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+                      >
+                        LinkedIn
+                      </button>
+                      <button
+                        onClick={() => handleShare("copy")}
+                        className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+                      >
+                        {copied ? "Copied" : "Copy text"}
+                      </button>
+                    </div>
+                    </>
+                  )}
+                  {showToast && (
+                    <p data-testid="session-saved" className="text-[11px] font-mono text-muted">
+                      Session saved to history.
+                    </p>
                   )}
                 </section>
-              )}
 
-            </div>
-
-            {/* Share buttons: Personal only, and only with an overall score (the image is built
-                around the number). Client conversations have no share card. */}
-            <section className="space-y-3">
-              {!isClient && debrief.overallScore !== null && (
-                <>
-                <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                  Share your result
-                </h2>
-                <button
-                  onClick={handleShareCard}
-                  disabled={isSharing}
-                  className="w-full min-h-[44px] rounded-lg border border-accent/50 text-sm text-accent hover:bg-accent/10 transition-colors disabled:opacity-60"
-                >
-                  {isSharing ? "Making the image..." : "Share result"}
-                </button>
-                {shareError && (
-                  <p role="alert" data-testid="share-error" className="text-xs text-red-400">
-                    Couldn&apos;t make the image. Try again.
-                  </p>
-                )}
-                {/* Secondary text links from sm up; on phones the share sheet covers these */}
-                <div className="hidden sm:flex items-center gap-1 text-xs font-mono text-muted">
-                  <span className="mr-1">Or post:</span>
+                {/* Actions */}
+                <div className="space-y-3">
                   <button
-                    onClick={() => handleShare("x")}
-                    className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
+                    onClick={resetGame}
+                    className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
                   >
-                    X
+                    {isClient ? "New session" : "New Negotiation"}
                   </button>
-                  <button
-                    onClick={() => handleShare("linkedin")}
-                    className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
-                  >
-                    LinkedIn
-                  </button>
-                  <button
-                    onClick={() => handleShare("copy")}
-                    className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
-                  >
-                    {copied ? "Copied" : "Copy text"}
-                  </button>
+                  {storageAvailable && (
+                    <button
+                      onClick={() => setScreen("history")}
+                      className="w-full min-h-[44px] py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
+                    >
+                      View History
+                    </button>
+                  )}
                 </div>
-                </>
-              )}
-              {showToast && (
-                <p data-testid="session-saved" className="text-[11px] font-mono text-muted">
-                  Session saved to history.
-                </p>
-              )}
-            </section>
 
-            {/* Actions */}
-            <div className="space-y-3">
-              <button
-                onClick={resetGame}
-                className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
-              >
-                {isClient ? "New session" : "New Negotiation"}
-              </button>
-              {storageAvailable && (
-                <button
-                  onClick={() => setScreen("history")}
-                  className="w-full min-h-[44px] py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
-                >
-                  View History
-                </button>
-              )}
+                {/* Week Pass interest test (Personal only): nothing is sold; see components/PassOffer.tsx */}
+                {!isClient && <PassOffer />}
+              </div>
             </div>
-
-            {/* Week Pass interest test (Personal only): nothing is sold; see components/PassOffer.tsx */}
-            {!isClient && <PassOffer />}
           </div>
         )}
 

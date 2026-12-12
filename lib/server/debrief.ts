@@ -6,35 +6,39 @@
 // Build error if a client component imports this module (Next aliases "server-only" itself).
 import "server-only";
 import { DEBRIEF_TEMPERATURE, MAX_TOKENS, MODEL_ID } from "@/lib/server/model";
+import type { Mode } from "@/lib/modes";
 
 export interface DebriefTranscriptMessage {
   role: "user" | "assistant";
   content: string;
 }
 
-/** Render the transcript as "User (Turn n): ..." / "Opponent (Turn n): ..." blocks. */
-export function formatDebriefTranscript(messages: DebriefTranscriptMessage[]): string {
+/**
+ * Render the transcript as "User (Turn n): ..." / "Opponent (Turn n): ..." blocks. In Client
+ * conversations the other side's lines read "Client (Turn n): ...", so the grader's own wording
+ * follows the transcript's.
+ */
+export function formatDebriefTranscript(messages: DebriefTranscriptMessage[], mode: Mode = "personal"): string {
+  const other = mode === "client" ? "Client" : "Opponent";
   return messages
-    .map(
-      (m, i) =>
-        `${m.role === "user" ? "User" : "Opponent"} (Turn ${Math.floor(i / 2) + 1}): ${m.content}`
-    )
+    .map((m, i) => `${m.role === "user" ? "User" : other} (Turn ${Math.floor(i / 2) + 1}): ${m.content}`)
     .join("\n\n");
 }
 
 /** The single user message sent to the debrief model. */
-export function buildDebriefUserMessage(conversationText: string): string {
-  return `<negotiation_transcript>\n${conversationText}\n</negotiation_transcript>\n\nProvide your analysis as a JSON object.`;
+export function buildDebriefUserMessage(conversationText: string, mode: Mode = "personal"): string {
+  const tag = mode === "client" ? "conversation_transcript" : "negotiation_transcript";
+  return `<${tag}>\n${conversationText}\n</${tag}>\n\nProvide your analysis as a JSON object.`;
 }
 
 /** The debrief request body (model, ceiling, temperature 0, prompt and transcript). */
-export function debriefRequestBody(system: string, conversationText: string) {
+export function debriefRequestBody(system: string, conversationText: string, mode: Mode = "personal") {
   return {
     model: MODEL_ID,
     max_tokens: MAX_TOKENS.debrief,
     temperature: DEBRIEF_TEMPERATURE,
     system,
-    messages: [{ role: "user" as const, content: buildDebriefUserMessage(conversationText) }],
+    messages: [{ role: "user" as const, content: buildDebriefUserMessage(conversationText, mode) }],
   };
 }
 

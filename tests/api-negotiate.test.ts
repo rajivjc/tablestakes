@@ -18,6 +18,7 @@ import { STRATEGIES } from "@/lib/strategies";
 import { MAX_TOKENS } from "@/lib/server/model";
 import { getServerPackById } from "@/lib/server/packs";
 import { packBriefing } from "@/lib/packs";
+import { STANCE_REASON_MAX_WORDS } from "@/lib/momentum";
 
 const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
 
@@ -1942,6 +1943,17 @@ describe("client conversations (modes and packs)", () => {
     for (const w of STRATEGY_WORDS) expect(raw).not.toContain(w);
   });
 
+  it("asks the evaluator for at most 10 words, under the display cap of 12, in both modes", async () => {
+    mockAll();
+    await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }));
+    expect(momentumArgs().system).toContain('"reason": at most 10 words');
+    expect(momentumArgs().system).toContain("Always include it.");
+    expect(STANCE_REASON_MAX_WORDS).toBe(12);
+    mockCreate.mockClear();
+    await POST(makeRequest(turnBody({ mode: "personal" })));
+    expect(momentumArgs().system).toContain('"reason": at most 10 words');
+  });
+
   it("returns the evaluator's reason, cleaned, with the score", async () => {
     mockAll();
     const json = await (await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }))).json();
@@ -1954,6 +1966,9 @@ describe("client conversations (modes and packs)", () => {
     ['{"score":61,"reason":"<b>Moved</b>"}', undefined],
     ['{"score":61,"reason":7}', undefined],
     ['{"score":61,"reason":"   "}', undefined],
+    ['{"score":61,"reason":"\u2014"}', undefined],
+    ['{"score":61,"reason":"-"}', undefined],
+    ['{"score":61,"reason":"- Client asked for proof."}', "Client asked for proof."],
     ['{"score":"high","reason":"Client softened."}', undefined],
     ['{"score":61,"reason":"Call me on 415-555-0199 to discuss."}', "Call me on [PHONE_REDACTED] to discuss."],
   ])("cleans the reason %s", async (momentum, expected) => {
@@ -2029,8 +2044,41 @@ describe("client conversations (modes and packs)", () => {
     expect(json).not.toHaveProperty("strategy");
     expect(json).not.toHaveProperty("guess");
     const system = callArgs()[0].system;
-    expect(system).toContain(`The other side was played with the "${pack.profile.label}" profile: ${pack.profile.summary}`);
+    expect(system).toContain(`The client was played with the "${pack.profile.label}" profile: ${pack.profile.summary}`);
     expect(system).toContain(packBriefing(pack));
+  });
+
+  it("a client debrief calls the other side the client: prompt, transcript labels and wording rule", async () => {
+    mockAll();
+    const game = await playClient(6, { userLines: ["Ask 1", "Ask 2", "Ask 3", "Ask 4", "Ask 5", "Ask 6"] });
+    mockCreate.mockClear();
+    const res = await POST(
+      makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(res.status).toBe(200);
+    const args = callArgs()[0];
+    expect(args.system).toContain('Never quote "Client" lines.');
+    expect(args.system).toContain('Call them "the client" in everything you write');
+    expect(args.system).toMatch(/Never "the opponent", "the counterpart" or "the other party"/);
+    expect(args.system).not.toContain("Opponent");
+    const transcript = args.messages[0].content;
+    expect(transcript).toContain("User (Turn 1): Ask 1\n\nClient (Turn 1): ");
+    expect(transcript).toContain("</conversation_transcript>");
+    expect(transcript).not.toMatch(/Opponent|negotiation_transcript/);
+  });
+
+  it("a custom client scenario's debrief also uses the client wording", async () => {
+    mockAll();
+    const custom = "You're the account lead. Your client wants a 20% discount before renewing.";
+    const game = await playClient(6, { custom });
+    mockCreate.mockClear();
+    await POST(
+      makeRequest({ type: "debrief", scenario: custom, isCustomScenario: true, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    const args = callArgs()[0];
+    expect(args.system).toContain("The client was played with the");
+    expect(args.system).toContain('Call them "the client"');
+    expect(args.messages[0].content).toContain("Client (Turn 6): ");
   });
 
   it("a pack session's debrief is never graded as custom, whatever the body claims", async () => {

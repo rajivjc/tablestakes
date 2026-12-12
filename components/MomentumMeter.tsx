@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDelta, momentumBand, momentumFill, stanceBand } from "@/lib/momentum";
+import { cleanStanceReason, formatDelta, momentumBand, momentumFill, stanceBand } from "@/lib/momentum";
 import type { Mode } from "@/lib/modes";
 
 interface MomentumMeterProps {
@@ -17,7 +17,10 @@ interface MomentumMeterProps {
    * loser. "personal": momentum between Them and You.
    */
   mode?: Mode;
-  /** The evaluator's short reason for the last reading, shown under the meter. */
+  /**
+   * The evaluator's short reason for the last reading, shown under the meter. Cleaned again
+   * here: a missing, blank or punctuation-only reason renders nothing at all.
+   */
   reason?: string | null;
 }
 
@@ -32,6 +35,7 @@ export default function MomentumMeter({ score, delta, completed, totalTurns, pul
   const band = client ? stanceBand(score) : momentumBand(score);
   const fill = momentumFill(score);
   const current = Math.min(completed + 1, totalTurns);
+  const shownReason = cleanStanceReason(reason);
 
   return (
     <div data-testid="momentum-meter" className={`w-full px-1 rounded-md ${pulse ? "momentum-pulse" : ""}`}>
@@ -112,10 +116,10 @@ export default function MomentumMeter({ score, delta, completed, totalTurns, pul
         <span className="text-[10px] text-muted">{client ? "Receptive" : "You"}</span>
       </div>
 
-      {/* Why the last reading moved (the evaluator's reason, at most 12 words) */}
-      {reason && (
+      {/* Why the last reading moved (the evaluator's reason, at most 12 words); nothing when absent */}
+      {shownReason && (
         <p data-testid="stance-reason" aria-live="polite" className="mt-1 text-[11px] text-gray-400 leading-snug">
-          {reason}
+          {shownReason}
         </p>
       )}
     </div>

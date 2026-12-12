@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CURVEBALLS, getCurveballTurn, getRandomCurveball } from "@/lib/curveballs";
+import { CURVEBALLS } from "@/lib/curveballs";
 import { DIFFICULTIES, getDifficultyById } from "@/lib/difficulty";
 import { DRILL_SCENARIOS, DRILL_TYPES, getRandomDrillScenario, type DrillType } from "@/lib/drillScenarios";
 import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
-import { STRATEGIES, getRandomStrategy, getStrategyById } from "@/lib/strategies";
+import { STRATEGIES, getStrategyById } from "@/lib/strategies";
 import { SERVER_CURVEBALLS, getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
@@ -93,21 +93,6 @@ describe("curveballs", () => {
     expect(unique(SERVER_CURVEBALLS.map((c) => c.promptInstruction))).toBe(true);
     for (const c of SERVER_CURVEBALLS) expect(c.promptInstruction.startsWith("CURVEBALL: ")).toBe(true);
   });
-
-  it("picks curveball turn 3 or 4 only", () => {
-    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.4999).mockReturnValueOnce(0.5).mockReturnValueOnce(0.9999);
-    expect([getCurveballTurn(), getCurveballTurn(), getCurveballTurn(), getCurveballTurn()]).toEqual([3, 3, 4, 4]);
-  });
-
-  it("returns 3 or 4 across many random draws", () => {
-    for (let i = 0; i < 200; i++) expect([3, 4]).toContain(getCurveballTurn());
-  });
-
-  it("picks a random curveball from the list", () => {
-    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.9999);
-    expect(getRandomCurveball()).toBe(CURVEBALLS[0]);
-    expect(getRandomCurveball()).toBe(CURVEBALLS[5]);
-  });
 });
 
 describe("strategies", () => {
@@ -131,12 +116,6 @@ describe("strategies", () => {
     expect(getStrategyById("random")).toBeUndefined();
     expect(getStrategyById("")).toBeUndefined();
     expect(getStrategyById("Hardball")).toBeUndefined();
-  });
-
-  it("picks a random strategy from the list", () => {
-    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.9999);
-    expect(getRandomStrategy()).toBe(STRATEGIES[0]);
-    expect(getRandomStrategy()).toBe(STRATEGIES[3]);
   });
 });
 

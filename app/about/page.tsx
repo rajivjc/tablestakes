@@ -115,6 +115,11 @@ const SAFETY: Item[] = [
       "Each turn must carry the right number of messages in strict user, opponent order. Anything else is rejected.",
   },
   {
+    term: "Sealed sessions",
+    detail:
+      "The server picks a Random opponent and any curveball and keeps them in a sealed token your browser cannot read or change, and every reply is signed, so a transcript with an invented or edited reply is refused before it is scored.",
+  },
+  {
     term: "Rate limits",
     detail:
       "15 games and 100 requests per IP per day, plus daily ceilings across everyone. Every server instance counts against the same shared totals, and only valid requests count.",

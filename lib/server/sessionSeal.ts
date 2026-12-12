@@ -1,0 +1,253 @@
+/**
+ * Server-only: sealed negotiation sessions. The server, not the browser, owns what is scored.
+ *
+ * Turn 1 picks the strategy (when the player chose Random) and, on Hard, the curveball and
+ * its turn, then hands the browser an opaque session token: the session's claims encrypted
+ * with AES-256-GCM, so the browser can neither read the hidden strategy or curveball nor
+ * change them (any edit fails the GCM tag). Every opponent reply is returned with a reply
+ * MAC, an HMAC over the session id, the turn number, that turn's user message and the reply.
+ * Every later request sends the token and one MAC per completed turn; a forged, swapped or
+ * edited turn, a MAC from another session, a changed scenario or a token older than 24 hours
+ * is rejected before any model call.
+ *
+ * Keys, in order: SESSION_SIGNING_KEY (32+ characters); else a key derived from
+ * SUPABASE_SECRET_KEY with HMAC-SHA256 and a fixed label; else, outside production only, a
+ * random per-process key. In production with neither, no session can be opened or verified
+ * (the route answers 503: fail closed).
+ */
+// Build error if a client component imports this module (Next aliases "server-only" itself).
+import "server-only";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} from "node:crypto";
+import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
+import { STRATEGIES } from "@/lib/strategies";
+import { CURVEBALLS } from "@/lib/curveballs";
+import { TOTAL_TURNS } from "@/lib/config";
+
+/** Label for the key derived from SUPABASE_SECRET_KEY; also the token's associated data. */
+export const SESSION_KEY_LABEL = "tablestakes-session-v1";
+/** Shortest SESSION_SIGNING_KEY accepted. A shorter one is a misconfiguration: fail closed. */
+export const MIN_SIGNING_KEY_LENGTH = 32;
+/** A session token is accepted for this long after turn 1. */
+export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+/** Clock skew tolerated on a token's issue time (multiple instances). */
+const FUTURE_SKEW_MS = 5 * 60 * 1000;
+/** Tokens are short (well under 1KB); anything longer is not ours. */
+const MAX_TOKEN_LENGTH = 1024;
+const TOKEN_PREFIX = "s1.";
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+/** The turn on which a Hard game's curveball lands: 3 or 4. */
+const CURVEBALL_TURNS = [3, 4] as const;
+/**
+ * A 32-byte MAC in canonical unpadded base64url. The 43rd character carries 4 data bits
+ * and 2 padding bits, which must be zero; Node's decoder ignores them, so without this
+ * check four different strings would decode to the same MAC. Only the canonical one is
+ * accepted, so a MAC string identifies one MAC (safe to compare or store as text).
+ */
+const MAC_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+
+/** What the token carries. Only the server can read it. */
+export interface SessionClaims {
+  v: 1;
+  /** Random session id (128 bits, base64url). Binds every reply MAC to this session. */
+  sid: string;
+  strategyId: string;
+  /** True when the server picked the strategy (Random): it is revealed only in the debrief. */
+  hidden: boolean;
+  difficulty: Difficulty;
+  /** SHA-256 of the scenario text, so the scenario cannot change mid-session. */
+  scenarioRef: string;
+  curveballId?: string;
+  curveballTurn?: number;
+  /** Issue time, milliseconds since the epoch. */
+  iat: number;
+}
+
+interface SealKeys {
+  enc: Buffer;
+  mac: Buffer;
+}
+
+// The development key lives on globalThis so it survives dev-server module reloads and a
+// game in progress keeps verifying locally.
+const devKeyHolder = globalThis as typeof globalThis & { __tablestakesEphemeralSessionKey?: Buffer };
+
+let warnedShortKey = false;
+
+function masterKey(): Buffer | null {
+  const explicit = process.env.SESSION_SIGNING_KEY;
+  if (explicit) {
+    if (explicit.length >= MIN_SIGNING_KEY_LENGTH) return Buffer.from(explicit, "utf8");
+    if (!warnedShortKey) {
+      warnedShortKey = true;
+      console.error(`Session seal: SESSION_SIGNING_KEY is shorter than ${MIN_SIGNING_KEY_LENGTH} characters; sessions are refused`);
+    }
+    return null;
+  }
+  const supabaseSecret = process.env.SUPABASE_SECRET_KEY;
+  if (supabaseSecret) return createHmac("sha256", supabaseSecret).update(SESSION_KEY_LABEL).digest();
+  if (process.env.NODE_ENV !== "production") {
+    devKeyHolder.__tablestakesEphemeralSessionKey ??= randomBytes(32);
+    return devKeyHolder.__tablestakesEphemeralSessionKey;
+  }
+  return null;
+}
+
+/** The encryption and MAC keys (separate subkeys of one master key), or null when unconfigured. */
+function sealKeys(): SealKeys | null {
+  const master = masterKey();
+  if (!master) return null;
+  return {
+    enc: createHmac("sha256", master).update("seal-encryption:v1").digest(),
+    mac: createHmac("sha256", master).update("reply-mac:v1").digest(),
+  };
+}
+
+/** False in production with no usable key: the route refuses sessions instead of guessing. */
+export function sessionsAvailable(): boolean {
+  return sealKeys() !== null;
+}
+
+/** The scenario binding stored in the token. */
+export function scenarioRef(scenario: string): string {
+  return createHash("sha256").update(scenario, "utf8").digest("base64url");
+}
+
+/**
+ * Claims for a new session. `strategyChoice` is "random" or a strategy id; null for anything
+ * else. Random picks the strategy here; Hard picks a curveball and its turn here.
+ */
+export function newSessionClaims(
+  strategyChoice: unknown,
+  difficulty: Difficulty,
+  scenario: string,
+  now = Date.now()
+): SessionClaims | null {
+  let strategyId: string;
+  let hidden: boolean;
+  if (strategyChoice === "random") {
+    strategyId = STRATEGIES[randomInt(STRATEGIES.length)].id;
+    hidden = true;
+  } else if (typeof strategyChoice === "string" && STRATEGIES.some((s) => s.id === strategyChoice)) {
+    strategyId = strategyChoice;
+    hidden = false;
+  } else {
+    return null;
+  }
+  const claims: SessionClaims = {
+    v: 1,
+    sid: randomBytes(16).toString("base64url"),
+    strategyId,
+    hidden,
+    difficulty,
+    scenarioRef: scenarioRef(scenario),
+    iat: now,
+  };
+  if (difficulty === "hard") {
+    claims.curveballId = CURVEBALLS[randomInt(CURVEBALLS.length)].id;
+    claims.curveballTurn = CURVEBALL_TURNS[randomInt(CURVEBALL_TURNS.length)];
+  }
+  return claims;
+}
+
+/** Encrypt the claims into an opaque token. Null when no key is configured. */
+export function sealSession(claims: SessionClaims): string | null {
+  const keys = sealKeys();
+  if (!keys) return null;
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv("aes-256-gcm", keys.enc, iv);
+  cipher.setAAD(Buffer.from(SESSION_KEY_LABEL, "utf8"));
+  const body = Buffer.concat([cipher.update(JSON.stringify(claims), "utf8"), cipher.final()]);
+  return TOKEN_PREFIX + Buffer.concat([iv, body, cipher.getAuthTag()]).toString("base64url");
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function isClaims(v: unknown): v is SessionClaims {
+  if (!isObj(v) || v.v !== 1) return false;
+  if (typeof v.sid !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(v.sid)) return false;
+  if (typeof v.strategyId !== "string" || !STRATEGIES.some((s) => s.id === v.strategyId)) return false;
+  if (typeof v.hidden !== "boolean") return false;
+  if (!DIFFICULTIES.some((d) => d.id === v.difficulty)) return false;
+  if (typeof v.scenarioRef !== "string" || !v.scenarioRef) return false;
+  if (typeof v.iat !== "number" || !Number.isFinite(v.iat)) return false;
+  if (v.curveballId === undefined && v.curveballTurn === undefined) return true;
+  if (typeof v.curveballId !== "string" || !CURVEBALLS.some((c) => c.id === v.curveballId)) return false;
+  const t = v.curveballTurn;
+  return typeof t === "number" && Number.isInteger(t) && t >= 1 && t <= TOTAL_TURNS;
+}
+
+export type OpenResult =
+  | { ok: true; claims: SessionClaims }
+  | { ok: false; reason: "unavailable" | "invalid" | "expired" };
+
+/** Decrypt and check a token: authentic, well formed, and issued within the last 24 hours. */
+export function openSession(token: unknown, now = Date.now()): OpenResult {
+  const keys = sealKeys();
+  if (!keys) return { ok: false, reason: "unavailable" };
+  if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH || !token.startsWith(TOKEN_PREFIX)) {
+    return { ok: false, reason: "invalid" };
+  }
+  const encoded = token.slice(TOKEN_PREFIX.length);
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded)) return { ok: false, reason: "invalid" };
+  const raw = Buffer.from(encoded, "base64url");
+  if (raw.length <= IV_BYTES + TAG_BYTES) return { ok: false, reason: "invalid" };
+  let claims: unknown;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", keys.enc, raw.subarray(0, IV_BYTES));
+    decipher.setAAD(Buffer.from(SESSION_KEY_LABEL, "utf8"));
+    decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES));
+    const plain = Buffer.concat([decipher.update(raw.subarray(IV_BYTES, raw.length - TAG_BYTES)), decipher.final()]);
+    claims = JSON.parse(plain.toString("utf8"));
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+  if (!isClaims(claims)) return { ok: false, reason: "invalid" };
+  if (claims.iat > now + FUTURE_SKEW_MS || now - claims.iat > SESSION_TTL_MS) return { ok: false, reason: "expired" };
+  return { ok: true, claims };
+}
+
+function macBytes(keys: SealKeys, sid: string, turn: number, userMessage: string, reply: string): Buffer {
+  return createHmac("sha256", keys.mac).update(JSON.stringify(["reply", sid, turn, userMessage, reply])).digest();
+}
+
+/** The MAC returned with turn `turn`'s reply. Null when no key is configured. */
+export function replyMac(sid: string, turn: number, userMessage: string, reply: string): string | null {
+  const keys = sealKeys();
+  if (!keys) return null;
+  return macBytes(keys, sid, turn, userMessage, reply).toString("base64url");
+}
+
+/**
+ * True when `macs` holds exactly one valid MAC per completed turn of `messages` (user and
+ * assistant alternating from the user), in order, for this session. The caller has already
+ * checked the shape of `messages`.
+ */
+export function verifyReplyMacs(
+  claims: SessionClaims,
+  messages: readonly { content: string }[],
+  macs: unknown
+): boolean {
+  const keys = sealKeys();
+  if (!keys) return false;
+  const completed = Math.floor(messages.length / 2);
+  if (!Array.isArray(macs) || macs.length !== completed) return false;
+  let ok = true;
+  for (let i = 0; i < completed; i++) {
+    const mac: unknown = macs[i];
+    if (typeof mac !== "string" || !MAC_PATTERN.test(mac)) return false;
+    const expected = macBytes(keys, claims.sid, i + 1, messages[i * 2].content, messages[i * 2 + 1].content);
+    // Check every turn (no early exit on a mismatch), in constant time per comparison
+    ok = timingSafeEqual(expected, Buffer.from(mac, "base64url")) && ok;
+  }
+  return ok;
+}

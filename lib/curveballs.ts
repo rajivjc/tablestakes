@@ -33,17 +33,3 @@ export const CURVEBALLS: Curveball[] = [
     label: "Market Shift",
   },
 ];
-
-/**
- * Select a random curveball.
- */
-export function getRandomCurveball(): Curveball {
-  return CURVEBALLS[Math.floor(Math.random() * CURVEBALLS.length)];
-}
-
-/**
- * Randomly pick turn 3 or 4 for the curveball.
- */
-export function getCurveballTurn(): number {
-  return Math.random() < 0.5 ? 3 : 4;
-}

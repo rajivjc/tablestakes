@@ -1,13 +1,15 @@
 /**
- * Vendor-free analytics event layer.
+ * First-party, anonymous analytics event layer.
  *
  * - Events and their props are a closed, typed set. Prop values are enums, small numbers or
  *   booleans only: never user-typed text, scenario text, AI text, IPs, ids or timestamps.
  * - Every call is also checked at runtime against SCHEMA, so an untyped or mistaken call
  *   cannot smuggle free text through. Events that fail the check are dropped.
- * - track() sends nothing anywhere. With ?debug_analytics=1 in the URL it logs to
- *   console.debug. send() is the single place a vendor would be wired in.
- * - No network, cookies or storage.
+ * - send() posts {e, p} to our own /api/events, which re-checks it against the same SCHEMA and
+ *   adds one to a daily total for that (day, event, props) in Supabase. Nothing identifies the
+ *   visitor: no cookie, no storage, no id, and the route does not store the IP.
+ * - Browsers that send Global Privacy Control or Do Not Track send nothing.
+ * - With ?debug_analytics=1 in the URL every event is also logged to console.debug.
  */
 
 export type ReferralSource = "direct" | "x" | "li" | "copy" | "hn" | "ph" | "reddit" | "native";
@@ -35,6 +37,9 @@ export interface EventProps {
   rate_limited: Empty;
   api_error: { kind: ApiKind };
   strategy_guessed: { correct: boolean };
+  /** The paid-pass interest test on the debrief: card seen, button pressed. */
+  pass_offer_viewed: Empty;
+  pass_offer_clicked: Empty;
 }
 
 export type EventName = keyof EventProps;
@@ -73,6 +78,8 @@ const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   rate_limited: {},
   api_error: { kind: oneOf("turn", "debrief", "drill") },
   strategy_guessed: { correct: bool },
+  pass_offer_viewed: {},
+  pass_offer_clicked: {},
 };
 
 /** True when props has exactly the schema's keys and every value passes its check. */
@@ -123,14 +130,36 @@ function debugEnabled(): boolean {
   }
 }
 
+export const EVENTS_ENDPOINT = "/api/events";
+
+/** Global Privacy Control or Do Not Track: the visitor asked not to be counted. */
+type PrivacySignals = { globalPrivacyControl?: boolean; doNotTrack?: string | null };
+
+export function optedOut(nav: PrivacySignals | undefined): boolean {
+  if (!nav) return true;
+  return nav.globalPrivacyControl === true || nav.doNotTrack === "1";
+}
+
 /**
- * Vendor integration point. Deliberately does nothing: no network request, cookie or storage.
- * To add a provider, call it here with (event, props) — the only data that ever reaches this
- * function has passed SCHEMA — and update the CSP connect-src and the privacy copy on /about.
+ * The only network call. The data that reaches it has passed SCHEMA; the body is the event
+ * name and its enum props and nothing else. Failures are ignored.
  */
 function send<E extends EventName>(event: E, props: EventProps[E]): void {
-  void event;
-  void props;
+  if (typeof window === "undefined" || typeof fetch !== "function") return;
+  if (optedOut(typeof navigator === "undefined" ? undefined : (navigator as PrivacySignals))) return;
+  void fetch(EVENTS_ENDPOINT, {
+    method: "POST",
+    keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ e: event, p: props }),
+  }).catch(() => {});
+}
+
+/** Stable key for a props object: keys sorted, so equal props always count in the same row. */
+export function propsKey(props: Record<string, unknown>): string {
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(props).sort()) sorted[key] = props[key];
+  return JSON.stringify(sorted);
 }
 
 // ── Public API ──

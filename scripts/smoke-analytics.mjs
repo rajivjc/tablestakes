@@ -26,12 +26,18 @@ const debriefPayload = {
 const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specific number'], whatToImprove: ['Pause after the number'] };
 
 /** Run the main flow; returns analytics logs, all requests, console errors. */
-async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null } = {}) {
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
+  if (gpc) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true }));
   const page = await ctx.newPage();
-  const analytics = [], requests = [], errors = [];
-  let debriefErrorVisible = false, limitCardVisible = false;
+  const analytics = [], requests = [], errors = [], events = [];
+  let debriefErrorVisible = false, limitCardVisible = false, offerNoteVisible = false;
+  // /api/events is answered here, so the check never writes to a real store; bodies are kept.
+  await page.route('**/api/events', (route) => {
+    events.push(route.request().postData() || '');
+    return route.fulfill({ status: 204, body: '' });
+  });
   page.on('console', (m) => {
     const t = m.text();
     if (t.startsWith('[analytics]')) analytics.push(t);
@@ -95,11 +101,19 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
       await page.waitForTimeout(2500);
       debriefErrorVisible = await page.getByTestId('debrief-failure').isVisible().catch(() => false);
     }
+    // PASS-1: the Week Pass card logs a view when scrolled into sight, and a click explains itself
+    const offer = page.getByTestId('pass-offer');
+    if (!debriefFail && !limitCardVisible && await offer.isVisible().catch(() => false)) {
+      await offer.scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
+      await page.getByTestId('pass-offer-button').click(); await page.waitForTimeout(300);
+      offerNoteVisible = await page.getByTestId('pass-offer-note').isVisible().catch(() => false);
+      await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(200);
+    }
     await page.getByRole('button', { name: /History/ }).first().click().catch(() => {});
     await page.waitForTimeout(500);
   }
   await browser.close();
-  return { analytics, requests, errors, debriefErrorVisible, limitCardVisible };
+  return { analytics, requests, errors, events, debriefErrorVisible, limitCardVisible, offerNoteVisible };
 }
 
 const names = (logs) => logs.map((l) => l.split(' ')[1]);
@@ -164,6 +178,13 @@ expectTrue('GUESS-1: a pick logs strategy_guessed once with a boolean "correct",
   guessLogs.length === 1 && /^\[analytics\] strategy_guessed \{"correct":(true|false)\}$/.test(guessLogs[0]) &&
   g.analytics.findIndex((l) => l.includes('strategy_guessed')) < g.analytics.findIndex((l) => l.includes('debrief_viewed')), guessLogs.join(' | '));
 expectTrue('GUESS-1: Skip sends nothing', !a.analytics.some((l) => l.includes('strategy_guessed')));
+expectTrue('PASS-1: pass_offer_viewed then pass_offer_clicked, once each, after debrief_viewed',
+  a.analytics.filter((l) => l === '[analytics] pass_offer_viewed {}').length === 1 &&
+  a.analytics.filter((l) => l === '[analytics] pass_offer_clicked {}').length === 1 &&
+  a.analytics.indexOf('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium"}') < a.analytics.indexOf('[analytics] pass_offer_viewed {}') &&
+  a.analytics.indexOf('[analytics] pass_offer_viewed {}') < a.analytics.indexOf('[analytics] pass_offer_clicked {}'),
+  a.analytics.filter((l) => l.includes('pass_offer')).join(' | '));
+expectTrue('PASS-1: pressing the pass shows the "not available yet" note', a.offerNoteVisible);
 
 // ── 4 + 5: no debug ──
 console.log('── 4–5. Without debug_analytics ──');
@@ -171,10 +192,26 @@ const n = await runFlow('?ref=x');
 expectTrue('no [analytics] logs without debug_analytics', n.analytics.length === 0, n.analytics.join(' | '));
 const offOrigin = [...a.requests, ...n.requests, ...d.requests].filter((x) => !x.split(' ')[1].startsWith(ORIGIN));
 expectTrue('no off-origin requests', offOrigin.length === 0, offOrigin.slice(0, 3).join(', '));
-const apiCalls = (reqs) => reqs.filter((x) => x.includes('/api/')).length;
-expectTrue('API calls are exactly 6 turns + 1 debrief', apiCalls(n.requests) === 7 && apiCalls(a.requests) === 7, `${apiCalls(n.requests)} / ${apiCalls(a.requests)}`);
+const apiCalls = (reqs) => reqs.filter((x) => x.includes('/api/negotiate')).length;
+expectTrue('model API calls are exactly 6 turns + 1 debrief', apiCalls(n.requests) === 7 && apiCalls(a.requests) === 7, `${apiCalls(n.requests)} / ${apiCalls(a.requests)}`);
 const analyticsRequests = [...a.requests, ...n.requests].filter((x) => /analytics|collect|beacon|track/i.test(new URL(x.split(' ')[1]).pathname));
-expectTrue('no analytics-looking requests', analyticsRequests.length === 0, analyticsRequests.join(', '));
+expectTrue('no analytics-looking requests besides our own /api/events', analyticsRequests.length === 0, analyticsRequests.join(', '));
+const eventRequests = [...a.requests, ...n.requests].filter((x) => x.includes('/api/events'));
+expectTrue('every /api/events request is a same-origin POST', eventRequests.length > 0 && eventRequests.every((x) => x === `POST ${ORIGIN}/api/events`), eventRequests.slice(0, 2).join(', '));
+// ANL-2: each sent body is exactly {e, p} with enum props, and the debug log and the sends match one for one
+const sent = (run) => run.events.map((b) => { try { return JSON.parse(b); } catch { return null; } });
+const asLog = (b) => `[analytics] ${b.e} ${JSON.stringify(b.p)}`;
+const allBodies = [...a.events, ...n.events, ...d.events];
+expectTrue(`token "${TOKEN}" never appears in a sent event`, allBodies.length > 0 && !allBodies.some((b) => b.includes(TOKEN)));
+expectTrue('every sent body is exactly {e, p}', [a, n, d].every((run) => sent(run).every((b) => b && JSON.stringify(Object.keys(b).sort()) === '["e","p"]')));
+expectTrue('debug run: sent events equal the logged events, in order', JSON.stringify(sent(a).map(asLog)) === JSON.stringify(a.analytics), `${a.events.length} sent / ${a.analytics.length} logged`);
+expectTrue('no-debug run: the same events are sent without logging', JSON.stringify(sent(n).map((b) => b.e)) === JSON.stringify(names(a.analytics)), sent(n).map((b) => b.e).join(','));
+
+// ── 6: Global Privacy Control ──
+console.log('── 6. Global Privacy Control set ──');
+const gp = await runFlow('?debug_analytics=1', { gpc: true });
+expectTrue('GPC: events are still logged locally with debug on', gp.analytics.some((l) => l.includes('debrief_viewed')));
+expectTrue('GPC: nothing is sent to /api/events', gp.events.length === 0 && !gp.requests.some((x) => x.includes('/api/events')), `${gp.events.length} sent`);
 if (process.env.SMOKE_REQUESTS_OUT) {
   const normalised = n.requests
     .map((x) => x.replace(ORIGIN, ''))

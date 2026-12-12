@@ -64,6 +64,8 @@ const analyticsLogs = [];
 page.on('console', (m) => { if (m.text().startsWith('[analytics]')) analyticsLogs.push(m.text()); });
 // Imported data must never be sent anywhere: record any API call and fail it
 await page.route('**/api/**', (route) => { apiCalls.push(route.request().url()); return route.fulfill({ status: 500, body: '{}' }); });
+// Anonymous usage events are expected; any other API call here is a mistake (500 above).
+await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
 
 async function check(label) {
   const r = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, c: document.documentElement.clientWidth }));

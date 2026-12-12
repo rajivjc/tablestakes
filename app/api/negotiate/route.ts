@@ -18,14 +18,22 @@ import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
 import { formatDebriefTranscript, buildDebriefUserMessage } from "@/lib/server/debrief";
 import { readModelText } from "@/lib/server/modelText";
-import { TOTAL_TURNS, MODEL_ID, MAX_TOKENS, MODEL_TIMEOUT_MS, MODEL_MAX_RETRIES } from "@/lib/config";
+import { TOTAL_TURNS } from "@/lib/config";
+import {
+  MODEL_ID,
+  MAX_TOKENS,
+  MODEL_TIMEOUT_MS,
+  MODEL_MAX_RETRIES,
+  MODEL_DEADLINE_MS,
+} from "@/lib/server/model";
 
 const client = new Anthropic();
 
 /**
- * Longest a request may run, in seconds. The slowest handler is the debrief: one call with a
- * MODEL_TIMEOUT_MS.debrief (25s) timeout and one retry, about 51s at worst, plus the shared
- * rate-limit check (2s timeout). Turn and drill calls are bounded at about 25s.
+ * Longest a request may run, in seconds. Each handler's model calls (per-attempt timeouts,
+ * one retry, any wait the API asks for in between) are cut off at MODEL_DEADLINE_MS (55s) by
+ * an abort signal, after the shared rate-limit check (2s timeout). An aborted call takes the
+ * generic JSON 500 rather than the platform's timeout page.
  */
 export const maxDuration = 60;
 
@@ -162,7 +170,8 @@ function redactIfString<T>(value: T): T {
 /**
  * The opponent's line from the negotiator's text: the "message" field of its JSON. If the
  * JSON does not parse, plain prose (no braces) is used as is, up to 300 characters; anything
- * that looks like JSON is never shown and "" is returned, which the caller rejects.
+ * with a brace may be broken JSON, so it is never shown and "" is returned, which the caller
+ * rejects (the user gets the retryable error). Prose with a brace is rare enough to accept.
  */
 function opponentReply(text: string): string {
   const parsed = parseResponse<{ message?: unknown }>(text);
@@ -313,7 +322,11 @@ async function handleTurn(body: TurnRequest, ip: string) {
   }));
 
   // Call negotiator and momentum in parallel
-  const requestOptions = { timeout: MODEL_TIMEOUT_MS.turn, maxRetries: MODEL_MAX_RETRIES };
+  const requestOptions = {
+    timeout: MODEL_TIMEOUT_MS.turn,
+    maxRetries: MODEL_MAX_RETRIES,
+    signal: AbortSignal.timeout(MODEL_DEADLINE_MS),
+  };
   const [negotiatorResult, momentumResult] = await Promise.all([
     client.messages.create({
       model: MODEL_ID,
@@ -462,7 +475,11 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
         content: buildDebriefUserMessage(conversationText),
       },
     ],
-  }, { timeout: MODEL_TIMEOUT_MS.debrief, maxRetries: MODEL_MAX_RETRIES });
+  }, {
+    timeout: MODEL_TIMEOUT_MS.debrief,
+    maxRetries: MODEL_MAX_RETRIES,
+    signal: AbortSignal.timeout(MODEL_DEADLINE_MS),
+  });
 
   // A truncated debrief reads as "" and takes the parse-failure path
   const debrief = readModelText(debriefResult);
@@ -553,7 +570,11 @@ async function handleDrill(body: DrillRequest, ip: string) {
         content: "Grade this drill response. Return only the JSON object.",
       },
     ],
-  }, { timeout: MODEL_TIMEOUT_MS.drill, maxRetries: MODEL_MAX_RETRIES });
+  }, {
+    timeout: MODEL_TIMEOUT_MS.drill,
+    maxRetries: MODEL_MAX_RETRIES,
+    signal: AbortSignal.timeout(MODEL_DEADLINE_MS),
+  });
 
   // A truncated grade reads as "" and takes the parse-failure path
   const drill = readModelText(result);

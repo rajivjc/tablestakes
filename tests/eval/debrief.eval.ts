@@ -9,7 +9,7 @@
  *
  * The request is built exactly as app/api/negotiate/route.ts builds it: same prompt builder,
  * same server-side strategy/difficulty lookup, same transcript formatting, same model and
- * max_tokens (shared constants in lib/config.ts), same text extraction, parser and score clamp.
+ * max_tokens (shared constants in lib/server/model.ts), same text extraction, parser and score clamp.
  *
  * Env:
  *   EVAL_RUNS          runs per fixture (default 20)
@@ -30,7 +30,7 @@ import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
-import { MODEL_ID, MAX_TOKENS } from "@/lib/config";
+import { MODEL_ID, MAX_TOKENS } from "@/lib/server/model";
 import { readModelText } from "@/lib/server/modelText";
 import {
   formatDebriefTranscript,

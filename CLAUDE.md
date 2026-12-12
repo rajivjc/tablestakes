@@ -15,7 +15,7 @@ Multi-turn negotiation simulator + targeted drill trainer. The user negotiates a
 - ESLint 9.39.5 + eslint-config-next 15.5.29 (flat config in `eslint.config.mjs` via `FlatCompat`; ESLint CLI, not `next lint`)
 - Vitest 5.1.2 — tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
 - Playwright smoke scripts in `scripts/` (global Playwright, not a project dependency)
-- GitHub Actions CI (`.github/workflows/ci.yml`): on push and PR, Node 22, `npm ci`, lint, `tsc --noEmit`, `npm test`, the mock debrief eval, build
+- GitHub Actions CI (`.github/workflows/ci.yml`, actions pinned to commit SHAs): on every PR and on push to main, Node 22, `npm ci`, lint, `tsc --noEmit`, `npm test`, the mock debrief eval, build
 - Vercel deployment at tablestakes-sage.vercel.app
 - No accounts, no auth, no cookies, no database of games. Server-side state is only the daily rate-limit counters in Supabase (hashed IPs, ≤2 days) and anonymous daily event totals (`analytics.daily_events`, ≤13 months). localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game)
 
@@ -41,9 +41,9 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - `app/manifest.ts`, `app/icons/*/route.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`, `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/sitemap.ts` — PWA manifest and images
 - `app/about/page.tsx` — architecture, prompt design, safety and privacy explained
 - `app/privacy/page.tsx`, `app/terms/page.tsx` — legal pages; operator name, LinkedIn URL, contact email, governing law and minimum age live in `lib/legal.ts`
-- `lib/config.ts` — the one place for `TOTAL_TURNS` (6), the model id, every `max_tokens` ceiling, per-call model timeouts and retries; client-safe (client code imports only `TOTAL_TURNS`)
+- `lib/config.ts` — the one place for `TOTAL_TURNS` (6); client-safe, no model settings
 - `lib/prompts.ts` — all system prompts (negotiator, momentum, debrief, drill); imports `server-only`, used only by the API route and the eval
-- `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `debrief` (transcript and message shaping, shared with the eval), `modelText` (`readModelText`: first text block; `max_tokens`, context-window and refusal stops marked incomplete and never parsed). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
+- `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `model` (the one place for the model id, every `max_tokens` ceiling, per-call timeouts, retries and the 55s overall deadline; shared with the eval), `debrief` (transcript and message shaping, shared with the eval), `modelText` (`readModelText`: first text block; `max_tokens`, context-window and refusal stops marked incomplete and never parsed). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
 - `lib/strategies.ts`, `lib/difficulty.ts`, `lib/scenarios.ts`, `lib/curveballs.ts`, `lib/drillScenarios.ts` — client-safe ids, labels and display text (4 strategies, 3 tiers, 3 presets with stake and counterpart role, 6 curveballs, 16 drills)
 - `lib/security.ts` — injection detection, PII redaction, input validation
 - `lib/rateLimit.ts` — limits and the in-memory fallback: sessions IP 15/day + global 500/day; requests IP 100/day + global 3,500/day, counted only after validation; separate `/card` bucket: 60 renders/hour per IP

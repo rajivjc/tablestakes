@@ -312,7 +312,7 @@ describe("turn", () => {
 
     const negotiator = negotiatorArgs();
     expect(negotiator.model).toBe(MODEL);
-    expect(negotiator.max_tokens).toBe(100);
+    expect(negotiator.max_tokens).toBe(160);
     expect(negotiator).not.toHaveProperty("temperature");
     expect(negotiator.system).toContain(SCENARIOS[0].briefing);
     expect(negotiator.system).toContain(getServerStrategyById("hardball")!.promptFragment);
@@ -373,6 +373,17 @@ describe("turn", () => {
     const res = await POST(makeRequest(turnBody()));
     expect((await res.json()).message).toBe("Fine, $165K.");
   });
+
+  it.each(["I can do {a} better number, maybe.", "Fine. } Final offer: $160K."])(
+    "rejects finished prose that contains a brace (%s): it may be broken JSON",
+    async (prose) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockTurnReplies(prose, '{"score":40}');
+      const res = await POST(makeRequest(turnBody()));
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual(GENERIC_ERROR);
+    }
+  );
 
   it("falls back to the first 300 characters of raw negotiator text", async () => {
     const prose = "No deal. ".repeat(50);
@@ -452,7 +463,7 @@ describe("turn", () => {
       makeRequest(turnBody({ turnNumber: 3, difficulty: "hard", curveballId: curveball.id }))
     );
     expect(res.status).toBe(200);
-    expect(negotiatorArgs().max_tokens).toBe(150);
+    expect(negotiatorArgs().max_tokens).toBe(200);
     expect(negotiatorArgs().system).toContain("<curveball>");
     expect(negotiatorArgs().system).toContain(curveball.promptInstruction);
     expect(momentumArgs().max_tokens).toBe(50);
@@ -462,7 +473,7 @@ describe("turn", () => {
     mockTurnReplies('{"message":"No."}', '{"score":50}');
     const res = await POST(makeRequest(turnBody({ turnNumber: 3, curveballId: "free-money" })));
     expect(res.status).toBe(200);
-    expect(negotiatorArgs().max_tokens).toBe(100);
+    expect(negotiatorArgs().max_tokens).toBe(160);
     expect(negotiatorArgs().system).not.toContain("<curveball>");
   });
 
@@ -494,7 +505,7 @@ describe("turn", () => {
       mockCreate.mockClear();
       const res = await POST(makeRequest(turnBody({ turnNumber: 3, curveballInstruction })));
       expect(res.status).toBe(200);
-      expect(negotiatorArgs().max_tokens).toBe(100);
+      expect(negotiatorArgs().max_tokens).toBe(160);
       expect(negotiatorArgs().system).not.toContain("<curveball>");
       expect(negotiatorArgs().system).not.toContain(curveballInstruction);
     }
@@ -1194,33 +1205,57 @@ describe("request timeouts", () => {
     mockTurnReplies('{"message":"No."}', '{"score":50}');
     await POST(makeRequest(turnBody()));
     expect(callOptions()).toEqual([
-      { timeout: 12_000, maxRetries: 1 },
-      { timeout: 12_000, maxRetries: 1 },
+      { timeout: 12_000, maxRetries: 1, signal: expect.any(AbortSignal) },
+      { timeout: 12_000, maxRetries: 1, signal: expect.any(AbortSignal) },
     ]);
   });
 
   it("debrief: the call carries the debrief timeout and one retry", async () => {
     mockCreate.mockResolvedValue(text(JSON.stringify(DEBRIEF_JSON)));
     await POST(makeRequest(debriefBody()));
-    expect(callOptions()).toEqual([{ timeout: 25_000, maxRetries: 1 }]);
+    expect(callOptions()).toEqual([{ timeout: 25_000, maxRetries: 1, signal: expect.any(AbortSignal) }]);
   });
 
   it("drill: the call carries the drill timeout and one retry", async () => {
     mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
     await POST(makeRequest(drillBody()));
-    expect(callOptions()).toEqual([{ timeout: 12_000, maxRetries: 1 }]);
+    expect(callOptions()).toEqual([{ timeout: 12_000, maxRetries: 1, signal: expect.any(AbortSignal) }]);
   });
 
-  it("exports a maxDuration that covers the slowest handler's worst case", async () => {
-    const route = await import("@/app/api/negotiate/route");
-    const { MODEL_TIMEOUT_MS, MODEL_MAX_RETRIES } = await import("@/lib/config");
-    const { SHARED_LIMIT_TIMEOUT_MS } = await import("@/lib/server/sharedRateLimit");
-    const slowestCallMs = Math.max(...Object.values(MODEL_TIMEOUT_MS)) * (1 + MODEL_MAX_RETRIES);
-    // SDK backoff before the single retry is under a second; allow two.
-    const worstCaseS = (slowestCallMs + SHARED_LIMIT_TIMEOUT_MS + 2_000) / 1000;
-    expect(route.maxDuration).toBe(60);
-    expect(route.maxDuration).toBeGreaterThanOrEqual(worstCaseS);
+  it("turn: the overall deadline signal is not yet aborted when the call starts", async () => {
+    mockTurnReplies('{"message":"No."}', '{"score":50}');
+    await POST(makeRequest(turnBody()));
+    for (const opts of callOptions() as { signal: AbortSignal }[]) expect(opts.signal.aborted).toBe(false);
   });
+
+  it("exports a maxDuration that covers the overall model deadline and the rate-limit check", async () => {
+    const route = await import("@/app/api/negotiate/route");
+    const { MODEL_TIMEOUT_MS, MODEL_MAX_RETRIES, MODEL_DEADLINE_MS } = await import("@/lib/server/model");
+    const { SHARED_LIMIT_TIMEOUT_MS } = await import("@/lib/server/sharedRateLimit");
+    // The deadline leaves room for every handler's normal worst case (timeouts plus one retry)
+    const slowestCallMs = Math.max(...Object.values(MODEL_TIMEOUT_MS)) * (1 + MODEL_MAX_RETRIES);
+    expect(MODEL_DEADLINE_MS).toBeGreaterThan(slowestCallMs);
+    // and the route budget covers the deadline plus the shared rate-limit check before it.
+    expect(route.maxDuration).toBe(60);
+    expect(route.maxDuration * 1000).toBeGreaterThan(MODEL_DEADLINE_MS + SHARED_LIMIT_TIMEOUT_MS);
+  });
+
+  it.each([
+    ["turn", () => turnBody()],
+    ["debrief", () => debriefBody()],
+    ["drill", () => drillBody()],
+  ] as [string, () => Record<string, unknown>][])(
+    "%s: a call cut off by the deadline signal returns the generic JSON 500",
+    async (_type, body) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockCreate.mockImplementation(async () => {
+        throw Object.assign(new Error("Request was aborted."), { name: "APIUserAbortError" });
+      });
+      const res = await POST(makeRequest(body()));
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual(GENERIC_ERROR);
+    }
+  );
 });
 
 describe("SDK failures", () => {
@@ -1230,6 +1265,18 @@ describe("SDK failures", () => {
     ["debrief", () => debriefBody()],
     ["drill", () => drillBody()],
   ];
+
+  it.each(cases)("%s: a request timeout returns the generic JSON 500 and logs the error", async (_type, body) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { APIConnectionTimeoutError } = await vi.importActual<typeof import("@anthropic-ai/sdk")>("@anthropic-ai/sdk");
+    mockCreate.mockRejectedValue(new APIConnectionTimeoutError());
+    const res = await POST(makeRequest(body()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(GENERIC_ERROR);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(consoleError.mock.calls[0][0]).toBe("API error:");
+    expect(consoleError.mock.calls[0][1]).toBeInstanceOf(APIConnectionTimeoutError);
+  });
 
   it.each(cases)("%s: returns the generic JSON 500 and logs the error", async (_type, body) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});

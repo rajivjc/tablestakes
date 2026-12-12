@@ -1,7 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAX_TOKENS, MODEL_ID, MODEL_MAX_RETRIES, MODEL_TIMEOUT_MS, TOTAL_TURNS } from "@/lib/config";
+import { TOTAL_TURNS } from "@/lib/config";
+import {
+  MAX_TOKENS,
+  MODEL_DEADLINE_MS,
+  MODEL_ID,
+  MODEL_MAX_RETRIES,
+  MODEL_TIMEOUT_MS,
+} from "@/lib/server/model";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -21,18 +28,42 @@ function sourceFiles(): string[] {
 
 const rel = (file: string) => path.relative(ROOT, file).split(path.sep).join("/");
 
-describe("lib/config", () => {
-  it("keeps the production values", () => {
+/** An import (static or dynamic) of the module at `target`, e.g. "lib/prompts", by alias or any relative path. */
+function importsModule(src: string, target: string): boolean {
+  const name = target.split("/").pop();
+  const re = new RegExp(`(?:from|import)\\s*\\(?\\s*["']([^"']*\\/${name})["']`, "g");
+  for (const m of src.matchAll(re)) {
+    const spec = m[1];
+    if (spec === `@/${target}` || spec.startsWith(".")) return true;
+  }
+  return false;
+}
+
+describe("lib/config and lib/server/model", () => {
+  it("keep the production values", () => {
     expect(TOTAL_TURNS).toBe(6);
     expect(MODEL_ID).toBe("claude-haiku-4-5-20251001");
-    expect(MAX_TOKENS).toEqual({ negotiator: 100, negotiatorCurveball: 150, momentum: 50, debrief: 1000, drill: 300 });
+    expect(MAX_TOKENS).toEqual({ negotiator: 160, negotiatorCurveball: 200, momentum: 50, debrief: 1000, drill: 300 });
     expect(MODEL_TIMEOUT_MS).toEqual({ turn: 12_000, debrief: 25_000, drill: 12_000 });
     expect(MODEL_MAX_RETRIES).toBe(1);
+    expect(MODEL_DEADLINE_MS).toBe(55_000);
   });
 
-  it("is the only source file that names the model id", () => {
+  it("lib/server/model is the only source file that names the model id", () => {
     const hits = sourceFiles().filter((f) => fs.readFileSync(f, "utf8").includes(MODEL_ID)).map(rel);
-    expect(hits).toEqual(["lib/config.ts"]);
+    expect(hits).toEqual(["lib/server/model.ts"]);
+  });
+
+  it("lib/server/model is imported only by the API route and server modules", () => {
+    const importers = sourceFiles()
+      .filter((f) => importsModule(fs.readFileSync(f, "utf8"), "lib/server/model"))
+      .map(rel);
+    expect(importers).toContain("app/api/negotiate/route.ts");
+    for (const file of importers) expect(file, file).toMatch(/^(app\/api\/|lib\/server\/)/);
+  });
+
+  it("lib/server/model imports server-only", () => {
+    expect(fs.readFileSync(path.join(ROOT, "lib/server/model.ts"), "utf8")).toMatch(/^import "server-only";$/m);
   });
 
   it("is the only source file that defines a turn count", () => {
@@ -42,9 +73,9 @@ describe("lib/config", () => {
     expect(hits).toEqual(["lib/config.ts"]);
   });
 
-  it("holds no prompt material and no server-only import, so client code may import it", () => {
+  it("lib/config holds no prompt material, no model settings and no server-only import", () => {
     const src = fs.readFileSync(path.join(ROOT, "lib/config.ts"), "utf8");
-    expect(src).not.toMatch(/server-only|lib\/server|lib\/prompts/);
+    expect(src).not.toMatch(/server-only|lib\/server|lib\/prompts|MODEL_|MAX_TOKENS/);
   });
 });
 
@@ -55,7 +86,7 @@ describe("lib/prompts is server-only", () => {
 
   it("is imported only by the API route and server modules", () => {
     const importers = sourceFiles()
-      .filter((f) => /from\s+["'](@\/lib\/prompts|\.{1,2}\/(?:lib\/)?prompts)["']/.test(fs.readFileSync(f, "utf8")))
+      .filter((f) => importsModule(fs.readFileSync(f, "utf8"), "lib/prompts"))
       .map(rel);
     expect(importers.length).toBeGreaterThan(0);
     for (const file of importers) expect(file, file).toMatch(/^(app\/api\/|lib\/server\/)/);
@@ -68,6 +99,28 @@ describe("lib/prompts is server-only", () => {
       expect(src, rel(file)).not.toMatch(/lib\/prompts|lib\/server\//);
     }
   });
+});
+
+describe("import detection", () => {
+  it.each([
+    'import { x } from "@/lib/prompts";',
+    'import { x } from "./prompts";',
+    'import { x } from "../prompts";',
+    'import { x } from "../lib/prompts";',
+    'import { x } from "../../lib/prompts";',
+    'import { x } from "../../../lib/prompts";',
+    "import { x } from '../../lib/prompts';",
+    'const m = await import("../../lib/prompts");',
+  ])("finds %s", (src) => {
+    expect(importsModule(src, "lib/prompts")).toBe(true);
+  });
+
+  it.each(['import { x } from "@/lib/server/prompts-ish";', 'import { x } from "some-pkg/prompts";'])(
+    "ignores %s",
+    (src) => {
+      expect(importsModule(src, "lib/prompts")).toBe(false);
+    }
+  );
 });
 
 describe("request payloads", () => {

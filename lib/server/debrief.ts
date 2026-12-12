@@ -1,7 +1,7 @@
 /**
  * Server-only: debrief message shaping, shared by the route and the offline eval harness
  * (tests/eval) so both send exactly the same request. The model id and token ceiling live in
- * lib/config.ts. Never import from client components.
+ * lib/server/model.ts. Never import from client components.
  */
 // Build error if a client component imports this module (Next aliases "server-only" itself).
 import "server-only";

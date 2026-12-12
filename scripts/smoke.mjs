@@ -275,6 +275,7 @@ assert(await page.evaluate(() => localStorage.length) === 0, 'first run: localSt
   const first = await page.evaluate(() => { const el = document.querySelector('[data-testid="setup-screen"]');
     return { cls: el.classList.contains('screen-enter'), anims: el.getAnimations().length, opacity: getComputedStyle(el).opacity }; });
   assert(!first.cls && first.anims === 0 && first.opacity === '1', `C8. setup's first render has no fadeUp ${JSON.stringify(first)}`);
+  assert(await page.getByTestId('return-strip').count() === 0, 'W2b. empty storage: no return strip on setup');
 }
 await check('first run setup'); await shot('00-first-run');
 {
@@ -1044,6 +1045,104 @@ rec('── 11. Share result (SHARE-1) ──');
   assert(plats.join(',') === 'download,native,native', `S6. share_clicked platforms: download for the fallback, native for the share sheet (${plats.join(',')})`);
   page.off('console', onConsole); page.off('request', onRequest);
   await reset();
+}
+
+// ── WIRE-1 ──
+rec('── 12. Wiring: Delivery card, return strip, drills CTA, New game keeps choices, fresh badge (WIRE-1) ──');
+{
+  // W4: Hard + Evasive + Vendor + Plan first survive New game
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.getByRole('button', { name: /Vendor Pricing/ }).click();
+  await openStyles(); await page.getByRole('button', { name: 'Evasive' }).click();
+  await page.getByRole('button', { name: 'Hard', exact: true }).click();
+  await setPlanFirst(true);
+  turnIdx = 0;
+  await startBtn().click(); await page.waitForTimeout(600);
+  await page.getByRole('button', { name: 'Start Negotiation', exact: true }).click(); await page.waitForTimeout(700);
+  await page.locator('textarea').last().fill('Maybe we could just look at a bit lower? I think 20% sort of works.');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(1000);
+  await page.getByRole('button', { name: 'New game' }).click(); await page.waitForTimeout(250);
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Leave' }).click(); await page.waitForTimeout(500);
+  const kept = await page.evaluate(() => {
+    const btn = re => [...document.querySelectorAll('button')].find(b => re.test(b.textContent));
+    return {
+      vendor: btn(/^Vendor Pricing/).getAttribute('aria-pressed'),
+      evasive: btn(/^Evasive/) ? btn(/^Evasive/).className.includes('border-accent') : false,
+      hard: getComputedStyle([...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Hard')).color,
+      planFirst: document.querySelector('[role="switch"]').getAttribute('aria-checked'),
+    };
+  });
+  assert(kept.vendor === 'true' && kept.evasive && kept.hard === 'rgb(10, 10, 12)' && kept.planFirst === 'true',
+    `W4. New game keeps Vendor, Evasive, Hard and Plan first ${JSON.stringify(kept)}`);
+  await setPlanFirst(false);
+  await page.getByRole('button', { name: 'Medium', exact: true }).click();
+}
+{
+  // W1: Delivery card from the user's own (hedging) messages
+  turnIdx = 0;
+  await page.getByRole('button', { name: /Salary Negotiation/ }).click();
+  await startBtn().click(); await page.waitForTimeout(700);
+  const hedgy = ['Maybe we could just talk about my pay?', 'I think I sort of deserve a bit more.', 'Perhaps 10% would maybe work?',
+    'I guess I could just accept 8%.', 'Hopefully you can just meet me halfway.', 'I think maybe 9% is kind of fair.'];
+  for (const m of hedgy) { await page.locator('textarea').last().fill(m); await page.keyboard.press('Enter'); await page.waitForTimeout(950); }
+  await page.waitForSelector('[data-testid="delivery"] [data-testid="tone-card"]', { timeout: 8000 });
+  await page.waitForTimeout(2500);
+  const tone = await page.evaluate(() => {
+    const d = document.querySelector('[data-testid="delivery"]');
+    const prev = d.previousElementSibling, next = d.nextElementSibling;
+    return { heading: d.querySelector('h2').textContent, confidence: d.querySelector('[data-testid="tone-confidence"] .font-display').textContent,
+      cells: d.querySelectorAll('ol li').length, cut: [...d.querySelectorAll('[data-testid="tone-cut"] span.font-mono')].map(x => x.textContent),
+      afterTurns: !!(prev && prev.querySelector('[data-testid="turn-row-1"]')), beforeFlags: !!(next && /Language Analysis/.test(next.textContent)) };
+  });
+  const hedgeWords = ['maybe', 'just', 'i think', 'sort of', 'a bit', 'perhaps', 'i guess', 'hopefully', 'kind of'];
+  assert(tone.heading === 'Delivery' && /^\d+$/.test(tone.confidence) && tone.cells === 6 && tone.cut.length > 0 && tone.cut.every(c => hedgeWords.includes(c.replace(/[\u2018\u2019]/g, ''))) && tone.afterTurns && tone.beforeFlags,
+    `W1. Delivery card after turn by turn, before language flags: confidence, 6 cells, hedge words as Cut chips ${JSON.stringify(tone)}`);
+  await check('debrief with Delivery card'); await shot('12a-delivery');
+  await reset();
+}
+{
+  // W2: seeded RETURN-1 "missed" walking-away case → strip with "Last time" and the reason button
+  await page.evaluate(() => {
+    const s = (id, day, score, missed) => ({ id, timestamp: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`,
+      scenario: { title: 'Salary Negotiation', description: 'Seeded.', isCustom: false }, strategy: { id: 'hardball', name: 'Hardball' }, difficulty: 'hard',
+      score, momentum: [50, 55, 60, 58, 62, 64], turns: [], debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: [missed], languageFlags: [], keyTakeaway: 'x' } });
+    localStorage.setItem('tablestakes_sessions', JSON.stringify([s('m2', 8, 78, 'Never named a BATNA'), s('m1', 5, 52, 'Did not mention the competing offer')]));
+    localStorage.setItem('tablestakes-drills', '[]');
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  const strip = page.getByTestId('return-strip');
+  const stripText = (await strip.textContent().catch(() => '')) || '';
+  const fold = await page.evaluate(() => {
+    const bar = document.querySelector('[role="switch"]').closest('.sticky').getBoundingClientRect();
+    const first = [...document.querySelectorAll('button')].find(b => /Salary Negotiation/.test(b.textContent)).getBoundingClientRect();
+    return { barTop: Math.round(bar.top), firstPresetBottom: Math.round(first.bottom) };
+  });
+  await check('setup with return strip'); await shot('12b-return-strip');
+  await strip.getByRole('button').click(); await page.waitForTimeout(700);
+  const drillHeading = await page.locator('h2').first().textContent();
+  assert(/Last time: 78 vs Hardball\./.test(stripText) && fold.firstPresetBottom <= fold.barTop && /walking away/i.test(drillHeading),
+    `W2. strip "${stripText.trim()}" with the reason button opening a walking-away drill (${drillHeading}); first preset above the sticky bar ${JSON.stringify(fold)}`);
+  await reset();
+}
+{
+  // W3: empty Drills tab → "Try a one-move drill" opens the picker
+  await page.locator('header').getByRole('button', { name: /History/ }).click(); await page.waitForTimeout(600);
+  await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(400);
+  await page.getByRole('button', { name: 'Try a one-move drill' }).click(); await page.waitForTimeout(600);
+  const picker = await page.getByRole('button', { name: /Anchoring/ }).first().isVisible().catch(() => false);
+  assert(picker, 'W3. empty Drills tab: "Try a one-move drill" opens the drill picker');
+  await reset();
+}
+{
+  // W5: clear history in History, go back: the setup badge updates without a reload
+  const badgeBefore = (await page.locator('header').getByRole('button', { name: /History/ }).textContent()).trim();
+  await page.locator('header').getByRole('button', { name: /History/ }).click(); await page.waitForTimeout(600);
+  await page.getByRole('button', { name: 'Clear History', exact: true }).click(); await page.waitForTimeout(200);
+  await page.getByRole('button', { name: 'Delete All', exact: true }).click(); await page.waitForTimeout(300);
+  await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(500);
+  const badgeAfter = (await page.locator('header').getByRole('button', { name: /History/ }).textContent()).trim();
+  const stripAfter = await page.getByTestId('return-strip').count();
+  assert(badgeBefore === 'History2' && badgeAfter === 'History' && stripAfter === 0, `W5. badge "${badgeBefore}" → "${badgeAfter}" after Clear History, strip gone, no reload`);
 }
 
 // ── F8: a resumed game's next turn passes the real route's validation ──

@@ -208,7 +208,7 @@ Listed, not fixed, because each would change app behaviour, UI, or prompts — o
 16. **Global daily ceilings are shared by everyone.** A hard daily cap bounds API spend by design; the trade-off is that heavy valid traffic makes the service report "at capacity" for all users until the window resets.
 17. **No build-time guard on `lib/server/*`.** Client code does not import these modules (a unit test checks `app/page.tsx` and `components/`), but nothing in the build would fail if a future client import were added. Adding the `server-only` package would make that a build error.
 18. **Model replies that fail input validation are not shown.** Because each reply is sent back as an assistant turn on later requests, a reply that is empty or trips the injection filter is replaced by the generic error and the user retries the turn. This should be rare; worth watching in production logs ("opponent reply failed validation").
-19. **Smoke stub's language flags use the wrong field.** `scripts/smoke.mjs` sends `languageFlags` items with `phrase`/`note`, but the client renders `detail` (and the server parser keeps only items with a string `detail`). The stubbed debrief therefore shows two empty language-flag cards. Test-data only; the app is unaffected.
+19. ~~**Smoke stub's language flags use the wrong field.**~~ **Resolved** (`ui-setup-1`): the stub and seeded sessions now use the real `{type, label, detail, turnNumber}` shape and the flag cards render text. `scripts/smoke.mjs` sends `languageFlags` items with `phrase`/`note`, but the client renders `detail` (and the server parser keeps only items with a string `detail`). The stubbed debrief therefore shows two empty language-flag cards. Test-data only; the app is unaffected.
 
 ---
 

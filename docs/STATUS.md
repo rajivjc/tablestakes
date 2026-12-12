@@ -1,6 +1,6 @@
 # TableStakes — Project Status
 
-Last updated: 2026-12-12 (add-unit-tests session: Vitest suite, no application source changed)
+Last updated: 2026-12-12 (security-hardening session: request validation, rate limits, server-only prompt data)
 
 This file is the current-state record for the project. **Every session should end by updating it.**
 
@@ -30,17 +30,17 @@ This file is the current-state record for the project. **Every session should en
 - **Curveballs**: on Hard, one of 6 sudden-new-information events is injected on turn 3 or 4, badged in the transcript and named in the debrief. `max_tokens` is raised to 150 on curveball turns to avoid truncation.
 - 375px mobile layout pass.
 
-### Security hardening (applied from commit 1 onward)
+### Security hardening (applied from commit 1 onward; hardened again in session #8)
 - Origin validation on `/api/negotiate` (skipped in development).
-- Regex injection detection on all user-supplied text (`lib/security.ts`).
-- User input wrapped in XML tags before it reaches a prompt.
-- Rate limiting: 15 sessions/day per IP + 500/day global (`lib/rateLimit.ts`).
-- 50KB request size limit.
-- PII redaction on AI output.
-- Error sanitisation — the client gets a generic message, never a stack trace. (A failed Claude call bypasses the route's own message and gets Next's default 500 instead; see §5 item 10.)
+- Regex injection detection on all user-supplied text (`lib/security.ts`), with patterns narrowed in session #8 so ordinary negotiation phrasing is not rejected.
+- User input wrapped in XML tags before it reaches a prompt, including the drill answer (`<user_response>`).
+- Rate limiting (`lib/rateLimit.ts`): 15 sessions/day per IP, 500 sessions/day global, 100 requests/day per IP, and a global ceiling of 3,500 requests/day. Counters move only for requests that pass validation, in all three handlers.
+- 50KB request size limit, enforced on the bytes actually read (not just the declared length); malformed JSON gets a 400.
+- Hardened request validation: the turn number, every message in a turn or debrief conversation (shape, role order, content), and prep plan fields are all checked server-side.
+- PII redaction on all AI text returned to the client (negotiator reply, debrief, drill grade), limited to formatted SSN/phone shapes so plain money amounts are untouched.
+- Error sanitisation — every failure, including a failed Claude call, returns the route's generic JSON message; never a stack trace.
 - CSP and related security headers in `next.config.ts`.
-- Strategy, difficulty, drill scenario, and curveball text all resolved **server-side** by id on turn and drill requests. The debrief still takes `strategyLabel` and `strategyDescription` from the client (see §5 item 12).
-- Conversation-history length and role-alternation validated on every turn (but `turnNumber` itself is not type-checked, and only the latest user message is injection-checked; see §5 items 11–12).
+- Strategy, difficulty, drill scenario, curveball, and debrief strategy text are all resolved **server-side** by id. Prompt material (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria) lives in `lib/server/*` and is not shipped in the client bundle; client modules hold only ids, labels and display text.
 
 ### Not built yet
 Phase 3 and Phase 4 (below). No database, no auth, no cookies. Unit and API-contract tests exist (§4 Tests); UI components are untested.
@@ -118,11 +118,11 @@ One build-time notice, unchanged from before: `Using edge runtime on a page curr
 ### Tests
 Runner: **Vitest 5.1.2** (`npm test` → `vitest run`), config in `vitest.config.ts` (Node environment, `@/` alias). Deterministic: no network, no API key, `@anthropic-ai/sdk` replaced with `vi.mock`, a hand-written `localStorage` stub, fake timers for rate-limit windows. `npm run lint` now passes `--dir tests --file vitest.config.ts` so the tests are linted too.
 
-**7 test files, 251 tests, all passing.**
+**7 test files, 356 tests, all passing** (251 at the end of session #7; session #8 added 105 and rewrote the characterization tests listed below).
 
 | File | Tests | Covers |
 |---|---|---|
-| `tests/parseResponse.test.ts` | 32 | clean / fenced / prose-wrapped / malformed JSON; drill and debrief fallbacks, `languageFlags` filtering, `planAdherence` clamp and omission |
+| `tests/parseResponse.test.ts` | 36 | clean / fenced / prose-wrapped / malformed JSON; drill and debrief fallbacks, `languageFlags` filtering, `planAdherence` clamp and omission |
 | `tests/security.test.ts` | 52 | every injection pattern; ordinary negotiation text passes; 2000-char limit; PII redaction (email, SSN, card, phone) |
 | `tests/rateLimit.test.ts` | 14 | 15 sessions/IP/day, 500 sessions/day global, 100 requests/IP/day, 24h reset |
 | `tests/patterns.test.ts` | 26 | the <3-session guard, each of the 8 checks firing and not firing, ordering and the cap of 3 |

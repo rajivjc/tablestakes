@@ -60,7 +60,7 @@ let turnIdx = 0, usePrepDebrief = false;
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
   if (b.type === 'turn') {
-    apiCalls.push(`turn ${b.turnNumber}/${b.totalTurns} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballInstruction ? 'YES' : '-'}`);
+    apiCalls.push(`turn ${b.turnNumber}/${b.totalTurns} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballId || '-'}`);
     const i = Math.min(turnIdx++, turnReplies.length - 1);
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: 40 + b.turnNumber * 6 }) });
   }

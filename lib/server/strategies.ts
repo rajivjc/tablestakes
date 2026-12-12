@@ -1,6 +1,8 @@
 /**
  * Server-only: strategy prompt fragments. Never import from client components.
  */
+// Build error if a client component imports this module (Next aliases "server-only" itself).
+import "server-only";
 import { getStrategyById, type Strategy } from "@/lib/strategies";
 
 export interface ServerStrategy extends Strategy {

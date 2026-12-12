@@ -1,6 +1,8 @@
 /**
  * Server-only: drill grading criteria. Never import from client components.
  */
+// Build error if a client component imports this module (Next aliases "server-only" itself).
+import "server-only";
 import { DRILL_SCENARIOS, type DrillScenario } from "@/lib/drillScenarios";
 
 export interface ServerDrillScenario extends DrillScenario {

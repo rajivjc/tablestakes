@@ -1,0 +1,184 @@
+# TableStakes — Project Status
+
+Last updated: 2026-12-12 (refresh session, maintenance only)
+
+This file is the current-state record for the project. **Every session should end by updating it.**
+
+---
+
+## 1. Current state
+
+### Core game (sessions #1–#8, Apr 2026)
+- Next.js App Router SPA, single page, state-driven screens.
+- Setup screen: 3 preset scenarios + free-text custom scenario, 4 opponent strategies (or Random), difficulty picker.
+- 6-turn negotiation loop against an AI opponent playing a hidden strategy.
+- Per turn, 2 parallel Claude calls: negotiator (in character) + momentum evaluator (0–100, independent).
+- Debrief after turn 6: 1 Claude call returning score 0–100, 6 turn annotations, key takeaway, tactics used, missed opportunities, language flags.
+- Share row (LinkedIn / X / Copy) and a `Download` button that rasterises the debrief to PNG via html2canvas.
+- OG + Twitter images generated at the edge (`app/opengraph-image.tsx`, `app/twitter-image.tsx`).
+
+### Phase 1 — history & insight (session #9)
+- localStorage session history (`tablestakes_sessions`, cap 50).
+- History dashboard: score trend chart, stats row (sessions / avg / best), past-session cards that expand to the full turn-by-turn record, Clear History.
+- Pattern detection (`lib/patterns.ts`): 8 checks, needs ≥3 stored sessions and ≥3 sessions within a strategy/difficulty group before anything is surfaced.
+- Richer debrief payload (tactics, missed opportunities, language flags).
+
+### Phase 2 — drills, difficulty, prep, curveballs (sessions #10–#16)
+- **Quick Drills**: 1-turn focused exercises, 4 types (anchoring, countering, walking away, reframing) × 4 scenarios each = 16. One Claude call per drill returns score, verdict, what worked, what to improve. Results stored separately (`tablestakes-drills`, cap 100) and shown on a second History tab.
+- **Difficulty tiers**: Easy / Medium / Hard, applied as prompt modifiers independent of strategy.
+- **Prep mode**: optional pre-negotiation plan (BATNA, walk-away point, opening strategy). When filled in, the debrief adds a `planAdherence` block grading how well the user followed their own plan.
+- **Curveballs**: on Hard, one of 6 sudden-new-information events is injected on turn 3 or 4, badged in the transcript and named in the debrief. `max_tokens` is raised to 150 on curveball turns to avoid truncation.
+- 375px mobile layout pass.
+
+### Security hardening (applied from commit 1 onward)
+- Origin validation on `/api/negotiate` (skipped in development).
+- Regex injection detection on all user-supplied text (`lib/security.ts`).
+- User input wrapped in XML tags before it reaches a prompt.
+- Rate limiting: 15 sessions/day per IP + 500/day global (`lib/rateLimit.ts`).
+- 50KB request size limit.
+- PII redaction on AI output.
+- Error sanitisation — the client gets a generic message, never a stack trace.
+- CSP and related security headers in `next.config.ts`.
+- Strategy, difficulty, drill scenario, and curveball text all resolved **server-side** by id; the client never supplies prompt content.
+- Conversation-history length and role-alternation validated on every turn.
+
+### Not built yet
+Phase 3 and Phase 4 (below). No database, no auth, no cookies, no tests.
+
+---
+
+## 2. Roadmap still to do
+
+### Phase 3 — Coaching intelligence
+- Tone and confidence scoring.
+- Side-by-side session comparison.
+- Skill radar chart.
+- Personalised drill recommendations derived from weak spots.
+
+### Phase 4 — Polish
+- PWA with offline support.
+- Accessibility audit.
+- Lighthouse 90+.
+- `/about` page explaining the architecture and prompt design.
+
+---
+
+## 3. Dependency versions, before → after
+
+Refresh session, 2026-12-12. All updates stayed inside the current major version.
+
+| Package | Before | After | Note |
+|---|---|---|---|
+| `next` | `^15.5.14` (15.5.14) | `^15.5.29` (15.5.29) | latest 15.x; **not** moved to 16 |
+| `react` | 19.0.0 | 19.3.1 | |
+| `react-dom` | 19.0.0 | 19.3.1 | |
+| `@anthropic-ai/sdk` | 0.39.0 | 0.137.0 | latest 0.x — see §6 for why not 1.x |
+| `html2canvas` | 1.4.1 | 1.4.1 | already latest |
+| `@types/node` | 22.13.14 | 22.20.8 | |
+| `@types/react` | 19.0.12 | 19.3.3 | |
+| `@types/react-dom` | 19.0.4 | 19.3.0 | |
+| `postcss` | 8.5.3 | 8.5.35 | |
+| `tailwindcss` | 3.4.17 | 3.4.19 | kept on 3.x |
+| `typescript` | 5.8.2 | 5.9.3 | kept on 5.x (7.x exists) |
+| `eslint` | — | 9.39.5 | **new** — lint was broken before, see §4 |
+| `eslint-config-next` | — | 15.5.29 | **new** |
+
+Two `overrides` were added to `package.json` to clear high-severity advisories in transitive dependencies:
+
+| Override | Effect |
+|---|---|
+| `"postcss": "$postcss"` | Next pins `postcss` 8.4.31 in its own `node_modules`; this forces it to the root 8.5.35. |
+| `"sharp": "^0.35.6"` | Next declares `^0.34.3 \|\| ^0.35.5`; npm had resolved 0.34.5. 0.35.6 is inside Next's own range. |
+
+Also updated via lockfile only (no `package.json` change): `postcss-selector-parser` 6.1.2 → 6.1.6.
+
+No application source file was changed in this session. The only non-dependency edits are the new `.eslintrc.json`, `docs/STATUS.md`, and `CLAUDE.md`.
+
+---
+
+## 4. Results — build, lint, audit, smoke test
+
+### Build
+`npm run build` — **passes, 0 errors**, both before and after the updates.
+
+Two ESLint *warnings* surface during the build (left alone deliberately — fixing either would change behaviour):
+- `app/page.tsx:67` — `momentumHistory` is assigned but never read directly (it is read through the `setMomentumHistory` updater callback in `requestDebrief`).
+- `app/page.tsx:318` — `useCallback` on `sendTurn` is missing `difficulty` and `requestDebrief` in its dependency array.
+
+One build-time notice, unchanged from before: `Using edge runtime on a page currently disables static generation for that page` (the OG/Twitter image routes).
+
+### Lint
+**Before:** `npm run lint` did **not** work. `package.json` had a `lint` script (`next lint`) but neither `eslint` nor `eslint-config-next` was installed, so the command dropped into `next lint`'s interactive "How would you like to configure ESLint?" prompt and hung. In CI or a non-TTY it would never complete.
+
+**After:** `eslint@9.39.5` + `eslint-config-next@15.5.29` installed and `.eslintrc.json` added (`next/core-web-vitals` + `next/typescript`). `npm run lint` now runs non-interactively and exits 0 with **0 errors, 2 warnings** (the two listed above).
+
+### npm audit
+
+**Before:** 7 vulnerabilities — 1 critical, 5 high, 1 moderate.
+
+| Package | Severity | Resolution |
+|---|---|---|
+| `next` | critical | fixed by 15.5.14 → 15.5.29 |
+| `form-data` | high | gone with the SDK update |
+| `nanoid` | high | gone with the Next update |
+| `postcss` | high | fixed by the root update + the nested override |
+| `sharp` | high | fixed by the `^0.35.6` override |
+| `source-map-js` | high | gone with the dependency refresh |
+| `postcss-selector-parser` | moderate | 6.1.2 → 6.1.6 via lockfile |
+
+**After:** `npm audit` reports **0 vulnerabilities**.
+
+### Smoke test
+
+**No `ANTHROPIC_API_KEY` was available in this environment**, so no real Claude call was made. The `/api/negotiate` route was driven two ways instead:
+
+1. **Live, against the real route** (dev server, no key): request validation was exercised end to end. Invalid `scenarioId` → 400 `{"error":"Invalid scenario"}`. Invalid `strategyId` → 400 `{"error":"Invalid strategy"}`. A fully valid turn request reached `client.messages.create` under SDK 0.137.0 and failed only on `Could not resolve authentication method` — confirming the upgraded SDK loads, constructs, and dispatches correctly. The client received a generic 500 with no stack trace, as designed.
+2. **Full UI walkthrough** with `/api/negotiate` stubbed at the network layer by Playwright, 375 × 812 viewport, so every screen and transition was rendered with realistic payloads.
+
+| Checked | Result |
+|---|---|
+| Setup screen | passes — presets, custom textarea, strategy list, difficulty, history badge |
+| History → Negotiations tab | passes — score trend chart, stats row, session cards, card expansion |
+| History → Drills tab | passes — drill rows render |
+| 6-turn negotiation (Medium) | passes — all 6 turns posted with correct `turnNumber`/history length (1,3,5,7,9,11) |
+| Debrief | passes — score dial, 6 turn annotations, key takeaway, tactics, missed opportunities, language flags |
+| Download button | passes — fires a download named `tablestakes-result.png` |
+| Session persisted to history | passes |
+| Prep mode | passes — 3 inputs, `prepPlan` forwarded to the debrief call, `planAdherence` block rendered |
+| Hard game with curveball | passes — curveball injected on turn 4, badge rendered in transcript, `curveballLabel` forwarded to the debrief |
+| Quick Drill | passes — picker, prompt, submission, graded result, saved to drill history |
+| Console errors | 0 across the whole walkthrough |
+| **375px horizontal overflow** | **none on any screen** — `scrollWidth === clientWidth === 375` on all 14 states checked, and no element rendered outside the viewport |
+
+Not exercised: pattern insights (needs ≥3 sessions within one strategy/difficulty group), rate limiting (requires a deployed IP context), and the quality of any real model output.
+
+---
+
+## 5. Open issues found but not fixed
+
+Listed, not fixed, because each would change app behaviour, UI, or prompts — out of scope for a maintenance session.
+
+1. **`next lint` is deprecated and is removed in Next.js 16.** It prints a deprecation notice on every run. Migrating means `npx @next/codemod@canary next-lint-to-eslint-cli .` and switching the script to the ESLint CLI with a flat config. Needs doing before any Next 16 move.
+2. **Next.js 16 is a hard blocker for some advisories.** Several `next` advisories list a fixed version of 16.3.0+; 15.5.29 is the end of the line for 15.x on those. `npm audit` is currently clean, but a future advisory may only be fixable by moving to 16.
+3. **`@anthropic-ai/sdk` is held at 0.137.0, not 1.x.** SDK 1.0.0's breaking change is that it sends `anthropic-version: 2026-10-21`, under which a Messages request carrying `temperature` returns a 400. `app/api/negotiate/route.ts` sends `temperature: 0.3` on the drill-grading call. Removing it would change how drills are graded, so the upgrade was deliberately not taken. Moving to 1.x is a Phase 3+ decision that needs a conscious call on drill grading determinism.
+4. **Emojis in the drill picker.** `lib/drillScenarios.ts` lines 19–22 set `icon: "🎯" / "🛡️" / "🚪" / "🔄"`, rendered by `components/DrillPicker.tsx:40`. CLAUDE.md's Design DNA says "Deadpan copy, no emojis". Either the code or the design rule should change.
+5. **`resetGame` resets difficulty but not scenario or strategy.** `app/page.tsx:422` sets `difficulty` back to `"medium"` while leaving `scenario`, `selectedPreset`, and `strategyChoice` as they were. After "New game" the user keeps their old scenario and opponent but silently loses their difficulty choice. Inconsistent either way; pick one.
+6. **`sendTurn`'s `useCallback` dependency array is incomplete** (`app/page.tsx:318`, missing `difficulty` and `requestDebrief`). It happens to work because `difficulty` cannot change mid-negotiation, but it is a stale-closure trap for anyone adding mid-game settings later.
+7. **`momentumHistory` is flagged unused** (`app/page.tsx:67`). It is genuinely used, but only inside a `setMomentumHistory` updater; the read path is obscure enough that the linter cannot see it and nor can a reader.
+8. **No tests at all.** No unit tests over `lib/parseResponse.ts`, `lib/security.ts`, `lib/patterns.ts`, or `lib/rateLimit.ts` — the four files where a silent regression would be hardest to notice. Nothing guards the API route contract either.
+9. **Dev-only Next warning:** `Cross origin request detected from 127.0.0.1 to /_next/* resource` — Next 16 will require `allowedDevOrigins` in `next.config.ts`. Affects local development only.
+
+---
+
+## 6. Session log
+
+Reconstructed from git history; one line per session.
+
+| # | Date | Commits | What happened |
+|---|---|---|---|
+| 1 | 2026-04-06 | `f139755`…`5c313fc` (#1–#8) | Project extracted and set up on Next.js; Next 15.2.4 → 15.5.14 for CVE-2025-66478; API hardened (server-side strategy resolution, per-IP limits, history validation); security and UI bug fixes; URLs moved to tablestakes-sage.vercel.app and prompts tightened; a second security pass; debrief download button and OG image; OG metadata lengths tuned. |
+| 2 | 2026-04-06 | `b0a87c6` (#9) | Phase 1: session history, visual dashboard, pattern detection, richer debrief. |
+| 3 | 2026-04-07 | `f0ee4bd`, `ae04778` (#10–#11) | Drill Mode — 1-turn targeted exercises; then the drill audit fixes (server-side scenario lookup, clean reset, defensive guard). |
+| 4 | 2026-04-07 | `aee92dd`, `8d7246a` (#12–#13) | Easy/Medium/Hard difficulty tiers; pre-negotiation prep mode plus difficulty audit fixes. |
+| 5 | 2026-04-07 | `e9c2cf8`, `260192b`, `1064ef2` (#14–#16) | Curveball injection on Hard; `max_tokens` bumped to 150 on curveball turns; mobile overflow and layout fixes for 375px. |
+| 6 | 2026-12-12 | this branch (`refresh-dec-2026`) | Maintenance refresh, no behaviour change. Dependencies updated inside their current majors, npm audit taken from 7 vulnerabilities (1 critical) to 0, ESLint installed and `npm run lint` made to work for the first time, full 375px smoke test run with the API stubbed, and this file created. |

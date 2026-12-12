@@ -1,12 +1,18 @@
 # TableStakes — Claude Code Project Context
 
+> **Read `docs/STATUS.md` first** for current state, roadmap, open issues, and the session log.
+> **Every session must end by updating `docs/STATUS.md`.**
+
 ## What is this
 Multi-turn negotiation simulator + targeted drill trainer. User practices negotiations against an AI opponent playing a hidden (or chosen) strategy. 6 fixed turns, momentum tracking, full debrief with score and annotations. Quick Drills offer 1-turn focused exercises on specific skills (anchoring, countering, walking away, reframing).
 
 ## Stack
-- Next.js 15.5.14, React 19, TypeScript
+(versions as of the 2026-12-12 refresh — `docs/STATUS.md` §3 has the full before/after table)
+- Next.js 15.5.29, React 19.3.1, TypeScript 5.9.3
+- `@anthropic-ai/sdk` 0.137.0 — held on 0.x deliberately; see `docs/STATUS.md` §5 item 3
 - Anthropic API (Claude Haiku) — 13 calls per full negotiation session, 1 call per drill
-- Tailwind CSS (inline, no separate CSS files beyond globals.css)
+- Tailwind CSS 3.4.19 (inline, no separate CSS files beyond globals.css)
+- ESLint 9.39.5 + eslint-config-next 15.5.29 (`.eslintrc.json`)
 - Vercel deployment at tablestakes-sage.vercel.app
 - No database, no auth, no cookies
 - localStorage for session history (negotiations + drills, separate keys)
@@ -39,6 +45,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `lib/security.ts` — injection detection, PII redaction, input validation
 - `lib/rateLimit.ts` — IP (15/day) + global (500/day) rate limiting
 - `app/api/negotiate/route.ts` — single POST endpoint (turn, debrief, drill handlers)
+- `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
 - `app/page.tsx` — main SPA (all 7 screens)
 - `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
 - `components/` — MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
@@ -65,7 +72,8 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 ```bash
 npm run dev    # local development
 npm run build  # production build
-npm run lint   # linting
+npm run lint   # linting (next lint — deprecated, removed in Next 16)
+npm audit      # dependency advisories; currently clean
 ```
 
 ## Coding preferences
@@ -74,3 +82,4 @@ npm run lint   # linting
 - All AI outputs ≤80 words (enforced in prompts)
 - Honest error messages, no sugar-coating
 - Test on iOS Safari as primary mobile target
+- End every session by updating `docs/STATUS.md`: what changed, build/lint/audit results, and any open issue found but not fixed

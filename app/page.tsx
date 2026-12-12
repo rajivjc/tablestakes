@@ -25,6 +25,8 @@ import DrillActive from "@/components/DrillActive";
 import PrepScreen, { type PrepPlan } from "@/components/PrepScreen";
 
 const TOTAL_TURNS = 6;
+const DEFAULT_PRESET = SCENARIOS.find((s) => s.id === "salary") ?? SCENARIOS[0];
+const PREFS_KEY = "tablestakes-prefs";
 
 interface Message {
   role: "user" | "assistant";
@@ -54,11 +56,13 @@ type Screen = "setup" | "prep" | "negotiation" | "debrief" | "history" | "drill-
 
 export default function Home() {
   // Setup state
-  const [scenario, setScenario] = useState("");
-  const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
+  const [scenario, setScenario] = useState(DEFAULT_PRESET.briefing);
+  const [selectedPreset, setSelectedPreset] = useState<string | null>(DEFAULT_PRESET.id);
   const [strategyChoice, setStrategyChoice] = useState("random");
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [isCustomScenario, setIsCustomScenario] = useState(false);
+  const [showStrategies, setShowStrategies] = useState(false);
+  const [planFirst, setPlanFirst] = useState(false);
 
   // Game state
   const [screen, setScreen] = useState<Screen>("setup");
@@ -100,6 +104,7 @@ export default function Home() {
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const debriefRef = useRef<HTMLDivElement>(null);
+  const scenarioInputRef = useRef<HTMLTextAreaElement>(null);
 
   // Check localStorage availability on mount
   useEffect(() => {
@@ -108,7 +113,27 @@ export default function Home() {
     if (available) {
       setSessionCount(getSessions().length);
     }
+    // Setup preference: plan first. Skipped silently if storage is unavailable.
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (raw) {
+        const prefs = JSON.parse(raw);
+        if (prefs && typeof prefs.planFirst === "boolean") setPlanFirst(prefs.planFirst);
+      }
+    } catch {
+      // ignore
+    }
   }, []);
+
+  const togglePlanFirst = () => {
+    const next = !planFirst;
+    setPlanFirst(next);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ planFirst: next }));
+    } catch {
+      // ignore
+    }
+  };
 
   // Auto-scroll chat
   useEffect(() => {
@@ -129,6 +154,24 @@ export default function Home() {
       setSelectedPreset(id);
       setScenario(s.briefing);
       setIsCustomScenario(false);
+    }
+  };
+
+  const selectCustom = () => {
+    setSelectedPreset(null);
+    setScenario("");
+    setIsCustomScenario(true);
+    scenarioInputRef.current?.focus();
+  };
+
+  // Primary CTA: plan first routes to prep, otherwise straight into the negotiation
+  const startFromSetup = () => {
+    if (!scenario.trim()) return;
+    if (planFirst) {
+      setScreen("prep");
+    } else {
+      setPrepPlan(null);
+      startNegotiation();
     }
   };
 
@@ -455,7 +498,7 @@ export default function Home() {
   };
 
   return (
-    <main className="min-h-dvh flex flex-col overflow-x-hidden max-w-full">
+    <main className="min-h-dvh flex flex-col overflow-x-clip max-w-full">
       {/* Header - always visible */}
       <header className="sticky top-0 z-50 bg-surface/80 backdrop-blur-md border-b border-subtle/30">
         <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between">
@@ -469,6 +512,19 @@ export default function Home() {
           </button>
 
           <div className="flex items-center gap-3">
+            {screen === "setup" && storageAvailable && (
+              <button
+                onClick={() => setScreen("history")}
+                className="-my-2 -mr-2 min-h-[44px] min-w-[44px] px-2 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase flex items-center justify-center gap-1.5"
+              >
+                History
+                {sessionCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[1.1rem] h-[1.1rem] rounded-full bg-accent/20 text-accent text-[10px] font-mono px-1">
+                    {sessionCount}
+                  </span>
+                )}
+              </button>
+            )}
             {screen !== "setup" && screen !== "prep" && screen !== "history" && screen !== "drill-picker" && screen !== "drill-active" && (
               <button
                 onClick={resetGame}
@@ -485,54 +541,84 @@ export default function Home() {
         {/* ── SCREEN 1: SETUP ── */}
         {screen === "setup" && (
           <div className="screen-enter px-4 py-6 space-y-8">
-            {/* Tagline + History button */}
-            <div className="text-center space-y-2 pt-4 relative">
-              {storageAvailable && (
-                <button
-                  onClick={() => setScreen("history")}
-                  className="absolute top-4 right-0 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase flex items-center gap-1.5"
-                >
-                  History
-                  {sessionCount > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-[1.1rem] h-[1.1rem] rounded-full bg-accent/20 text-accent text-[10px] font-mono px-1">
-                      {sessionCount}
-                    </span>
-                  )}
-                </button>
-              )}
+            {/* Hero */}
+            <div className="text-center space-y-2 pt-4">
               <p className="font-display text-2xl text-gray-100 italic">
                 Practice tough negotiations.
               </p>
               <p className="text-sm text-muted">
-                6 moves. AI opponent. Hidden strategy. Full debrief.
+                Six moves. Then the truth about how you did.
               </p>
             </div>
+
+            {/* Example debrief (static illustration, not a result) */}
+            <figure
+              aria-label="Example debrief"
+              className="rounded-lg border border-dashed border-subtle px-4 pt-3 pb-4 space-y-3"
+            >
+              <figcaption className="text-[11px] font-mono text-muted tracking-wider uppercase">
+                Example debrief
+              </figcaption>
+              <div aria-hidden="true" className="opacity-80 space-y-3">
+                <ScoreDial score={74} />
+                <p className="text-center text-xs text-muted">
+                  Your opponent was playing{" "}
+                  <span className="font-display text-base text-accent italic">Hardball</span>
+                </p>
+                <p className="text-sm text-gray-400 border-l border-subtle pl-3">
+                  <span className="font-mono text-[11px] text-muted mr-1.5">Turn 2</span>
+                  You named a number, then explained it for three sentences. The
+                  explanation gave them room to push back.
+                </p>
+              </div>
+            </figure>
 
             {/* Scenario Selection */}
             <section className="space-y-3">
               <label className="text-xs font-mono text-muted tracking-wider uppercase block">
                 Scenario
               </label>
-              <div className="flex flex-wrap gap-2">
+              <div className="space-y-2">
                 {SCENARIOS.map((s) => (
                   <button
                     key={s.id}
                     onClick={() => selectPreset(s.id)}
-                    className={`chip px-3 py-1.5 rounded-full text-sm border ${
+                    aria-pressed={selectedPreset === s.id}
+                    className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
                       selectedPreset === s.id
-                        ? "chip-selected border-accent"
-                        : "border-subtle text-gray-300 hover:border-muted"
+                        ? "border-accent bg-accent/10"
+                        : "border-subtle hover:border-muted"
                     }`}
                   >
-                    {s.label}
+                    <span
+                      className={`block text-sm font-medium ${selectedPreset === s.id ? "text-accent" : "text-gray-300"}`}
+                    >
+                      {s.label}
+                    </span>
+                    <span className="block text-xs text-muted mt-0.5">
+                      {s.stake}
+                    </span>
                   </button>
                 ))}
+                <button
+                  onClick={selectCustom}
+                  aria-pressed={isCustomScenario}
+                  className={`chip px-3 py-1.5 rounded-full text-sm border ${
+                    isCustomScenario
+                      ? "chip-selected border-accent"
+                      : "border-subtle text-gray-300 hover:border-muted"
+                  }`}
+                >
+                  Write your own
+                </button>
               </div>
               <div className="relative">
                 <textarea
+                  ref={scenarioInputRef}
                   value={scenario}
                   onChange={(e) => handleScenarioChange(e.target.value)}
                   placeholder="Describe your own scenario..."
+                  aria-label="Scenario briefing"
                   rows={3}
                   className="w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 pr-8 text-sm text-gray-200 placeholder:text-subtle focus:outline-none focus:border-accent/50 resize-none"
                 />
@@ -550,6 +636,9 @@ export default function Home() {
                   </button>
                 )}
               </div>
+              <p className="text-xs text-muted">
+                Don&apos;t use real names or confidential numbers.
+              </p>
             </section>
 
             {/* Opponent Strategy */}
@@ -582,29 +671,51 @@ export default function Home() {
                   )}
                 </button>
 
-                {/* Named strategies */}
-                {STRATEGIES.map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => setStrategyChoice(s.id)}
-                    className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
-                      strategyChoice === s.id
-                        ? "border-accent bg-accent/10"
-                        : "border-subtle hover:border-muted"
-                    }`}
-                  >
-                    <span
-                      className={`text-sm font-medium ${strategyChoice === s.id ? "text-accent" : "text-gray-300"}`}
-                    >
-                      {s.label}
-                    </span>
-                    {strategyChoice === s.id && (
-                      <p className="text-xs text-muted mt-1">
-                        {s.description}
-                      </p>
-                    )}
-                  </button>
-                ))}
+                {/* Named strategies, behind a disclosure. Stays open while one is selected. */}
+                {(() => {
+                  const strategiesOpen = showStrategies || strategyChoice !== "random";
+                  return (
+                    <>
+                      <button
+                        onClick={() => setShowStrategies(!strategiesOpen)}
+                        aria-expanded={strategiesOpen}
+                        aria-controls="strategy-options"
+                        className="min-h-[44px] text-xs font-mono text-muted hover:text-gray-300 tracking-wider uppercase flex items-center gap-1.5 transition-colors"
+                      >
+                        <span className={`transition-transform ${strategiesOpen ? "rotate-90" : ""}`}>
+                          ▸
+                        </span>
+                        Choose opponent style
+                      </button>
+                      {strategiesOpen && (
+                        <div id="strategy-options" className="space-y-2">
+                          {STRATEGIES.map((s) => (
+                            <button
+                              key={s.id}
+                              onClick={() => setStrategyChoice(s.id)}
+                              className={`chip w-full text-left px-4 py-3 rounded-lg border transition-all ${
+                                strategyChoice === s.id
+                                  ? "border-accent bg-accent/10"
+                                  : "border-subtle hover:border-muted"
+                              }`}
+                            >
+                              <span
+                                className={`text-sm font-medium ${strategyChoice === s.id ? "text-accent" : "text-gray-300"}`}
+                              >
+                                {s.label}
+                              </span>
+                              {strategyChoice === s.id && (
+                                <p className="text-xs text-muted mt-1">
+                                  {s.description}
+                                </p>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </section>
 
@@ -630,6 +741,7 @@ export default function Home() {
               </div>
               <p className="text-xs text-muted">
                 {DIFFICULTIES.find((d) => d.id === difficulty)?.description}
+                {difficulty === "hard" && " Expect one surprise."}
               </p>
             </section>
 
@@ -664,29 +776,54 @@ export default function Home() {
               </div>
             </details>
 
-            {/* Start buttons */}
-            <div className="space-y-3">
-              <button
-                onClick={() => { if (scenario.trim()) setScreen("prep"); }}
-                disabled={!scenario.trim()}
-                className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
-              >
-                Start with Prep
-              </button>
-              <button
-                onClick={() => { setPrepPlan(null); startNegotiation(); }}
-                disabled={!scenario.trim()}
-                className="w-full py-3.5 rounded-lg text-sm tracking-wide text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
-              >
-                Skip to Negotiation
-              </button>
-              <button
-                onClick={startDrillPicker}
-                className="w-full py-3.5 rounded-lg text-sm tracking-wide text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
-              >
-                Quick Drill
-              </button>
+            {/* Sticky CTA bar */}
+            <div className="sticky bottom-0 z-40 -mx-4 px-4 pt-3 bg-surface border-t border-subtle/30 pb-[env(safe-area-inset-bottom)]">
+              <div className="pb-3 space-y-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={planFirst}
+                  onClick={togglePlanFirst}
+                  className="w-full flex items-center gap-3 text-left"
+                >
+                  <span
+                    className={`relative shrink-0 w-9 h-5 rounded-full border transition-colors ${
+                      planFirst ? "bg-accent/80 border-accent" : "bg-surface-raised border-subtle"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full transition-transform ${
+                        planFirst ? "translate-x-4 bg-surface" : "bg-muted"
+                      }`}
+                    />
+                  </span>
+                  <span className="text-xs text-gray-400 leading-snug">
+                    Plan first: set your walk-away and BATNA, and we&apos;ll grade you against it
+                  </span>
+                </button>
+                <button
+                  onClick={startFromSetup}
+                  disabled={!scenario.trim()}
+                  className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
+                >
+                  Start negotiation
+                </button>
+                {!scenario.trim() && (
+                  <p className="text-xs text-muted text-center">
+                    Write a scenario or pick one above.
+                  </p>
+                )}
+              </div>
             </div>
+
+            {/* Secondary: drills */}
+            <button
+              onClick={startDrillPicker}
+              className="w-full text-left px-4 py-3 rounded-lg border border-subtle hover:border-muted transition-colors flex items-center justify-between gap-3"
+            >
+              <span className="text-sm text-gray-300">Short on time? One-move drills</span>
+              <span className="text-muted" aria-hidden="true">&rarr;</span>
+            </button>
           </div>
         )}
 

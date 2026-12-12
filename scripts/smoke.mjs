@@ -70,10 +70,11 @@ const page = await ctx.newPage();
 page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 
-let turnIdx = 0, usePrepDebrief = false;
+let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null;
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
   if (b.type === 'turn') {
+    lastTurnBody = b;
     apiCalls.push(`turn ${b.turnNumber}/${b.totalTurns} diff=${b.difficulty} strat=${b.strategyId} hist=${b.messages.length} curveball=${b.curveballId || '-'}`);
     const i = Math.min(turnIdx++, turnReplies.length - 1);
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: 40 + b.turnNumber * 6 }) });
@@ -103,6 +104,35 @@ async function check(label) {
   if (bad) overflows.push(label);
 }
 const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png`, fullPage: true });
+const SALARY_BRIEFING = "You're a senior engineer asking for a 20% raise. Your manager values your work but is under budget pressure. You speak first.";
+const startBtn = () => page.getByRole('button', { name: 'Start negotiation', exact: true });
+const planSwitch = () => page.getByRole('switch');
+async function setPlanFirst(on) {
+  if ((await planSwitch().getAttribute('aria-checked')) !== String(on)) { await planSwitch().click(); await page.waitForTimeout(150); }
+}
+const styleToggle = () => page.getByRole('button', { name: 'Choose opponent style' });
+async function openStyles() {
+  if ((await styleToggle().getAttribute('aria-expanded')) !== 'true') { await styleToggle().click(); await page.waitForTimeout(150); }
+}
+const intersects = (a, b) => !!(a && b && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height);
+// With the page scrolled to the bottom (sticky bar back in its natural slot), no two
+// direct children of the setup screen may overlap, and the header H1 and History link must not.
+async function setupOverlaps(p) {
+  return p.evaluate(() => {
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    const box = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y + window.scrollY, width: r.width, height: r.height, name: (el.getAttribute('aria-label') || el.tagName + ':' + el.textContent.trim().slice(0, 24)) }; };
+    const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    const root = document.querySelector('.screen-enter');
+    const kids = [...root.children].map(box).filter(b => b.width > 0 && b.height > 0);
+    const out = [];
+    for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) if (hit(kids[i], kids[j])) out.push(kids[i].name + ' x ' + kids[j].name);
+    const h1 = document.querySelector('header h1');
+    const hist = [...document.querySelectorAll('header button')].find(b => /History/.test(b.textContent));
+    if (h1 && hist && hit(box(h1), box(hist))) out.push('header h1 x History');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    return out;
+  });
+}
 async function reset() { await page.getByRole('button', { name: 'TableStakes' }).click(); await page.waitForTimeout(400); }
 
 async function play6(tag) {
@@ -131,6 +161,101 @@ async function play6(tag) {
 // ── Setup ──
 rec('── 1. Setup screen ──');
 await page.goto(BASE, { waitUntil: 'networkidle' });
+
+// ── 0. First run (empty localStorage) ──
+rec('── 0. First run setup (SETUP-1) ──');
+assert(await page.evaluate(() => localStorage.length) === 0, 'first run: localStorage empty');
+await check('first run setup'); await shot('00-first-run');
+{
+  const vp = page.viewportSize();
+  const b = await startBtn().boundingBox();
+  const enabled = await startBtn().isEnabled();
+  const scrollY = await page.evaluate(() => window.scrollY);
+  assert(enabled && scrollY === 0 && b && b.y >= 0 && b.y + b.height <= vp.height && b.x >= 0 && b.x + b.width <= vp.width,
+    `1. "Start negotiation" enabled and inside the viewport on first paint ${JSON.stringify({ enabled, scrollY, b })}`);
+  // Sticky behaviour: bar pinned to the bottom and header pinned to the top mid-scroll.
+  await page.evaluate(() => window.scrollTo(0, 500)); await page.waitForTimeout(300);
+  const st = await page.evaluate(() => {
+    const bar = document.querySelector('[role="switch"]').closest('.sticky');
+    const hdr = document.querySelector('header');
+    return { scrollY: Math.round(window.scrollY), barBottom: Math.round(bar.getBoundingClientRect().bottom), vh: window.innerHeight, headerTop: Math.round(hdr.getBoundingClientRect().top) };
+  });
+  assert(st.scrollY > 0 && Math.abs(st.barBottom - st.vh) <= 1 && st.headerTop === 0, `sticky CTA bar and header both stick mid-scroll ${JSON.stringify(st)}`);
+  await shot('00b-first-run-scrolled');
+  await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(200);
+}
+{
+  const h1 = await page.locator('header h1').boundingBox();
+  const hist = await page.locator('header').getByRole('button', { name: /History/ }).boundingBox();
+  assert(hist && !intersects(h1, hist) && hist.width >= 44 && hist.height >= 44, `5. header History link clear of H1, tap target >= 44x44 ${JSON.stringify({ h1, hist })}`);
+  const ov = await setupOverlaps(page);
+  assert(ov.length === 0, `no overlapping setup blocks at 375px ${JSON.stringify(ov)}`);
+}
+{
+  await page.getByRole('button', { name: 'Write your own' }).click(); await page.waitForTimeout(200);
+  const disabled = await startBtn().isDisabled();
+  const helper = await page.getByText('Write a scenario or pick one above.').isVisible();
+  assert(disabled && helper, `6. custom + empty textarea: CTA disabled and helper visible ${JSON.stringify({ disabled, helper })}`);
+  await check('setup custom empty'); await shot('00c-custom-empty');
+  await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(200);
+}
+{
+  turnIdx = 0; lastTurnBody = null;
+  await startBtn().click(); await page.waitForTimeout(700);
+  const onNeg = await page.getByText('You speak first.').isVisible();
+  await page.locator('textarea').last().fill('I would like to talk about my compensation.');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+  assert(onNeg && lastTurnBody && lastTurnBody.scenario === SALARY_BRIEFING, `2. CTA reaches negotiation with the Salary briefing ${JSON.stringify({ onNeg, scenario: lastTurnBody && lastTurnBody.scenario.slice(0, 40) })}`);
+  await reset();
+}
+{
+  rec('  strategies before disclosure: ' + await page.getByRole('button', { name: 'Evasive' }).count());
+  await styleToggle().click(); await page.waitForTimeout(200);
+  const expanded = await styleToggle().getAttribute('aria-expanded');
+  const n = await page.locator('#strategy-options > button').count();
+  await page.getByRole('button', { name: 'Evasive' }).click(); await page.waitForTimeout(150);
+  await styleToggle().click(); await page.waitForTimeout(150);
+  const staysOpen = await page.getByRole('button', { name: 'Evasive' }).isVisible();
+  await shot('00d-styles-open');
+  turnIdx = 0; lastTurnBody = null;
+  await startBtn().click(); await page.waitForTimeout(700);
+  await page.locator('textarea').last().fill('Let us start with the numbers.');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+  assert(expanded === 'true' && n === 4 && staysOpen && lastTurnBody && lastTurnBody.strategyId === 'evasive',
+    `4. disclosure reveals 4 strategies, stays open on a named pick, Evasive sends strategyId 'evasive' ${JSON.stringify({ expanded, n, staysOpen, strategyId: lastTurnBody && lastTurnBody.strategyId })}`);
+  await reset();
+  await page.getByRole('button', { name: /^Random/ }).click(); await page.waitForTimeout(150);
+}
+{
+  await setPlanFirst(true);
+  await startBtn().click(); await page.waitForTimeout(700);
+  const onPrep = await page.getByRole('button', { name: 'Start Negotiation', exact: true }).isVisible();
+  await reset();
+  await page.reload({ waitUntil: 'networkidle' });
+  const persisted = await planSwitch().getAttribute('aria-checked');
+  const stored = await page.evaluate(() => localStorage.getItem('tablestakes-prefs'));
+  assert(onPrep && persisted === 'true', `3. switch on routes to prep and persists across reload ${JSON.stringify({ onPrep, persisted, stored })}`);
+  await setPlanFirst(false);
+}
+{
+  await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(600);
+  const picker = await page.getByRole('button', { name: /Anchoring/ }).first().isVisible();
+  assert(picker, '7. drills link opens the drill picker');
+  await reset();
+}
+{
+  const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const p2 = await ctx2.newPage();
+  p2.on('console', m => { if (m.type() === 'error') consoleErrors.push('[1280] ' + m.text()); });
+  p2.on('pageerror', e => consoleErrors.push('[1280] pageerror: ' + e.message));
+  await p2.goto(BASE, { waitUntil: 'networkidle' });
+  const ov = await setupOverlaps(p2);
+  const sw = await p2.evaluate(() => document.documentElement.scrollWidth);
+  assert(ov.length === 0 && sw <= 1280, `9. 1280px: nothing overlaps ${JSON.stringify({ ov, sw })}`);
+  await p2.screenshot({ path: `${OUT}/00e-setup-1280.png`, fullPage: true });
+  await ctx2.close();
+}
+
 await page.evaluate(([s, d]) => { localStorage.setItem('tablestakes_sessions', s); localStorage.setItem('tablestakes-drills', d); }, [seedSessions, seedDrills]);
 await page.reload({ waitUntil: 'networkidle' });
 rec('  title: ' + await page.title());
@@ -154,9 +279,11 @@ await page.getByRole('button', { name: /New Session/i }).click(); await page.wai
 
 // ── Medium negotiation, skip prep ──
 rec('── 3. Medium negotiation (skip prep) → debrief → download ──');
-await page.getByRole('button', { name: 'Salary Negotiation' }).click(); await page.waitForTimeout(250);
+await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(250);
+await openStyles();
 await page.getByRole('button', { name: 'Hardball' }).click(); await page.waitForTimeout(250);
-await page.getByRole('button', { name: 'Skip to Negotiation' }).click(); await page.waitForTimeout(700);
+await setPlanFirst(false);
+await startBtn().click(); await page.waitForTimeout(700);
 rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
 {
   const r = await inFirstViewport(NEGOTIATION_AI_LINE);
@@ -191,8 +318,9 @@ await reset();
 // ── Prep mode ──
 rec('── 4. Prep mode → negotiation → debrief with plan adherence ──');
 usePrepDebrief = true; turnIdx = 0;
-await page.getByRole('button', { name: 'Client Pushback' }).click(); await page.waitForTimeout(250);
-await page.getByRole('button', { name: 'Start with Prep' }).click(); await page.waitForTimeout(600);
+await page.getByRole('button', { name: /Client Pushback/ }).click(); await page.waitForTimeout(250);
+await setPlanFirst(true);
+await startBtn().click(); await page.waitForTimeout(600);
 const tas = page.locator('textarea');
 rec('  prep screen textareas: ' + await tas.count());
 await check('prep screen'); await shot('04-prep');
@@ -210,9 +338,11 @@ await reset();
 // ── Hard + curveball ──
 rec('── 5. Hard difficulty with curveball ──');
 usePrepDebrief = false; turnIdx = 0;
-await page.getByRole('button', { name: 'Vendor Pricing' }).click(); await page.waitForTimeout(250);
+await page.getByRole('button', { name: /Vendor Pricing/ }).click(); await page.waitForTimeout(250);
 await page.getByRole('button', { name: 'Hard', exact: true }).click(); await page.waitForTimeout(250);
-await page.getByRole('button', { name: 'Skip to Negotiation' }).click(); await page.waitForTimeout(700);
+rec('  hard description: ' + await page.getByText(/Expect one surprise\./).isVisible());
+await setPlanFirst(false);
+await startBtn().click(); await page.waitForTimeout(700);
 await play6('05-hard');
 const cb = await page.getByText(/Curveball:/).count();
 rec('  curveball badge rendered: ' + (cb > 0));
@@ -221,7 +351,7 @@ await reset();
 
 // ── Drill ──
 rec('── 6. Quick Drill ──');
-await page.getByRole('button', { name: 'Quick Drill' }).click(); await page.waitForTimeout(600);
+await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(600);
 rec('  drill picker buttons: ' + JSON.stringify((await page.getByRole('button').allTextContents()).filter(t => t && t !== 'TableStakes')));
 await check('drill picker'); await shot('06-drill-picker');
 await page.getByRole('button', { name: /Anchoring/i }).first().click(); await page.waitForTimeout(700);

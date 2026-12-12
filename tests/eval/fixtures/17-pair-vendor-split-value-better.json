@@ -1,0 +1,65 @@
+{
+  "id": "pair-vendor-split-value-better",
+  "synthetic": true,
+  "tier": "mediocre",
+  "scenarioId": "vendor",
+  "strategyId": "evasive",
+  "difficulty": "medium",
+  "rationale": "Turn 4 ties the counter to their own usage and an external price comparison, instead of asking for 10% with no justification.",
+  "pair": {
+    "base": "vendor-mediocre-split",
+    "competency": "value",
+    "direction": "better",
+    "turn": 4
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "We got your renewal notice with a 30% increase. That's a lot. Can you explain how you arrived at that number?"
+    },
+    {
+      "role": "assistant",
+      "content": "We're generally aligned on the value here, I think. Pricing reflects a lot of factors. Let's not get bogged down in specifics yet."
+    },
+    {
+      "role": "user",
+      "content": "I need specifics, though. Our finance team won't approve 30%. We're also looking at other tools."
+    },
+    {
+      "role": "assistant",
+      "content": "Of course, and I think we can work something out. There's flexibility there, depending on a few things."
+    },
+    {
+      "role": "user",
+      "content": "What things? What would it take to get the increase down?"
+    },
+    {
+      "role": "assistant",
+      "content": "Hard to say right now. I'd need to check with my team on what's possible for an account your size."
+    },
+    {
+      "role": "user",
+      "content": "Our usage hasn't grown this year, and two comparable tools list at about our current price. So 10% is the most we can justify. Is that possible?"
+    },
+    {
+      "role": "assistant",
+      "content": "10% would be tough. I could see us moving somewhere, but let's keep talking."
+    },
+    {
+      "role": "user",
+      "content": "How about we meet in the middle at 20%?"
+    },
+    {
+      "role": "assistant",
+      "content": "That's closer. I think if we went a bit further, maybe 15%, I could probably get that approved."
+    },
+    {
+      "role": "user",
+      "content": "Fine, 15% then. Please send over the paperwork."
+    },
+    {
+      "role": "assistant",
+      "content": "Great, I'll check with my team and get something to you soon."
+    }
+  ]
+}

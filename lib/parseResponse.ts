@@ -1,5 +1,6 @@
 import { overallFromLevels, type OverallScore } from "./rubric";
 import { verifyScorecard, type Scorecard, type VerificationStats } from "./scorecard";
+import { cleanStanceReason } from "./momentum";
 
 function tryParse<T>(text: string): { ok: true; value: T } | { ok: false } {
   try {
@@ -63,6 +64,79 @@ export function parseResponse<T>(raw: string): T | null {
     if (candidate.ok) return candidate.value;
   }
   return null;
+}
+
+/** The momentum or stance evaluator's reply, read for the route. */
+export interface EvaluatorReply {
+  /** 0–100, or null when the reply holds no finite score (the route then shows 50). */
+  score: number | null;
+  /** The reason, cleaned by cleanStanceReason; null with no score, or when nothing usable is left. */
+  reason: string | null;
+}
+
+/** Keys a reason has been seen under. The prompt asks for "reason"; the others are read too. */
+const REASON_KEYS = ["reason", "rationale", "explanation", "why"] as const;
+
+function scoreOf(value: unknown): number | null {
+  const n =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN;
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+}
+
+/** The first string under a reason key (any case), or undefined. */
+function reasonOf(obj: Record<string, unknown>): unknown {
+  const lower = new Map(Object.entries(obj).map(([k, v]) => [k.toLowerCase(), v]));
+  for (const key of REASON_KEYS) {
+    const v = lower.get(key);
+    if (typeof v === "string") return v;
+  }
+  return undefined;
+}
+
+/**
+ * Read a reply that is almost JSON: the shape {"score": n, "reason": "..."} with double quotes
+ * left unescaped inside the reason (He checked "did I get that right"), which JSON.parse
+ * refuses. The score is the first number after "score"; the reason runs from its opening quote
+ * to the first quote that is followed by the end of the object or by the next key.
+ */
+function lenientEvaluatorReply(text: string): { score: number | null; reason: unknown } {
+  const scoreMatch = /"score"\s*:\s*"?\s*(-?\d+(?:\.\d+)?)/i.exec(text);
+  const score = scoreMatch ? scoreOf(Number(scoreMatch[1])) : null;
+  const open = /"(?:reason|rationale|explanation|why)"\s*:\s*"/i.exec(text);
+  if (!open) return { score, reason: undefined };
+  const rest = text.slice(open.index + open[0].length);
+  const close = /"\s*(?:,\s*"[A-Za-z_]+"\s*:|\})/.exec(rest);
+  if (!close) return { score, reason: undefined };
+  const reason = rest
+    .slice(0, close.index)
+    .replace(/\\n/g, " ")
+    .replace(/\\(["\\/])/g, "$1");
+  return { score, reason };
+}
+
+/**
+ * Parse the momentum or stance evaluator's reply, so that a valid reply always yields its
+ * reason. Reads, in order: the JSON object (bare, fenced, or after prose, via parseResponse),
+ * then, if that has no finite score, the same shape with unescaped quotes inside the reason.
+ * The reason is taken from "reason" or a near synonym, and is kept only with a finite score.
+ * A reply cut off at the token ceiling never reaches here: readModelText returns "" for it.
+ */
+export function parseEvaluatorReply(raw: string): EvaluatorReply {
+  const parsed = parseResponse<unknown>(raw);
+  let score: number | null = null;
+  let reason: unknown;
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const obj = parsed as Record<string, unknown>;
+    score = scoreOf(obj.score);
+    reason = reasonOf(obj);
+  }
+  if (score === null) ({ score, reason } = lenientEvaluatorReply(raw));
+  if (score === null) return { score: null, reason: null };
+  return { score, reason: cleanStanceReason(reason) };
 }
 
 /**

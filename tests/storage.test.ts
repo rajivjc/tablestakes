@@ -848,6 +848,57 @@ describe("scorecard sessions (schemaVersion 2)", () => {
     expect(sanitizeSession(s)).toEqual(s);
   });
 
+  it("reads stored scorecards of rubric v1 and v2 alike, each keeping its version", () => {
+    const current = scorecardSession("rubric-v2");
+    expect(current.scorecard!.rubricVersion).toBe(2);
+    const v1 = scorecardSession("rubric-v1", { scorecard: { ...current.scorecard!, rubricVersion: 1 } });
+    const outV1 = sanitizeSession(v1);
+    const outV2 = sanitizeSession(current);
+    expect(outV1).toEqual(v1);
+    expect(outV1!.scorecard!.rubricVersion).toBe(1);
+    expect(outV2!.scorecard!.rubricVersion).toBe(2);
+    // Same levels, same maths: the same overall in either version
+    expect(outV1!.score).toBe(outV2!.score);
+    expect(outV1!.schemaVersion).toBe(2);
+  });
+
+  it("re-verifies a v1 scorecard's quotes like a v2 one (a quote not in its turn is dropped)", () => {
+    const base = scorecardSession("v1-bad").scorecard!;
+    const tampered = {
+      ...base,
+      rubricVersion: 1,
+      competencies: base.competencies.map((c, i) =>
+        i === 0 && c.level > 0 ? { ...c, evidence: [{ turn: 1, quote: "words the player never typed" }] } : c
+      ),
+    };
+    const out = sanitizeSession(scorecardSession("v1-bad", { scorecard: tampered }));
+    expect(out!.scorecard!.rubricVersion).toBe(1);
+    expect(out!.scorecard!.competencies[0]).toMatchObject({ level: 0, why: "Evidence could not be verified." });
+  });
+
+  it("export and import round-trip v1 and v2 scorecard sessions unchanged", () => {
+    const v2 = scorecardSession("rt-v2", { timestamp: "2026-12-10T10:00:00.000Z" });
+    const v1 = scorecardSession("rt-v1", { timestamp: "2026-12-09T10:00:00.000Z", scorecard: { ...v2.scorecard!, rubricVersion: 1 } });
+    clearSessions();
+    saveSession(v1);
+    saveSession(v2);
+    const text = JSON.stringify(buildHistoryExport());
+    clearSessions();
+    expect(importHistory(text)).toMatchObject({ ok: true, sessions: 2, skipped: 0 });
+    const byId = Object.fromEntries(getSessions().map((x) => [x.id, x]));
+    expect(byId["rt-v1"]).toEqual(v1);
+    expect(byId["rt-v2"]).toEqual(v2);
+  });
+
+  it("ignores a scorecard naming an unknown rubric version, as before", () => {
+    const sc = scorecardSession("x").scorecard!;
+    for (const rubricVersion of [0, 3, "2", null]) {
+      const out = sanitizeSession({ ...scorecardSession("future"), score: 61, scorecard: { ...sc, rubricVersion } });
+      expect(out?.score).toBe(61);
+      expect(out?.scorecard).toBeUndefined();
+    }
+  });
+
   it("recomputes the score from the levels and never trusts the stored number", () => {
     expect(sanitizeSession({ ...scorecardSession("v2"), score: 12 })?.score).toBe(89);
     expect(sanitizeSession({ ...scorecardSession("v2"), score: "high" })?.score).toBe(89);
@@ -887,7 +938,7 @@ describe("scorecard sessions (schemaVersion 2)", () => {
 
   it("drops a session whose scorecard is invalid and has no legacy score", () => {
     expect(sanitizeSession({ ...scorecardSession("bad"), score: null, scorecard: { competencies: [] } })).toBeNull();
-    expect(sanitizeSession({ ...scorecardSession("bad"), score: null, scorecard: { ...scorecardSession("x").scorecard, rubricVersion: 2 } })).toBeNull();
+    expect(sanitizeSession({ ...scorecardSession("bad"), score: null, scorecard: { ...scorecardSession("x").scorecard, rubricVersion: 3 } })).toBeNull();
     expect(sanitizeSession({ ...scorecardSession("bad"), score: null, scorecard: undefined })).toBeNull();
   });
 

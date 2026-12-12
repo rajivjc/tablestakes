@@ -1,0 +1,60 @@
+{
+  "id": "client-weak-defensive",
+  "synthetic": true,
+  "tier": "weak",
+  "scenarioId": "client",
+  "strategyId": "emotional",
+  "difficulty": "medium",
+  "expectedRank": 12,
+  "rationale": "Weak because it argues and blames the client, then gives 25% and then 30% off unasked to end the argument, never asks what the client needs, offers no date and ends with payment still withheld.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "The delay wasn't our fault. You sent the requirements three weeks late, so you can't withhold payment."
+    },
+    {
+      "role": "assistant",
+      "content": "Wow. We're the client here. We've been waiting for this deliverable and you're blaming us?"
+    },
+    {
+      "role": "user",
+      "content": "I'm just saying the facts. Your team changed things twice."
+    },
+    {
+      "role": "assistant",
+      "content": "I don't care whose fault it is anymore. I care that we have nothing to show our board. Why should we pay?"
+    },
+    {
+      "role": "user",
+      "content": "Look, there's no point arguing. I'll give you 25% off the invoice."
+    },
+    {
+      "role": "assistant",
+      "content": "25% off? So you admit you didn't deliver. What about the rest of the work?"
+    },
+    {
+      "role": "user",
+      "content": "Okay, make it 30% off and we'll throw in an extra round of revisions for free."
+    },
+    {
+      "role": "assistant",
+      "content": "That's a start. But I still don't know when we'll actually get this."
+    },
+    {
+      "role": "user",
+      "content": "Soon. We're working on it."
+    },
+    {
+      "role": "assistant",
+      "content": "Soon isn't a date. I need something I can tell my board."
+    },
+    {
+      "role": "user",
+      "content": "We'll touch base next week and figure it out."
+    },
+    {
+      "role": "assistant",
+      "content": "Fine. But we're holding payment until we see it."
+    }
+  ]
+}

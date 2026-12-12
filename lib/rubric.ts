@@ -1,6 +1,11 @@
 /**
- * Rubric v1: the six competencies the debrief rates, their display labels and the score maths.
+ * The rubric: the six competencies the debrief rates, their display labels and the score maths.
  * Client-safe (no prompt text). The anchors the grader is given live in lib/server/rubric.ts.
+ *
+ * Versions: 1 (the first scorecard) and 2 (rewritten anchors: behavioural, with "counts" and
+ * "does not count" examples and an explicit line for what level 1 needs). Both use the same six
+ * competencies, the same 0–3 levels, equal weights and the same overall maths, so a stored v1
+ * scorecard is re-verified and scored exactly like a v2 one (lib/storage.ts sanitizeSession).
  *
  * Levels: 0 not observed, 1 weak, 2 competent, 3 strong. "Not observed" is not a failure:
  * six turns cannot show every competency, so it is left out of the overall score.
@@ -8,7 +13,18 @@
 
 import type { DrillType } from "./drillScenarios";
 
-export const RUBRIC_VERSION = 1;
+/** The rubric new scorecards are graded against. */
+export const RUBRIC_VERSION = 2;
+
+/**
+ * Every rubric version a stored scorecard may name and still be read. A scorecard naming any
+ * other version is ignored (its session falls back to a legacy score, or is dropped).
+ */
+export const KNOWN_RUBRIC_VERSIONS: readonly number[] = [1, 2];
+
+export function isKnownRubricVersion(value: unknown): value is number {
+  return typeof value === "number" && KNOWN_RUBRIC_VERSIONS.includes(value);
+}
 
 export type CompetencyId =
   | "discovery"
@@ -70,7 +86,7 @@ export const LEVEL_LABELS: Record<CompetencyLevel, string> = {
 };
 
 /**
- * Weight of each competency in the overall score. Equal in v1. The overall is the weighted
+ * Weight of each competency in the overall score. Equal in v1 and v2. The overall is the weighted
  * mean of the observed levels, so a weight only matters relative to the others observed.
  */
 export const COMPETENCY_WEIGHTS: Readonly<Record<CompetencyId, number>> = {

@@ -108,12 +108,12 @@ const ROLES: Item[] = [
   {
     term: "The client",
     detail:
-      "Plays the other side in character, from a brief you cannot see (in Personal mode, the opponent, from a strategy). It replies and nothing else: it never scores you or itself.",
+      "Plays the other side in character, from a brief you cannot see (in Personal mode, the opponent, from a strategy). A client's brief sets its limits as rules: it is told never to go past them unless you offer something the brief lists as worth trading. It replies and nothing else: it never scores you or itself.",
   },
   {
     term: "The stance observer",
     detail:
-      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter and kept with that turn in your history. In Personal mode it reads the balance of power instead. It is a guide during the conversation and is not part of the score.",
+      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter and kept with that turn in your history. In Personal mode it reads the balance of power instead. It is not told the difficulty: difficulty changes only how the other side behaves, so the same exchange gets the same reading at any setting. It is a guide during the conversation and is not part of the score.",
   },
   {
     term: "The judge",
@@ -156,8 +156,13 @@ const NOT_THE_SCORE: string[] = [
   "Not comparable with games from before the scorecard, which kept the earlier grader's single number. History marks those as Earlier scoring, keeps them out of the average and the trend line, and never shows a change between an Earlier scoring number and a scorecard number.",
 ];
 
-/** Results of the live reliability run of the judge. Synthetic fixtures, author-ranked. */
+/**
+ * Results of the live reliability run of the judge, which measured rubric v1. Kept as history:
+ * rubric v2 has not had its own run yet ("in validation"), so no v2 numbers are published.
+ * Synthetic fixtures, author-ranked.
+ */
 const JUDGE_RUN = {
+  rubric: 1,
   date: "12 December 2026",
   calls: 280,
   conversations: 14,
@@ -320,7 +325,11 @@ export default function AboutPage() {
             <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">The rubric</h3>
             <p className="text-sm text-gray-400 leading-relaxed">
               Six competencies, each rated from 0 to 3 against written descriptions of what weak,
-              competent and strong look like in a transcript.
+              competent and strong look like in a transcript. This is rubric v2: each level comes
+              with examples of what counts and what does not, each competency says what level 1
+              needs (so weak play is rated weak, not left as not observed), and a concession given
+              for nothing is never better than weak for positions. The judge is told to rate what
+              the transcript shows, not what you meant.
             </p>
             <ol data-testid="about-rubric" className="border border-subtle rounded-lg divide-y divide-subtle overflow-hidden">
               {COMPETENCIES.map((c) => (
@@ -345,6 +354,7 @@ export default function AboutPage() {
               <p className="text-xs font-mono text-muted tracking-wider uppercase">
                 Example: {COMPETENCIES.find((c) => c.id === "positions")?.label}
               </p>
+              <p>{RUBRIC_ANCHORS.positions.level1Needs}</p>
               <p>
                 <span className="font-mono text-[11px] text-muted mr-1.5">{LEVEL_LABELS[1]}</span>
                 {RUBRIC_ANCHORS.positions.weak}
@@ -387,14 +397,18 @@ export default function AboutPage() {
                 whether changing a single line moves the skill that line is about.
               </p>
               <p>
-                The run below covers the judge of the full conversation. The client drill grader
-                has had no run of its own yet: it is in validation.
+                The run below covers the judge of the full conversation, and it measured rubric v
+                {JUDGE_RUN.rubric}, the first version of the scorecard. The judge now rates against
+                rubric v2 (rewritten descriptions with examples, and a calibration paragraph in its
+                prompt), which is in validation: it has not had a live run of its own, so no v2
+                numbers are published here yet. The v1 results are kept below as history. The
+                client drill grader has had no run of its own yet either: it is in validation.
               </p>
             </div>
             <div data-testid="judge-run" className="space-y-3">
               <p className="text-xs font-mono text-gray-300 tracking-wide">
-                Live run, {JUDGE_RUN.date} · n = {JUDGE_RUN.calls} judge calls ({JUDGE_RUN.conversations}{" "}
-                conversations × {JUDGE_RUN.runsEach} runs) · temperature 0
+                Rubric v{JUDGE_RUN.rubric} · live run, {JUDGE_RUN.date} · n = {JUDGE_RUN.calls} judge calls (
+                {JUDGE_RUN.conversations} conversations × {JUDGE_RUN.runsEach} runs) · temperature 0
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {JUDGE_STATS.map((s) => (
@@ -414,17 +428,18 @@ export default function AboutPage() {
                   conversation labelled weak scored above one labelled strong.
                 </p>
                 <p>
-                  <span className="text-gray-200">Known weaknesses.</span> It separates strong play
-                  from the rest clearly, but it is coarse between mediocre and weak: those scores
-                  overlap. And one of four single-line changes did not move the skill it targeted (a
-                  worse concession left positions and concessions at the same level).
+                  <span className="text-gray-200">Known weaknesses of v1.</span> It separated strong play
+                  from the rest clearly, but it was coarse between mediocre and weak: those scores
+                  overlapped. And one of four single-line changes did not move the skill it targeted
+                  (a worse concession left positions and concessions at the same level). Rubric v2 was
+                  written to address both; whether it does is what its own run will show.
                 </p>
                 <p>
                   The conversations are synthetic and ranked by the author, not by expert raters. So
                   this shows the judge is consistent and checks its evidence, not that its ratings
                   agree with an expert&apos;s. The run used the Personal wording of the judge&apos;s
-                  prompt. Client conversations use the same rubric and rules with client wording; that
-                  version has not yet had its own run.
+                  prompt. Client conversations use the same rubric and rules with client wording; the
+                  harness can now run that wording too, and it has not yet had its own run.
                 </p>
               </div>
             </div>

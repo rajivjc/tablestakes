@@ -178,10 +178,14 @@ function verifiedQuote(turnRaw: unknown, quoteRaw: unknown, userMessages: string
 /**
  * Build a verified scorecard from untrusted input (the grader's JSON, or a stored scorecard)
  * and the user's messages in turn order. Returns null only when there is no competency list.
+ * `rubricVersion` is the version the result is labelled with: the current one for a fresh
+ * grade, or the version a stored scorecard names (any of KNOWN_RUBRIC_VERSIONS; the checks
+ * and the levels are the same in every version).
  */
 export function verifyScorecard(
   raw: unknown,
-  userMessages: readonly unknown[]
+  userMessages: readonly unknown[],
+  rubricVersion: number = RUBRIC_VERSION
 ): { scorecard: Scorecard; stats: VerificationStats } | null {
   if (!isObj(raw) || !Array.isArray(raw.competencies)) return null;
   const messages = userMessages.map((m) => (typeof m === "string" ? m : ""));
@@ -252,7 +256,7 @@ export function verifyScorecard(
 
   return {
     scorecard: {
-      rubricVersion: RUBRIC_VERSION,
+      rubricVersion,
       competencies,
       rewrites,
       nextTime: text(raw.nextTime, NEXT_TIME_MAX_WORDS),

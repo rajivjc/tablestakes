@@ -245,7 +245,7 @@ const DEBRIEF_OVERALL = 67;
 const NOT_OBSERVED = (id: string) => ({ id, level: 0, evidence: [], why: "Not observed in this conversation." });
 /** The scorecard the route returns for DEBRIEF_JSON: all six competencies, rubric order. */
 const DEBRIEF_SCORECARD = {
-  rubricVersion: 1,
+  rubricVersion: 2,
   competencies: [
     DEBRIEF_JSON.competencies[0],
     NOT_OBSERVED("listening"),
@@ -445,7 +445,8 @@ describe("turn", () => {
     await POST(makeRequest(turnBody({ difficulty: "hard" })));
     const hard = getServerDifficultyById("hard")!;
     expect(negotiatorArgs().system).toContain(hard.promptModifier);
-    expect(momentumArgs().system).toContain("Hard");
+    // Difficulty changes only how the other side behaves: the evaluator is never told it
+    expect(momentumArgs().system).not.toMatch(/\bhard\b|difficulty/i);
   });
 
   it("falls back to medium (no difficulty block) for an unknown difficulty", async () => {
@@ -2031,6 +2032,19 @@ describe("client conversations (modes and packs)", () => {
     const json = await (await POST(makeRequest({ type: "turn", mode: "client", packId: PACK, turnNumber: 1, messages: history(1) }))).json();
     if (expected === undefined) expect(json).not.toHaveProperty("reason");
     else expect(json.reason).toBe(expected);
+  });
+
+  it.each([
+    ["unescaped quotes around the check-back", '{"score": 63, "reason": "Asking "Did I get that right?" showed you listened."}', 63, 'Asking "Did I get that right?" showed you listened.'],
+    ["a fenced reply with prose after it", '```json\n{"score": 63, "reason": "You summed up their budget pressure."}\n```\nThe user paraphrased.', 63, "You summed up their budget pressure."],
+    ["a near-synonym key", '{"score": 63, "rationale": "You summed up their budget pressure."}', 63, "You summed up their budget pressure."],
+    ["an arrow in the reason", '{"score": 63, "reason": "Paraphrase -> client felt heard."}', 63, "Paraphrase -> client felt heard."],
+  ])("turn 2 check-back (renewal pack): keeps the score and the reason with %s", async (_label, momentum, score, reason) => {
+    mockAll(momentum);
+    const checkBack = "So the budget is tighter this year and you need to show savings. Did I get that right?";
+    const { responses } = await playClient(2, { userLines: ["Thanks for making time. What matters most in this renewal?", checkBack] });
+    const res = { json: async () => responses[1] };
+    expect(await res.json()).toMatchObject({ momentum: score, reason });
   });
 
   it("a personal turn also gets a reason and the personal prompts", async () => {

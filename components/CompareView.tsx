@@ -210,8 +210,16 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
   // A scorecard session beside a legacy one: two scoring methods, so no delta, and the
   // competency and legacy-list rows show only the side that has them
   const mixed = c.methods === "different";
+  // Both scorecards, graded against different rubric versions: same levels and maths, so the
+  // delta stands, and each side whose version is not the newer one is labelled ("Rubric v1")
+  const rubricNote = (s: SessionResult, spaced = false) =>
+    c.rubrics.differ && s.scorecard && s.scorecard.rubricVersion < Math.max(c.rubrics.older ?? 0, c.rubrics.newer ?? 0) ? (
+      <span className={`block text-[11px] text-muted${spaced ? " mt-1.5" : ""}`} data-testid="compare-rubric-note">
+        Rubric v{s.scorecard.rubricVersion}
+      </span>
+    ) : null;
   const method = (s: SessionResult) =>
-    mixed ? <span className="block text-[11px] text-muted">{s.scorecard ? "Scorecard" : "Earlier scoring"}</span> : null;
+    mixed ? <span className="block text-[11px] text-muted">{s.scorecard ? "Scorecard" : "Earlier scoring"}</span> : rubricNote(s);
 
   return (
     <div className="space-y-5" data-testid="compare-view">
@@ -301,8 +309,22 @@ export default function CompareView({ a, b, onBack }: CompareViewProps) {
           testId="compare-competency-row"
           olderLabel={olderLabel}
           newerLabel={newerLabel}
-          older={c.older.scorecard ? <LevelList session={c.older} /> : null}
-          newer={c.newer.scorecard ? <LevelList session={c.newer} /> : null}
+          older={
+            c.older.scorecard ? (
+              <>
+                <LevelList session={c.older} />
+                {rubricNote(c.older, true)}
+              </>
+            ) : null
+          }
+          newer={
+            c.newer.scorecard ? (
+              <>
+                <LevelList session={c.newer} />
+                {rubricNote(c.newer, true)}
+              </>
+            ) : null
+          }
         />
       )}
 

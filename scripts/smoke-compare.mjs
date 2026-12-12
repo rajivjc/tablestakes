@@ -298,6 +298,55 @@ console.log('── History by mode: 2 client scorecard, 1 personal scorecard, 2
   await browser.close();
 }
 
+console.log('── Rubric v1 beside rubric v2 (both scorecards) ──');
+{
+  // A stored v1 scorecard stays readable after rubric v2: History shows both, and Compare keeps
+  // the delta (same levels, same maths) and notes "Rubric v1" on the older side.
+  const rate = (id, level, turn = 1) => ({ id, level, evidence: level ? [{ turn, quote: `Move ${turn}` }] : [], why: level ? 'Seen.' : 'Not observed in this conversation.' });
+  const card = (rubricVersion, levels) => ({ rubricVersion, competencies: ['discovery', 'listening', 'value', 'objections', 'positions', 'closing'].map((id, i) => rate(id, levels[id] || 0, (i % 6) + 1)),
+    rewrites: [], nextTime: 'Ask first.', languageFlags: [] });
+  const scored = (id, day, rubricVersion, levels) => ({ ...mk(id, day, 'Salary Negotiation', HARDBALL, 'medium', 0, [50, 52, 55, 58, 60, 62], [], []),
+    mode: 'personal', schemaVersion: 2, scorecard: card(rubricVersion, levels) });
+  // v1: positions 2, value 1 → 50; v2: positions 3, value 2 → 83
+  const pair = [scored('rv2', 6, 2, { positions: 3, value: 2 }), scored('rv1', 3, 1, { positions: 2, value: 1 })];
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.route('**/api/**', (route) => route.fulfill({ status: 500, body: '{}' }));
+  await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.evaluate((s) => { localStorage.setItem('tablestakes_sessions', s); localStorage.setItem('tablestakes-prefs', JSON.stringify({ planFirst: false, mode: 'personal' })); }, JSON.stringify(pair));
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(600);
+  const cards = await page.locator('.session-card-enter').count();
+  const stats = ((await page.locator('.grid.grid-cols-3').first().evaluate((el) => el.innerText)) || '').replace(/\s+/g, ' ').trim();
+  const tags = await page.getByTestId('earlier-scoring-tag').count();
+  expectTrue('History reads the v1 and v2 scorecards alike: 2 sessions, average 67 of 50 and 83, best 83, no Earlier scoring tag',
+    cards === 2 && /^2 Sessions 67 Avg Score 83 Best Score$/i.test(stats) && tags === 0, JSON.stringify({ cards, stats, tags }));
+  await page.getByRole('button', { name: 'Compare', exact: true }).click(); await page.waitForTimeout(300);
+  const rows = page.getByTestId('compare-picker').getByRole('checkbox');
+  await rows.nth(0).click(); await rows.nth(1).click();
+  await page.getByTestId('compare-picker').getByRole('button', { name: 'Compare', exact: true }).click(); await page.waitForTimeout(400);
+  const scoreRow = ((await page.getByTestId('compare-score-row').textContent()) || '').replace(/\s+/g, ' ').trim();
+  const delta = ((await page.getByTestId('compare-score-row').getByTestId('compare-delta').textContent().catch(() => '')) || '').trim();
+  const notes = await page.getByTestId('compare-rubric-note').allTextContents();
+  const levels = await page.getByTestId('compare-levels').count();
+  const summary = ((await page.getByTestId('compare-summary').textContent()) || '').trim();
+  expectTrue('Compare v1 vs v2: "Rubric v1" under the older score and its levels only, the delta kept, both level lists',
+    /^Score\s*Earlier · Dec 3\s*50\s*Rubric v1\s*Later · Dec 6\s*83/.test(scoreRow) && /33/.test(delta) && notes.length === 2 && notes.every((t) => t.trim() === 'Rubric v1')
+      && levels === 2 && /^Score up 33\./.test(summary) && !/Rubric v2/.test(scoreRow),
+    JSON.stringify({ scoreRow, delta, notes, levels, summary }));
+  const o = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, w: window.innerWidth }));
+  expectTrue('rubric v1/v2 comparison: no horizontal overflow at 375px', o.s <= o.w, JSON.stringify(o));
+  await page.screenshot({ path: `${OUT}/compare-rubric-versions-375.png`, fullPage: true });
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions')).map((x) => x.scorecard && x.scorecard.rubricVersion));
+  expectTrue('the stored rubric versions are left as they were (2, 1)', JSON.stringify(stored) === '[2,1]', JSON.stringify(stored));
+  expectTrue('rubric v1/v2: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`── ${results.length - failed.length}/${results.length} checks passed; screenshots in ${OUT} ──`);
 process.exit(failed.length ? 1 : 0);

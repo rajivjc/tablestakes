@@ -127,6 +127,29 @@ describe("compareSessions fields", () => {
   });
 });
 
+describe("compareSessions rubric versions", () => {
+  const card = (rubricVersion: number) => ({ rubricVersion, competencies: [], rewrites: [], nextTime: "", languageFlags: [] });
+
+  it("reports each side's rubric version and whether they differ", () => {
+    const c = compareSessions(s({ timestamp: LATE, scorecard: card(2) }), s({ timestamp: EARLY, scorecard: card(1) }));
+    expect(c.rubrics).toEqual({ older: 1, newer: 2, differ: true });
+    expect(c.methods).toBe("same");
+  });
+
+  it("same version, or a legacy side, does not differ", () => {
+    expect(compareSessions(s({ timestamp: EARLY, scorecard: card(2) }), s({ timestamp: LATE, scorecard: card(2) })).rubrics).toEqual({
+      older: 2,
+      newer: 2,
+      differ: false,
+    });
+    expect(compareSessions(s({ timestamp: EARLY }), s({ timestamp: LATE, scorecard: card(1) })).rubrics).toEqual({
+      older: null,
+      newer: 1,
+      differ: false,
+    });
+  });
+});
+
 describe("compareSessions summary", () => {
   it.each([
     [{ score: 50 }, { score: 62, difficulty: "hard" as const }, "Score up 12. Same counterpart, harder difficulty."],

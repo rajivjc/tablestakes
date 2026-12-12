@@ -182,6 +182,38 @@ describe("CompareView across scoring methods", () => {
   });
 });
 
+describe("CompareView across rubric versions", () => {
+  const v1 = scored({ id: "v1", timestamp: "2026-12-01T10:00:00.000Z", score: 50, scorecard: { ...SCORECARD, rubricVersion: 1 } });
+  const v2 = scored({ id: "v2", timestamp: "2026-12-08T10:00:00.000Z", score: 67, scorecard: { ...SCORECARD, rubricVersion: 2 } });
+
+  it('notes "Rubric v1" on the v1 side only, under the score and the levels, and keeps the delta', () => {
+    const html = renderToStaticMarkup(<CompareView a={v2} b={v1} onBack={() => {}} />);
+    const scoreRow = html.match(/<section[^>]*data-testid="compare-score-row"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(text(scoreRow)).toMatch(/^Score Earlier · Dec 1 50 Rubric v1 Later · Dec 8 67 \+17/);
+    expect(scoreRow).toContain('data-testid="compare-delta"');
+    const row = html.match(/<section[^>]*data-testid="compare-competency-row"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect((row.match(/data-testid="compare-levels"/g) ?? []).length).toBe(2);
+    expect((html.match(/data-testid="compare-rubric-note"/g) ?? []).length).toBe(2);
+    expect(text(row)).toMatch(/Earlier · Dec 1 .* Rubric v1 Later · Dec 8/);
+    expect(text(html)).toContain("Score up 17.");
+    expect(text(html)).not.toContain("Rubric v2");
+  });
+
+  it("adds no note when both sides share a rubric version", () => {
+    for (const version of [1, 2]) {
+      const a = scored({ id: "a", timestamp: "2026-12-01T10:00:00.000Z", scorecard: { ...SCORECARD, rubricVersion: version } });
+      const b = scored({ id: "b", timestamp: "2026-12-08T10:00:00.000Z", scorecard: { ...SCORECARD, rubricVersion: version } });
+      expect(renderToStaticMarkup(<CompareView a={a} b={b} onBack={() => {}} />)).not.toContain("compare-rubric-note");
+    }
+  });
+
+  it("a legacy session beside a v1 scorecard keeps the scoring-method labels, not a rubric note", () => {
+    const html = renderToStaticMarkup(<CompareView a={session({ id: "old", timestamp: "2026-11-01T10:00:00.000Z" })} b={v1} onBack={() => {}} />);
+    expect(html).not.toContain("compare-rubric-note");
+    expect(text(html)).toContain("Different scoring methods.");
+  });
+});
+
 describe("TurnTimeline stance reason", () => {
   it("shows the reason next to the stance delta, and nothing when there is none", () => {
     const html = renderToStaticMarkup(

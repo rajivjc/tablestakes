@@ -1,5 +1,7 @@
 "use client";
 
+import { formatDelta } from "@/lib/momentum";
+
 export interface TurnDetail {
   /** What the player said that turn. */
   user: string;
@@ -18,13 +20,6 @@ interface TurnTimelineProps {
   /** Turn numbers (1-based) currently expanded. */
   expanded?: number[];
   onToggle?: (turn: number) => void;
-}
-
-/** "+6", "−4" (U+2212), "±0": the sign is always written out, never colour alone. */
-export function formatDelta(delta: number): string {
-  if (delta > 0) return `+${delta}`;
-  if (delta < 0) return `−${Math.abs(delta)}`;
-  return "±0";
 }
 
 export function turnRowId(turn: number): string {

@@ -1,0 +1,174 @@
+// Analytics event-layer acceptance check (ANL-1) at 375x812 with /api/negotiate stubbed.
+// Usage: start the app (npx next dev -p 3100), then
+//   SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-analytics.mjs
+// Optional: SMOKE_REQUESTS_OUT=/path.json writes the request list of the no-debug run, so it
+// can be diffed against the same script run on another branch (see docs/STATUS.md).
+// Needs Playwright with Chromium available globally (it is not a project dependency).
+// Exits 1 if any check fails.
+import { createRequire } from 'module';
+import fs from 'fs';
+const require_ = createRequire(import.meta.url);
+const { chromium } = require_('playwright');
+
+const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:3100';
+const ORIGIN = new URL(BASE).origin;
+const TOKEN = 'zzqq';
+const results = [];
+const expectTrue = (label, ok, detail = '') => {
+  results.push({ label, ok });
+  console.log(`  ${ok ? 'PASS' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+};
+
+const debriefPayload = {
+  overallScore: 74, annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: noted.`),
+  keyTakeaway: 'Held the anchor.', tacticsUsed: ['Anchoring'], missedOpportunities: [], languageFlags: [],
+};
+const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specific number'], whatToImprove: ['Pause after the number'] };
+
+/** Run the main flow; returns analytics logs, all requests, console errors. */
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false } = {}) {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const analytics = [], requests = [], errors = [];
+  let debriefErrorVisible = false;
+  page.on('console', (m) => {
+    const t = m.text();
+    if (t.startsWith('[analytics]')) analytics.push(t);
+    if (m.type() === 'error') errors.push(t);
+  });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('request', (r) => requests.push(`${r.method()} ${r.url()}`));
+  let turn = 0, limited = false;
+  await page.route('**/api/negotiate', async (route) => {
+    const b = JSON.parse(route.request().postData() || '{}');
+    if (b.type === 'turn') {
+      if (rateLimitTurn && b.turnNumber === rateLimitTurn && !limited) {
+        limited = true;
+        return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: 'Daily limit reached.' }) });
+      }
+      turn++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: `Reply ${turn}`, momentum: 50 + turn }) });
+    }
+    if (b.type === 'debrief') return debriefFail
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong. Try again.' }) })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(debriefPayload) });
+    if (b.type === 'drill') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(drillPayload) });
+    return route.fulfill({ status: 400, body: '{}' });
+  });
+
+  await page.goto(`${BASE}/${query}`, { waitUntil: 'networkidle' });
+  if (drill) {
+    await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(500);
+    await page.getByRole('button', { name: /Anchoring/i }).first().click(); await page.waitForTimeout(600);
+    await page.locator('textarea').last().fill(`My number is 11,000 ${TOKEN}.`);
+    await page.getByRole('button', { name: /Submit|Grade|Send/i }).first().click();
+    await page.waitForTimeout(1500);
+  } else {
+    await page.locator('textarea').first().fill(`Custom scenario ${TOKEN}: renegotiating a lease with a landlord.`);
+    // SETUP-1: one CTA; the Plan first switch decides prep vs straight in
+    if (planFirst) await page.getByRole('switch').click();
+    await page.getByRole('button', { name: 'Start negotiation', exact: true }).click(); await page.waitForTimeout(700);
+    if (planFirst) {
+      await page.getByRole('button', { name: 'Start Negotiation', exact: true }).click(); await page.waitForTimeout(700);
+    }
+    for (let t = 1; t <= 6; t++) {
+      await page.locator('textarea').last().fill(`Turn ${t} ${TOKEN}: my number is 1,800 a month.`);
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(700);
+      if (rateLimitTurn === t && limited && turn < t) {
+        // Retry the same turn after the 429
+        await page.locator('textarea').last().fill(`Turn ${t} retry ${TOKEN}.`);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(700);
+      }
+    }
+    await page.waitForTimeout(1800);
+    if (debriefFail) {
+      await page.waitForTimeout(2500);
+      debriefErrorVisible = await page.getByTestId('debrief-error').isVisible().catch(() => false);
+    }
+    await page.getByRole('button', { name: /History/ }).first().click().catch(() => {});
+    await page.waitForTimeout(500);
+  }
+  await browser.close();
+  return { analytics, requests, errors, debriefErrorVisible };
+}
+
+const names = (logs) => logs.map((l) => l.split(' ')[1]);
+
+// ── 1 + 2: debug on, ref=x ──
+console.log('── 1–2. /?debug_analytics=1&ref=x: event order, no typed text ──');
+const a = await runFlow('?debug_analytics=1&ref=x');
+a.analytics.forEach((l) => console.log('    ' + l));
+const flow = names(a.analytics).filter((n) => ['landing_view', 'scenario_selected', 'start', 'turn_sent', 'debrief_viewed'].includes(n));
+expectTrue('order: landing_view, scenario_selected, start, turn_sent x6, debrief_viewed',
+  JSON.stringify(flow) === JSON.stringify(['landing_view', 'scenario_selected', 'start', ...Array(6).fill('turn_sent'), 'debrief_viewed']), flow.join(', '));
+expectTrue('landing_view {"src":"x"} logged once', a.analytics.filter((l) => l.startsWith('[analytics] landing_view')).join('|') === '[analytics] landing_view {"src":"x"}');
+expectTrue('scenario_selected is custom', a.analytics.includes('[analytics] scenario_selected {"kind":"custom"}'));
+expectTrue('start mode skip', a.analytics.includes('[analytics] start {"mode":"skip"}'));
+const turns = a.analytics.filter((l) => l.startsWith('[analytics] turn_sent')).map((l) => JSON.parse(l.slice(l.indexOf('{'))).n);
+expectTrue('turn_sent n = 1..6', JSON.stringify(turns) === '[1,2,3,4,5,6]', JSON.stringify(turns));
+expectTrue('debrief_viewed has score_bucket 60-79 and difficulty', a.analytics.includes('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium"}'));
+expectTrue('history_opened logged once', a.analytics.filter((l) => l === '[analytics] history_opened {}').length === 1);
+expectTrue(`token "${TOKEN}" never appears in an analytics log`, !a.analytics.some((l) => l.includes(TOKEN)));
+expectTrue('no invalid events dropped', !a.analytics.some((l) => l.includes('dropped invalid')));
+expectTrue('no console errors', a.errors.length === 0, a.errors.slice(0, 3).join(' | '));
+
+// ── 3: ref=evil ──
+console.log('── 3. /?debug_analytics=1&ref=evil ──');
+{
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+  const logs = [];
+  page.on('console', (m) => { if (m.text().startsWith('[analytics]')) logs.push(m.text()); });
+  await page.goto(`${BASE}/?debug_analytics=1&ref=evil`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  await browser.close();
+  expectTrue('ref=evil logs src "direct"', logs.join('|') === '[analytics] landing_view {"src":"direct"}', logs.join(' | '));
+}
+
+// ── Drill + rate limit (debug on) ──
+console.log('── Drill flow and a 429 ──');
+const d = await runFlow('?debug_analytics=1', { drill: true });
+expectTrue('drill: start{drill}, drill_started, drill_completed',
+  JSON.stringify(d.analytics.slice(1)) === JSON.stringify([
+    '[analytics] start {"mode":"drill"}',
+    '[analytics] drill_started {"type":"anchoring"}',
+    '[analytics] drill_completed {"type":"anchoring","score_bucket":"60-79"}',
+  ]), d.analytics.slice(1).join(' | '));
+expectTrue(`drill: token "${TOKEN}" never logged`, !d.analytics.some((l) => l.includes(TOKEN)));
+const r = await runFlow('?debug_analytics=1', { rateLimitTurn: 2 });
+expectTrue('429 on a turn logs rate_limited', r.analytics.includes('[analytics] rate_limited {}'));
+const df = await runFlow('?debug_analytics=1', { debriefFail: true });
+expectTrue('debrief 500: debrief-error line shown (REVEAL-1 path)', df.debriefErrorVisible);
+expectTrue('debrief 500: api_error {debrief} then debrief_failed, no debrief_viewed',
+  df.analytics.includes('[analytics] api_error {"kind":"debrief"}') && df.analytics.includes('[analytics] debrief_failed {}') &&
+  df.analytics.indexOf('[analytics] api_error {"kind":"debrief"}') < df.analytics.indexOf('[analytics] debrief_failed {}') &&
+  !df.analytics.some((l) => l.includes('debrief_viewed')), df.analytics.slice(-3).join(' | '));
+const pf = await runFlow('?debug_analytics=1', { planFirst: true });
+expectTrue('Plan first on: CTA logs start {"mode":"prep"} once', pf.analytics.filter((l) => l.startsWith('[analytics] start ')).join('|') === '[analytics] start {"mode":"prep"}', pf.analytics.filter((l) => l.includes(' start ')).join(' | '));
+expectTrue('Plan first on: turns and debrief still logged', pf.analytics.filter((l) => l.includes('turn_sent')).length === 6 && pf.analytics.some((l) => l.includes('debrief_viewed')));
+
+// ── 4 + 5: no debug ──
+console.log('── 4–5. Without debug_analytics ──');
+const n = await runFlow('?ref=x');
+expectTrue('no [analytics] logs without debug_analytics', n.analytics.length === 0, n.analytics.join(' | '));
+const offOrigin = [...a.requests, ...n.requests, ...d.requests].filter((x) => !x.split(' ')[1].startsWith(ORIGIN));
+expectTrue('no off-origin requests', offOrigin.length === 0, offOrigin.slice(0, 3).join(', '));
+const apiCalls = (reqs) => reqs.filter((x) => x.includes('/api/')).length;
+expectTrue('API calls are exactly 6 turns + 1 debrief', apiCalls(n.requests) === 7 && apiCalls(a.requests) === 7, `${apiCalls(n.requests)} / ${apiCalls(a.requests)}`);
+const analyticsRequests = [...a.requests, ...n.requests].filter((x) => /analytics|collect|beacon|track/i.test(new URL(x.split(' ')[1]).pathname));
+expectTrue('no analytics-looking requests', analyticsRequests.length === 0, analyticsRequests.join(', '));
+if (process.env.SMOKE_REQUESTS_OUT) {
+  const normalised = n.requests
+    .map((x) => x.replace(ORIGIN, ''))
+    .filter((x) => !/\/_next\/|__nextjs|webpack-hmr|\.hot-update\./.test(x))
+    .sort();
+  fs.writeFileSync(process.env.SMOKE_REQUESTS_OUT, JSON.stringify(normalised, null, 2));
+  console.log(`  wrote request list (${normalised.length}) to ${process.env.SMOKE_REQUESTS_OUT}`);
+}
+
+const failed = results.filter((x) => !x.ok);
+console.log(`── ${results.length - failed.length}/${results.length} checks passed ──`);
+process.exit(failed.length ? 1 : 0);

@@ -1,0 +1,169 @@
+/**
+ * Vendor-free analytics event layer.
+ *
+ * - Events and their props are a closed, typed set. Prop values are enums, small numbers or
+ *   booleans only: never user-typed text, scenario text, AI text, IPs, ids or timestamps.
+ * - Every call is also checked at runtime against SCHEMA, so an untyped or mistaken call
+ *   cannot smuggle free text through. Events that fail the check are dropped.
+ * - track() sends nothing anywhere. With ?debug_analytics=1 in the URL it logs to
+ *   console.debug. send() is the single place a vendor would be wired in.
+ * - No network, cookies or storage.
+ */
+
+export type ReferralSource = "direct" | "x" | "li" | "copy" | "hn" | "ph" | "reddit" | "native";
+export type ScoreBucket = "0-19" | "20-39" | "40-59" | "60-79" | "80-100";
+export type AnalyticsDifficulty = "easy" | "medium" | "hard";
+export type AnalyticsDrillType = "anchoring" | "countering" | "walking-away" | "reframing";
+export type ApiKind = "turn" | "debrief" | "drill";
+export type SharePlatform = "x" | "li" | "copy" | "native" | "download";
+
+type Empty = Record<string, never>;
+
+export interface EventProps {
+  landing_view: { src: ReferralSource };
+  scenario_selected: { kind: "preset" | "custom" };
+  start: { mode: "prep" | "skip" | "drill" };
+  /** n is the turn number, 1–6 */
+  turn_sent: { n: number };
+  debrief_viewed: { score_bucket: ScoreBucket; difficulty: AnalyticsDifficulty };
+  debrief_failed: Empty;
+  share_clicked: { platform: SharePlatform };
+  history_opened: Empty;
+  history_exported: Empty;
+  drill_started: { type: AnalyticsDrillType };
+  drill_completed: { type: AnalyticsDrillType; score_bucket: ScoreBucket };
+  rate_limited: Empty;
+  api_error: { kind: ApiKind };
+  strategy_guessed: { correct: boolean };
+}
+
+export type EventName = keyof EventProps;
+
+// ── Runtime schema ──
+
+type Check = (value: unknown) => boolean;
+
+const oneOf =
+  (...allowed: readonly string[]): Check =>
+  (value) =>
+    typeof value === "string" && allowed.includes(value);
+const intIn =
+  (min: number, max: number): Check =>
+  (value) =>
+    typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+const bool: Check = (value) => typeof value === "boolean";
+
+const REFERRAL_SOURCES: readonly ReferralSource[] = ["direct", "x", "li", "copy", "hn", "ph", "reddit", "native"];
+const SCORE_BUCKETS: readonly ScoreBucket[] = ["0-19", "20-39", "40-59", "60-79", "80-100"];
+const DIFFICULTIES: readonly AnalyticsDifficulty[] = ["easy", "medium", "hard"];
+const DRILL_TYPES: readonly AnalyticsDrillType[] = ["anchoring", "countering", "walking-away", "reframing"];
+
+const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
+  landing_view: { src: oneOf(...REFERRAL_SOURCES) },
+  scenario_selected: { kind: oneOf("preset", "custom") },
+  start: { mode: oneOf("prep", "skip", "drill") },
+  turn_sent: { n: intIn(1, 6) },
+  debrief_viewed: { score_bucket: oneOf(...SCORE_BUCKETS), difficulty: oneOf(...DIFFICULTIES) },
+  debrief_failed: {},
+  share_clicked: { platform: oneOf("x", "li", "copy", "native", "download") },
+  history_opened: {},
+  history_exported: {},
+  drill_started: { type: oneOf(...DRILL_TYPES) },
+  drill_completed: { type: oneOf(...DRILL_TYPES), score_bucket: oneOf(...SCORE_BUCKETS) },
+  rate_limited: {},
+  api_error: { kind: oneOf("turn", "debrief", "drill") },
+  strategy_guessed: { correct: bool },
+};
+
+/** True when props has exactly the schema's keys and every value passes its check. */
+export function isValidEvent(event: string, props: unknown): boolean {
+  if (!Object.prototype.hasOwnProperty.call(SCHEMA, event)) return false;
+  if (typeof props !== "object" || props === null || Array.isArray(props)) return false;
+  const checks = SCHEMA[event as EventName] as Record<string, Check>;
+  const keys = Object.keys(props);
+  const expected = Object.keys(checks);
+  if (keys.length !== expected.length) return false;
+  return expected.every(
+    (key) => Object.prototype.hasOwnProperty.call(props, key) && checks[key]((props as Record<string, unknown>)[key])
+  );
+}
+
+// ── Helpers ──
+
+/** Bucket a 0–100 score. Out-of-range or non-numeric scores are clamped into the end buckets. */
+export function scoreBucket(score: number): ScoreBucket {
+  const s = Number.isFinite(score) ? score : 0;
+  if (s < 20) return "0-19";
+  if (s < 40) return "20-39";
+  if (s < 60) return "40-59";
+  if (s < 80) return "60-79";
+  return "80-100";
+}
+
+/** Map a ?ref= value to an allowlisted source; anything else is "direct". */
+export function referralSource(search: string): ReferralSource {
+  let ref: string | null = null;
+  try {
+    ref = new URLSearchParams(search).get("ref");
+  } catch {
+    return "direct";
+  }
+  return ref && (REFERRAL_SOURCES as readonly string[]).includes(ref) ? (ref as ReferralSource) : "direct";
+}
+
+function currentSearch(): string {
+  return typeof window === "undefined" ? "" : window.location.search;
+}
+
+function debugEnabled(): boolean {
+  try {
+    return new URLSearchParams(currentSearch()).get("debug_analytics") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Vendor integration point. Deliberately does nothing: no network request, cookie or storage.
+ * To add a provider, call it here with (event, props) — the only data that ever reaches this
+ * function has passed SCHEMA — and update the CSP connect-src and the privacy copy on /about.
+ */
+function send<E extends EventName>(event: E, props: EventProps[E]): void {
+  void event;
+  void props;
+}
+
+// ── Public API ──
+
+export function track<E extends EventName>(event: E, props: EventProps[E]): void {
+  try {
+    if (!isValidEvent(event, props)) {
+      if (debugEnabled()) console.debug(`[analytics] dropped invalid event ${String(event)}`);
+      return;
+    }
+    if (debugEnabled()) console.debug(`[analytics] ${event} ${JSON.stringify(props)}`);
+    send(event, props);
+  } catch {
+    // Analytics must never break the app
+  }
+}
+
+let landingTracked = false;
+
+/** landing_view, at most once per page load (safe under React StrictMode double effects). */
+export function trackLandingView(): void {
+  if (landingTracked) return;
+  landingTracked = true;
+  track("landing_view", { src: referralSource(currentSearch()) });
+}
+
+/** A failed /api/negotiate response: 429 is rate_limited, anything else api_error. */
+export function trackApiFailure(kind: ApiKind, status: number): void {
+  if (status === 429) track("rate_limited", {});
+  else track("api_error", { kind });
+}
+
+/** Test hook: lets unit tests check the once-per-load guard. */
+export function resetAnalyticsForTests(): void {
+  landingTracked = false;
+}

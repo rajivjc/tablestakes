@@ -16,7 +16,7 @@ Multi-turn negotiation simulator + targeted drill trainer. The user negotiates a
 - Vitest 5.1.2 — tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
 - Playwright smoke scripts in `scripts/` (global Playwright, not a project dependency)
 - Vercel deployment at tablestakes-sage.vercel.app
-- No accounts, no auth, no cookies, no database of games. Server-side state is only the daily rate-limit counters in Supabase (hashed IPs, ≤2 days). localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game)
+- No accounts, no auth, no cookies, no database of games. Server-side state is only the daily rate-limit counters in Supabase (hashed IPs, ≤2 days) and anonymous daily event totals (`analytics.daily_events`, ≤13 months). localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game)
 
 ## Architecture
 `app/page.tsx` is a single-page app with state-driven screens: Setup → Prep (optional, "Plan first") → Negotiation → Debrief, plus History (Negotiations / Drills tabs) and Drill Picker → Drill. Static `/about`, `/privacy` and `/terms` pages.
@@ -28,9 +28,9 @@ One AI route, `POST /api/negotiate`, dispatches on `type`:
 
 Strategies, difficulties, curveballs and drill scenarios are sent as ids and resolved server-side from `lib/server/*`; no prompt material reaches the client bundle. Difficulty modifies behaviour independently of strategy.
 
-Other routes: `GET /card` (1080×1350 share PNG from ids and numbers only, dynamic, own rate bucket); `/opengraph-image`, `/twitter-image`, `/icon`, `/apple-icon`, `/icons/{192,512,maskable-512}` (static `next/og` images); `/manifest.webmanifest`; `/sitemap.xml`. No service worker.
+Other routes: `POST /api/events` (anonymous daily event totals via Supabase `public.record_event`; 204, own per-IP cap); `GET /card` (1080×1350 share PNG from ids and numbers only, dynamic, own rate bucket); `/opengraph-image`, `/twitter-image`, `/icon`, `/apple-icon`, `/icons/{192,512,maskable-512}` (static `next/og` images); `/manifest.webmanifest`; `/sitemap.xml`. No service worker.
 
-Client-side features (no model calls): history dashboard, pattern insights, drill recommendation, skill radar, session comparison, lexical tone scoring, export/import, analytics no-op layer.
+Client-side features (no model calls): history dashboard, pattern insights, drill recommendation, skill radar, session comparison, lexical tone scoring, export/import, analytics event layer (enum-only events posted to `/api/events`).
 
 ## Key files
 - `app/page.tsx` — the SPA (all screens, game state, share button, return strip)
@@ -55,8 +55,9 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - `lib/tone.ts` — lexical tone/confidence scoring of the user's messages (`toneProfile`, `toneSummary`, `toneForSession`); deterministic, English only
 - `lib/shareCard.ts` — strict `/card` params (`parseCardParams`) and `buildCardUrl(session)`; ids, integers and flags only
 - `lib/ogCard.tsx` — OG card, share card, dial, icon mark; fonts vendored in `lib/og-fonts/` (OFL)
-- `lib/analytics.ts` — `track(event, props)` over a typed, enum-only event set, re-validated at runtime; no-op unless `?debug_analytics=1`; never pass typed text, AI text, ids or timestamps
-- `components/` — PrepScreen, ChatBubble, MomentumMeter, TurnTimeline, ScoreDial, ToneCard, HistoryScreen, ScoreTrend, StatsRow, PatternInsights, SessionCard, SkillRadar, CompareView (+ ComparePicker), DrillPicker, DrillActive, DrillHistory
+- `lib/analytics.ts` — `track(event, props)` over a typed, enum-only event set, re-validated at runtime and posted to `/api/events` (not under GPC/DNT); logs with `?debug_analytics=1`; never pass typed text, AI text, ids or timestamps
+- `app/api/events/route.ts` + `lib/server/analyticsStore.ts` — event endpoint and the `record_event` call; `components/PassOffer.tsx` — Week Pass interest test on the debrief (`PASS_PRICE_USD`), nothing sold
+- `components/` — PassOffer, PrepScreen, ChatBubble, MomentumMeter, TurnTimeline, ScoreDial, ToneCard, HistoryScreen, ScoreTrend, StatsRow, PatternInsights, SessionCard, SkillRadar, CompareView (+ ComparePicker), DrillPicker, DrillActive, DrillHistory
 - `tests/` — Vitest: one suite per `lib/` module, `api-negotiate.test.ts` (route contract), `card-route.test.ts`, `data.test.ts`, `manifest.test.ts`, server-render component tests in `*.test.tsx` (Oxc automatic JSX runtime set in `vitest.config.ts`)
 - `tests/eval/` — debrief grader reliability eval (`debrief.eval.ts`, synthetic fixtures, README); not run by `npm test`
 - `scripts/smoke*.mjs` — Playwright walks at 375px (and 1280 where layouts change), API stubbed
@@ -79,7 +80,7 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - Strategies, difficulties, curveballs and drill scenarios resolved server-side by id; prompt material only in `lib/server/*`, guarded by `server-only`
 - Stored history sanitised on every read and import; in-progress game validated on read
 - Share image renders ids, integers and flags only; no per-result pages
-- Analytics layer sends nothing; no cookies
+- Analytics: enum-only events re-validated server-side, stored as anonymous daily totals (no IP, id or text); GPC/DNT send nothing; no cookies
 
 ## Commands
 ```bash

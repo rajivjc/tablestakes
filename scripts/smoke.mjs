@@ -66,6 +66,7 @@ const seedDrills = JSON.stringify([
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
+await ctx.route('**/api/events', (r) => r.fulfill({ status: 204, body: '' })); // anonymous usage events
 const page = await ctx.newPage();
 // The deliberate 500 in the debrief-failure flow is the browser's own resource log, not an app error.
 page.on('console', m => { if (m.type() === 'error' && !(expectStubFailures && /status of (500|429)/.test(m.text()))) consoleErrors.push(m.text()); });
@@ -416,6 +417,7 @@ await check('first run setup'); await shot('00-first-run');
 }
 {
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx2.route('**/api/events', (r) => r.fulfill({ status: 204, body: '' })); // anonymous usage events
   const p2 = await ctx2.newPage();
   p2.on('console', m => { if (m.type() === 'error') consoleErrors.push('[1280] ' + m.text()); });
   p2.on('pageerror', e => consoleErrors.push('[1280] pageerror: ' + e.message));
@@ -428,6 +430,7 @@ await check('first run setup'); await shot('00-first-run');
 }
 {
   const ctx3 = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  await ctx3.route('**/api/events', (r) => r.fulfill({ status: 204, body: '' })); // anonymous usage events
   const p3 = await ctx3.newPage();
   p3.on('console', m => { if (m.type() === 'error') consoleErrors.push('[reduced] ' + m.text()); });
   await p3.goto(BASE, { waitUntil: 'domcontentloaded' });
@@ -1154,6 +1157,7 @@ if (process.env.SMOKE_REAL_BASE) {
   rec('── 8. Resumed turn against the real route (' + process.env.SMOKE_REAL_BASE + ') ──');
   const REAL = process.env.SMOKE_REAL_BASE;
   const ctxR = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
+  await ctxR.route('**/api/events', (r) => r.fulfill({ status: 204, body: '' })); // anonymous usage events
   const pr = await ctxR.newPage();
   const realErrors = [];
   pr.on('console', m => { if (m.type() === 'error' && !/status of 500/.test(m.text())) realErrors.push(m.text()); });

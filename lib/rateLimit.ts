@@ -153,3 +153,27 @@ export function takeCardImageToken(ip: string): boolean {
   entry.count++;
   return true;
 }
+
+// ── Analytics events (/api/events) ──
+// Another separate bucket: an event costs one small database write and no model call. The cap
+// stops one client from filling the daily totals; it never touches the negotiate counters.
+
+const eventLimits = new Map<string, RateLimitEntry>();
+export const EVENT_IP_LIMIT = 200; // events per IP per hour
+export const EVENT_WINDOW_MS = 3_600_000;
+
+/** Check and count one analytics event for this IP; false once the hour's EVENT_IP_LIMIT is used. */
+export function takeEventToken(ip: string): boolean {
+  const now = Date.now();
+  for (const [key, entry] of eventLimits) {
+    if (entry.resetAt <= now) eventLimits.delete(key);
+  }
+  const entry = eventLimits.get(ip);
+  if (!entry) {
+    eventLimits.set(ip, { count: 1, resetAt: now + EVENT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= EVENT_IP_LIMIT) return false;
+  entry.count++;
+  return true;
+}

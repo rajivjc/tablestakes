@@ -47,9 +47,12 @@ describe("Privacy page (server render)", () => {
     expect(text).toMatch(/deleted after at most 2 days/);
     expect(text).toMatch(/ids and numbers only/);
     expect(text).toContain("Nothing you typed is in the link or the image.");
-    expect(text).toContain(
-      "We do not use analytics today. If that changes, this page will say so before it happens.",
-    );
+    expect(text).toMatch(/anonymous daily totals/);
+    expect(text).toMatch(/no IP address, no cookie or id, no time of day and nothing you typed/);
+    expect(text).toMatch(/deleted after 13 months/);
+    expect(text).toMatch(/Global Privacy Control or Do Not Track, nothing is sent/);
+    expect(text).toMatch(/Pressing it charges nothing and records nothing about you/);
+    expect(text).not.toMatch(/We do not use analytics/);
   });
 
   it("links to terms and uses no emoji", () => {

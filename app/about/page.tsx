@@ -146,6 +146,7 @@ const PRIVACY: string[] = [
   "To generate replies and scores, your scenario and messages are sent to Anthropic's API for that request.",
   "A game in progress is kept in this tab's sessionStorage so a reload can resume it. It is cleared when the debrief arrives or you start over.",
   "Share result asks the server to draw an image from numbers and ids only: score, opponent, difficulty, scenario type and momentum. Nothing you wrote is sent.",
+  "Usage is counted as anonymous daily totals of fixed event names: no IP, no id, nothing you typed. Browsers with Global Privacy Control or Do Not Track send nothing.",
 ];
 
 function SectionLabel({ index, children }: { index: string; children: React.ReactNode }) {

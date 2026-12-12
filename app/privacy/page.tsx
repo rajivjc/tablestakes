@@ -12,7 +12,8 @@ const SHORT_VERSION: string[] = [
   "No accounts. No cookies. No database of your games.",
   "Your history stays in your browser.",
   "What you type is sent to Anthropic to generate the replies and scores.",
-  "The server keeps one thing: hashed daily request counts, deleted within 2 days.",
+  "The server keeps hashed daily request counts, deleted within 2 days.",
+  "And anonymous daily totals of what was used: no IP, no id, nothing you typed.",
 ];
 
 const linkClass =
@@ -168,8 +169,22 @@ export default function PrivacyPage() {
           <section className="space-y-3">
             <SectionLabel index="07">Analytics</SectionLabel>
             <p className="text-sm text-gray-400 leading-relaxed">
-              We do not use analytics today. If that changes, this page will say so before it
-              happens.
+              We count how the app is used, as anonymous daily totals. When you do certain things,
+              such as finishing a game, opening history or pressing a button on the debrief, your
+              browser sends our own server the name of that event and a few fixed labels (for
+              example the difficulty, or a score band like 60-79). The server adds one to that
+              day&apos;s total in the Supabase database and stores nothing else: no IP address, no
+              cookie or id, no time of day and nothing you typed or the AI wrote. Totals are deleted
+              after 13 months.
+            </p>
+            <p className="text-sm text-gray-400 leading-relaxed">
+              If your browser sends Global Privacy Control or Do Not Track, nothing is sent. No
+              third-party analytics or advertising tools are used.
+            </p>
+            <p className="text-sm text-gray-400 leading-relaxed">
+              The debrief shows an offer for a paid Week Pass. It does not exist yet: we count how
+              many people see it and press it to decide whether to build it. Pressing it charges
+              nothing and records nothing about you.
             </p>
           </section>
 

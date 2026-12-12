@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  EVENTS_ENDPOINT,
   isValidEvent,
+  optedOut,
+  propsKey,
   referralSource,
   resetAnalyticsForTests,
   scoreBucket,
@@ -24,9 +27,12 @@ let debug: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   resetAnalyticsForTests();
   debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+  // Default: a quiet stub, so no test reaches the network. Tests that inspect sends replace it.
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(null, { status: 204 }))));
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   resetAnalyticsForTests();
 });
 
@@ -48,6 +54,8 @@ const VALID: { [E in EventName]: EventProps[E] } = {
   rate_limited: {},
   api_error: { kind: "drill" },
   strategy_guessed: { correct: false },
+  pass_offer_viewed: {},
+  pass_offer_clicked: {},
 };
 
 describe("scoreBucket", () => {
@@ -164,9 +172,9 @@ describe("track", () => {
     expect(() => track("history_opened", {})).not.toThrow();
   });
 
-  it("makes no network, cookie or storage calls", () => {
-    withSearch("?debug_analytics=1");
-    const fetchSpy = vi.fn();
+  it("posts exactly {e, p} to /api/events for each valid event, and touches no storage", () => {
+    withSearch("");
+    const fetchSpy = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
     const beacon = vi.fn();
     const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() };
     vi.stubGlobal("fetch", fetchSpy);
@@ -176,12 +184,68 @@ describe("track", () => {
     for (const [event, props] of Object.entries(VALID)) {
       track(event as EventName, props as never);
     }
-    trackLandingView();
-    trackApiFailure("turn", 500);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledTimes(Object.keys(VALID).length);
+    const calls = fetchSpy.mock.calls as unknown as [string, RequestInit][];
+    for (const [url, init] of calls) {
+      expect(url).toBe(EVENTS_ENDPOINT);
+      expect(init.method).toBe("POST");
+      expect(init.keepalive).toBe(true);
+      expect(init.credentials).toBeUndefined();
+      const body = JSON.parse(String(init.body));
+      expect(Object.keys(body).sort()).toEqual(["e", "p"]);
+      expect(isValidEvent(body.e, body.p)).toBe(true);
+    }
     expect(beacon).not.toHaveBeenCalled();
     expect(storage.getItem).not.toHaveBeenCalled();
     expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing for an invalid event", () => {
+    withSearch("");
+    const fetchSpy = vi.fn(() => Promise.resolve(new Response(null)));
+    vi.stubGlobal("fetch", fetchSpy);
+    vi.stubGlobal("navigator", {});
+    track("turn_sent", { n: 9 });
+    track("turn_sent", { n: 1, text: "hello" } as never);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Global Privacy Control", { globalPrivacyControl: true }],
+    ["Do Not Track", { doNotTrack: "1" }],
+  ])("sends nothing when the browser sends %s", (_label, nav) => {
+    withSearch("?debug_analytics=1");
+    const fetchSpy = vi.fn(() => Promise.resolve(new Response(null)));
+    vi.stubGlobal("fetch", fetchSpy);
+    vi.stubGlobal("navigator", nav);
+    track("history_opened", {});
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(logs()).toEqual(["[analytics] history_opened {}"]);
+  });
+
+  it("a failed send never throws", async () => {
+    withSearch("");
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+    vi.stubGlobal("navigator", {});
+    expect(() => track("history_opened", {})).not.toThrow();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+});
+
+describe("optedOut and propsKey", () => {
+  it("opts out on GPC, DNT=1 or no navigator; not otherwise", () => {
+    expect(optedOut({ globalPrivacyControl: true })).toBe(true);
+    expect(optedOut({ doNotTrack: "1" })).toBe(true);
+    expect(optedOut(undefined)).toBe(true);
+    expect(optedOut({ doNotTrack: "0" })).toBe(false);
+    expect(optedOut({})).toBe(false);
+  });
+
+  it("sorts keys so equal props give the same key", () => {
+    expect(propsKey({ difficulty: "hard", score_bucket: "60-79" })).toBe(
+      propsKey({ score_bucket: "60-79", difficulty: "hard" }),
+    );
+    expect(propsKey({})).toBe("{}");
   });
 });
 
@@ -219,10 +283,13 @@ describe("trackApiFailure", () => {
 });
 
 describe("source guards", () => {
-  it("lib/analytics.ts uses no network, cookie or storage API", () => {
+  it("lib/analytics.ts makes one fetch, to its own endpoint, and uses no cookie or storage API", () => {
     const src = readFileSync(join(ROOT, "lib", "analytics.ts"), "utf8");
+    expect(src.match(/\bfetch\(/g)).toHaveLength(1);
+    expect(src).toMatch(/fetch\(EVENTS_ENDPOINT,/);
+    expect(src).toContain('EVENTS_ENDPOINT = "/api/events"');
     expect(src).not.toMatch(
-      /\bfetch\(|sendBeacon|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie|new Image\(/
+      /sendBeacon|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie|new Image\(|credentials:/
     );
   });
 

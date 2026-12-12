@@ -27,6 +27,7 @@ import HistoryScreen from "@/components/HistoryScreen";
 import DrillPicker from "@/components/DrillPicker";
 import DrillActive from "@/components/DrillActive";
 import PrepScreen, { type PrepPlan } from "@/components/PrepScreen";
+import PassOffer from "@/components/PassOffer";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
 import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
@@ -1907,6 +1908,9 @@ export default function Home() {
                 </button>
               )}
             </div>
+
+            {/* Week Pass interest test: nothing is sold; see components/PassOffer.tsx */}
+            <PassOffer />
           </div>
         )}
 

@@ -46,6 +46,8 @@ async function open(viewport, seed, { scale = 1 } = {}) {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.route('**/api/**', (route) => route.fulfill({ status: 500, body: '{}' }));
+  // Anonymous usage events are expected; any other API call here is a mistake (500 above).
+  await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.evaluate(([s, d]) => {
     localStorage.setItem('tablestakes_sessions', s);

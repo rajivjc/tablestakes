@@ -1,0 +1,115 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type RouteModule = typeof import("@/app/api/events/route");
+
+let route: RouteModule;
+let ipCounter = 0;
+
+function req(body: unknown, opts: { origin?: string | null; ip?: string; raw?: boolean } = {}): NextRequest {
+  const headers: Record<string, string> = {
+    host: "tablestakes.test",
+    "content-type": "application/json",
+    "x-forwarded-for": opts.ip ?? `10.1.0.${++ipCounter % 250}`,
+  };
+  const origin = opts.origin === undefined ? "https://tablestakes.test" : opts.origin;
+  if (origin) headers.origin = origin;
+  return new NextRequest("https://tablestakes.test/api/events", {
+    method: "POST",
+    headers,
+    body: opts.raw ? String(body) : JSON.stringify(body),
+  });
+}
+
+let storeFetch: ReturnType<typeof vi.fn>;
+
+beforeEach(async () => {
+  vi.resetModules(); // fresh in-memory event bucket
+  vi.stubEnv("SUPABASE_URL", "https://store.test/");
+  vi.stubEnv("SUPABASE_SECRET_KEY", "sb_secret_test");
+  storeFetch = vi.fn(async () => new Response(JSON.stringify("ok"), { status: 200 }));
+  vi.stubGlobal("fetch", storeFetch);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  route = await import("@/app/api/events/route");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("POST /api/events", () => {
+  it("stores a valid event as (event, sorted props) and answers 204 with no body", async () => {
+    const res = await route.POST(req({ e: "debrief_viewed", p: { score_bucket: "60-79", difficulty: "hard" } }));
+    expect(res.status).toBe(204);
+    expect(await res.text()).toBe("");
+    expect(storeFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = storeFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://store.test/rest/v1/rpc/record_event");
+    expect((init.headers as Record<string, string>).apikey).toBe("sb_secret_test");
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(JSON.parse(String(init.body))).toEqual({
+      p_event: "debrief_viewed",
+      p_props: '{"difficulty":"hard","score_bucket":"60-79"}',
+    });
+  });
+
+  it("never sends the IP or anything but event and props to the store", async () => {
+    await route.POST(req({ e: "pass_offer_clicked", p: {} }, { ip: "203.0.113.9" }));
+    const body = String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body);
+    expect(body).not.toContain("203.0.113");
+    expect(Object.keys(JSON.parse(body)).sort()).toEqual(["p_event", "p_props"]);
+  });
+
+  it.each([
+    ["unknown event", { e: "page_view", p: {} }],
+    ["free text in props", { e: "turn_sent", p: { n: 1, text: "my salary is 90k" } }],
+    ["out-of-range value", { e: "turn_sent", p: { n: 9 } }],
+    ["extra top-level key", { e: "history_opened", p: {}, id: "abc" }],
+    ["missing props", { e: "history_opened" }],
+    ["array body", [1, 2]],
+    ["inherited event name", { e: "toString", p: {} }],
+  ])("rejects %s with 400 and stores nothing", async (_label, body) => {
+    const res = await route.POST(req(body));
+    expect(res.status).toBe(400);
+    expect(storeFetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects bad JSON and bodies over 1KB", async () => {
+    expect((await route.POST(req("{not json", { raw: true }))).status).toBe(400);
+    const big = { e: "history_opened", p: {}, pad: "x".repeat(2_000) };
+    expect((await route.POST(req(big))).status).toBe(400);
+    expect(storeFetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a foreign or missing origin with 403", async () => {
+    expect((await route.POST(req({ e: "history_opened", p: {} }, { origin: "https://evil.test" }))).status).toBe(403);
+    expect((await route.POST(req({ e: "history_opened", p: {} }, { origin: null }))).status).toBe(403);
+    expect(storeFetch).not.toHaveBeenCalled();
+  });
+
+  it("caps one IP at 200 stored events an hour, silently", async () => {
+    const { EVENT_IP_LIMIT } = await import("@/lib/rateLimit");
+    for (let i = 0; i < EVENT_IP_LIMIT + 5; i++) {
+      const res = await route.POST(req({ e: "history_opened", p: {} }, { ip: "198.51.100.7" }));
+      expect(res.status).toBe(204);
+    }
+    expect(storeFetch).toHaveBeenCalledTimes(EVENT_IP_LIMIT);
+  });
+
+  it("answers 204 when the store fails or is unreachable", async () => {
+    storeFetch.mockResolvedValueOnce(new Response("no", { status: 500 }));
+    expect((await route.POST(req({ e: "history_opened", p: {} }))).status).toBe(204);
+    storeFetch.mockRejectedValueOnce(new Error("down"));
+    expect((await route.POST(req({ e: "history_opened", p: {} }))).status).toBe(204);
+    storeFetch.mockResolvedValueOnce(new Response(JSON.stringify("full"), { status: 200 }));
+    expect((await route.POST(req({ e: "history_opened", p: {} }))).status).toBe(204);
+  });
+
+  it("stores nothing and still answers 204 without the Supabase variables", async () => {
+    vi.stubEnv("SUPABASE_URL", "");
+    const res = await route.POST(req({ e: "history_opened", p: {} }));
+    expect(res.status).toBe(204);
+    expect(storeFetch).not.toHaveBeenCalled();
+  });
+});

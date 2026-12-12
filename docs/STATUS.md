@@ -43,7 +43,7 @@ This file is the current-state record for the project. **Every session should en
 - Conversation-history length and role-alternation validated on every turn.
 
 ### Not built yet
-Phase 3 and Phase 4 (below). No database, no auth, no cookies, no tests.
+Phase 3 and Phase 4 (below). No database, no auth, no cookies. Unit and API-contract tests exist (§4 Tests); UI components are untested.
 
 ---
 
@@ -112,6 +112,25 @@ One build-time notice, unchanged from before: `Using edge runtime on a page curr
 
 **After:** `eslint@9.39.5` + `eslint-config-next@15.5.29` installed and `.eslintrc.json` added (`next/core-web-vitals` + `next/typescript`). `npm run lint` now runs non-interactively and exits 0 with **0 errors, 2 warnings** (the two listed above).
 
+### Tests
+Runner: **Vitest 5.1.2** (`npm test` → `vitest run`), config in `vitest.config.ts` (Node environment, `@/` alias). Deterministic: no network, no API key, `@anthropic-ai/sdk` replaced with `vi.mock`, a hand-written `localStorage` stub, fake timers for rate-limit windows. `npm run lint` now passes `--dir tests --file vitest.config.ts` so the tests are linted too.
+
+**7 test files, 234 tests, all passing.**
+
+| File | Tests | Covers |
+|---|---|---|
+| `tests/parseResponse.test.ts` | 32 | clean / fenced / prose-wrapped / malformed JSON; drill and debrief fallbacks, `languageFlags` filtering, `planAdherence` clamp and omission |
+| `tests/security.test.ts` | 52 | every injection pattern; ordinary negotiation text passes; 2000-char limit; PII redaction (email, SSN, card, phone) |
+| `tests/rateLimit.test.ts` | 14 | 15 sessions/IP/day, 500 sessions/day global, 100 requests/IP/day, 24h reset |
+| `tests/patterns.test.ts` | 26 | the <3-session guard, each of the 8 checks firing and not firing, ordering and the cap of 3 |
+| `tests/storage.test.ts` | 20 | save/get/clear for sessions and drills, caps 50/100, corrupted JSON, storage missing or throwing |
+| `tests/data.test.ts` | 28 | 16 drill scenarios (4 per type, unique ids), 6 curveballs, curveball turn 3 or 4, strategies, difficulties, presets, lookups by id |
+| `tests/api-negotiate.test.ts` | 62 | `/api/negotiate` contract: origin check in production, 413 over 50KB, request type, strategy, history length and role alternation, injection, curveball validation and `max_tokens` 150/100, drill lookup and `temperature: 0.3`, response shapes and score clamping, SDK failure |
+
+The SDK-failure tests describe current behaviour, which is not what the route intends: the handlers are returned without `await`, so a rejected Claude call escapes the route's `try/catch` and Next.js produces the 500, not the route's generic JSON message. Not fixed here.
+
+Not tested: UI components and `app/page.tsx`, prompt wording in `lib/prompts.ts` (only checked indirectly through what the route sends), the OG/Twitter image routes, and the quality of any real model output.
+
 ### npm audit
 
 **Before:** 7 vulnerabilities — 1 critical, 5 high, 1 moderate.
@@ -150,7 +169,7 @@ One build-time notice, unchanged from before: `Using edge runtime on a page curr
 | Console errors | 0 across the whole walkthrough |
 | **375px horizontal overflow** | **none on any screen** — `scrollWidth === clientWidth === 375` on all 14 states checked, and no element rendered outside the viewport |
 
-Not exercised: pattern insights (needs ≥3 sessions within one strategy/difficulty group), rate limiting (requires a deployed IP context), and the quality of any real model output.
+Not exercised in the smoke test: pattern insights (needs ≥3 sessions within one strategy/difficulty group), rate limiting (requires a deployed IP context), and the quality of any real model output. Pattern detection and rate limiting are now covered by unit tests (see Tests above).
 
 ---
 
@@ -165,7 +184,7 @@ Listed, not fixed, because each would change app behaviour, UI, or prompts — o
 5. **`resetGame` resets difficulty but not scenario or strategy.** `app/page.tsx:422` sets `difficulty` back to `"medium"` while leaving `scenario`, `selectedPreset`, and `strategyChoice` as they were. After "New game" the user keeps their old scenario and opponent but silently loses their difficulty choice. Inconsistent either way; pick one.
 6. **`sendTurn`'s `useCallback` dependency array is incomplete** (`app/page.tsx:318`, missing `difficulty` and `requestDebrief`). It happens to work because `difficulty` cannot change mid-negotiation, but it is a stale-closure trap for anyone adding mid-game settings later.
 7. **`momentumHistory` is flagged unused** (`app/page.tsx:67`). It is genuinely used, but only inside a `setMomentumHistory` updater; the read path is obscure enough that the linter cannot see it and nor can a reader.
-8. **No tests at all.** No unit tests over `lib/parseResponse.ts`, `lib/security.ts`, `lib/patterns.ts`, or `lib/rateLimit.ts` — the four files where a silent regression would be hardest to notice. Nothing guards the API route contract either.
+8. ~~**No tests at all.**~~ **Resolved** — Vitest suite added (§4 Tests): all `lib/` logic except prompt wording, plus the `/api/negotiate` contract. Still untested: UI components and `app/page.tsx`.
 9. **Dev-only Next warning:** `Cross origin request detected from 127.0.0.1 to /_next/* resource` — Next 16 will require `allowedDevOrigins` in `next.config.ts`. Affects local development only.
 
 ---

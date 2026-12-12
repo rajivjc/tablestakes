@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint --dir app --dir components --dir lib --dir tests --file vitest.config.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.137.0",
@@ -23,7 +24,8 @@
     "eslint-config-next": "15.5.29",
     "postcss": "8.5.35",
     "tailwindcss": "3.4.19",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   },
   "overrides": {
     "postcss": "$postcss",

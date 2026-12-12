@@ -13,6 +13,7 @@ Multi-turn negotiation simulator + targeted drill trainer. User practices negoti
 - Anthropic API (Claude Haiku) — 13 calls per full negotiation session, 1 call per drill
 - Tailwind CSS 3.4.19 (inline, no separate CSS files beyond globals.css)
 - ESLint 9.39.5 + eslint-config-next 15.5.29 (`.eslintrc.json`)
+- Vitest 5.1.2 — unit and API-contract tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
 - Vercel deployment at tablestakes-sage.vercel.app
 - No database, no auth, no cookies
 - localStorage for session history (negotiations + drills, separate keys)
@@ -48,6 +49,7 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 - `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
 - `app/page.tsx` — main SPA (all 7 screens)
 - `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
+- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
 - `components/` — MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
 
 ## Design DNA
@@ -72,7 +74,8 @@ On Hard difficulty, a curveball (sudden new information) is injected on turn 3 o
 ```bash
 npm run dev    # local development
 npm run build  # production build
-npm run lint   # linting (next lint — deprecated, removed in Next 16)
+npm run lint   # linting (next lint — deprecated, removed in Next 16); covers app, components, lib, tests
+npm test       # vitest run — unit + API-contract tests, no network, no API key needed
 npm audit      # dependency advisories; currently clean
 ```
 

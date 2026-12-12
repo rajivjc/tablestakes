@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint app components lib tests vitest.config.ts",
     "test": "vitest run",
+    "test:bundle": "vitest run tests/bundle.test.ts",
     "eval:debrief": "node --import ./tests/eval/register.mjs tests/eval/debrief.eval.ts"
   },
   "dependencies": {

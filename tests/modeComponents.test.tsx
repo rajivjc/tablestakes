@@ -5,6 +5,8 @@ import DrillPicker from "@/components/DrillPicker";
 import PrepScreen from "@/components/PrepScreen";
 import DrillActive from "@/components/DrillActive";
 import TurnTimeline from "@/components/TurnTimeline";
+import SkillRadar from "@/components/SkillRadar";
+import { clientSkillProfile, skillProfile } from "@/lib/skills";
 
 const text = (html: string) =>
   html.replace(/<[^>]+>/g, " ").replace(/&#x27;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
@@ -95,6 +97,32 @@ describe("DrillPicker", () => {
     }
     expect(t).not.toMatch(/opponent/i);
   });
+
+  it("groups the 21 client drills by the seven moments, in conversation order, numbered 01 to 07", () => {
+    const html = renderToStaticMarkup(<DrillPicker onSelect={noop} onBack={noop} />);
+    const rows = [...html.matchAll(/data-testid="drill-row-([a-z-]+)"/g)].map((m) => m[1]);
+    expect(rows).toEqual(["discovery", "listening", "reframing", "countering", "anchoring", "walking-away", "closing"]);
+    const order = [
+      "Opening with a question",
+      "Showing you heard them",
+      "Moving the talk off price",
+      "Answering a number that doesn’t work",
+      "Stating your number",
+      "Saying no",
+      "Ending with a next step",
+    ].map((m) => t.indexOf(m));
+    expect(order.every((i, k) => i > -1 && (k === 0 || i > order[k - 1]))).toBe(true);
+    for (const line of [
+      "Ask about their situation before you pitch.",
+      "Say back what they said before you answer.",
+      "Name what happens next, who does it and by when.",
+    ]) {
+      expect(t).toContain(line);
+    }
+    expect(t).toMatch(/01 Opening with a question.*07 Ending with a next step/);
+    // Before any history: each moment says it has 3 drills
+    expect((t.match(/3 drills/g) ?? []).length).toBe(7);
+  });
 });
 
 describe("DrillPicker in Personal", () => {
@@ -106,17 +134,78 @@ describe("DrillPicker in Personal", () => {
     for (const skill of ["Anchoring", "Countering", "Walking Away", "Reframing"]) expect(t).toContain(skill);
     expect(t).not.toMatch(/Practice one moment|Stating your number/);
   });
+
+  it("shows exactly today's four types, numbered 01 to 04, and none of the client moments", () => {
+    const html = renderToStaticMarkup(<DrillPicker mode="personal" onSelect={noop} onBack={noop} />);
+    const rows = [...html.matchAll(/data-testid="drill-row-([a-z-]+)"/g)].map((m) => m[1]);
+    expect(rows).toEqual(["anchoring", "countering", "walking-away", "reframing"]);
+    expect(t).toMatch(/01 Anchoring Set the opening frame 02 Countering .* 03 Walking Away .* 04 Reframing Shift the conversation/);
+    expect(t).not.toMatch(/Discovery|Listening|Closing|Opening with a question|drills/);
+  });
 });
 
 describe("DrillActive", () => {
-  it("labels the other side Counterpart in Client conversations and Opponent in Personal", () => {
+  it("labels the other side Client in Client conversations and Opponent in Personal", () => {
     const client = text(renderToStaticMarkup(<DrillActive drillType="anchoring" onBack={noop} onBackToDrills={noop} />));
     expect(client).toContain("Stating your number");
-    expect(client).toContain("Counterpart");
+    expect(client).toContain("Client");
+    expect(client).not.toContain("Opponent");
     const personal = text(renderToStaticMarkup(<DrillActive mode="personal" drillType="anchoring" onBack={noop} onBackToDrills={noop} />));
     expect(personal).toContain("Anchoring");
     expect(personal).toContain("Opponent");
     expect(personal).not.toMatch(/Counterpart|Stating your number/);
+  });
+
+  it("opens a requested client drill, and ignores one from the other mode or type", () => {
+    const html = renderToStaticMarkup(
+      <DrillActive drillType="closing" scenarioId="client-closing-3" onBack={noop} onBackToDrills={noop} />
+    );
+    expect(text(html)).toContain("Agreed in Principle");
+    expect(text(html)).toContain("Ending with a next step");
+    expect(html).toContain('placeholder="Name the next step..."');
+    // A Personal id in Client mode, or a client id of another type, falls back to a client drill of the type
+    for (const scenarioId of ["anchoring-1", "client-discovery-1"]) {
+      const t = text(renderToStaticMarkup(<DrillActive drillType="anchoring" scenarioId={scenarioId} onBack={noop} onBackToDrills={noop} />));
+      expect(t).not.toMatch(/Salary Negotiation Opening|New-Business First Call/);
+      expect(t).toMatch(/Ballpark on a New Project|Stating the Renewal Price|Pricing a Scope Change/);
+    }
+  });
+
+  it("draws Personal drills from the original 16 only, and client drills from the 21", () => {
+    const personalTitles = ["Salary Negotiation Opening", "Freelance Project Pricing", "Used Car Purchase", "Vendor Partnership Terms"];
+    for (let i = 0; i < 12; i++) {
+      const p = text(renderToStaticMarkup(<DrillActive mode="personal" drillType="anchoring" onBack={noop} onBackToDrills={noop} />));
+      expect(personalTitles.some((title) => p.includes(title))).toBe(true);
+      const c = text(renderToStaticMarkup(<DrillActive drillType="anchoring" onBack={noop} onBackToDrills={noop} />));
+      expect(personalTitles.some((title) => c.includes(title))).toBe(false);
+    }
+  });
+});
+
+describe("SkillRadar", () => {
+  it("Personal keeps four axes; Client draws the six competencies", () => {
+    const personal = renderToStaticMarkup(<SkillRadar profile={skillProfile([], [{ id: "d", timestamp: 1, type: "anchoring", scenarioId: "anchoring-1", scenarioTitle: "x", userResponse: "x", score: 60, verdict: "", whatWorked: [], whatToImprove: [] }])} />);
+    expect(personal).toContain('data-axes="4"');
+    expect(personal).toContain('viewBox="0 0 340 280"');
+    expect(text(personal)).toMatch(/ANCHORING .*COUNTERING .*WALKING AWAY .*REFRAMING/);
+
+    const profile = clientSkillProfile([], [
+      { id: "c", timestamp: 1, mode: "client", type: "closing", scenarioId: "client-closing-1", scenarioTitle: "x", userResponse: "x", score: 40, verdict: "", whatWorked: [], whatToImprove: [] },
+    ]);
+    const client = renderToStaticMarkup(<SkillRadar mode="client" profile={profile} />);
+    expect(client).toContain('data-axes="6"');
+    expect(client).toContain('viewBox="0 0 400 280"');
+    const t = text(client);
+    expect(t).toMatch(/DISCOVERY .*LISTENING .*VALUE FRAMING .*OBJECTIONS .*POSITIONS .*CLOSING/);
+    expect(t).toContain("Weakest: closing (40)");
+    expect(t).toContain("1 drill results");
+    // Six-sided grid
+    const grid = client.match(/<polygon points="([^"]+)" fill="none"/)![1];
+    expect(grid.split(" ")).toHaveLength(6);
+  });
+
+  it("renders nothing for a client profile with no evidence", () => {
+    expect(renderToStaticMarkup(<SkillRadar mode="client" profile={clientSkillProfile([], [])} />)).toBe("");
   });
 });
 

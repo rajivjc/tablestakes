@@ -1,17 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DRILL_TYPES, type DrillType } from "@/lib/drillScenarios";
+import { DRILL_TYPES, drillScenariosFor, drillTypesFor, type DrillType } from "@/lib/drillScenarios";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
-import { getDrillResults, getSessions, type DrillResult } from "@/lib/storage";
+import { drillsForMode, getDrillResults, getSessions, type DrillResult } from "@/lib/storage";
 import type { Mode } from "@/lib/modes";
 
 interface DrillPickerProps {
-  onSelect: (type: DrillType) => void;
+  /** A type, and for the recommended client moment the recommended drill. */
+  onSelect: (type: DrillType, scenarioId?: string) => void;
   onBack: () => void;
   /**
-   * "client" (default): client-moment labels ("Practice one moment"). "personal": the game
-   * wording (Quick Drills, skill names first).
+   * "client" (default): the 21 client drills, grouped by the seven client moments ("Practice
+   * one moment"). "personal": the original four types and 16 drills, in the game wording
+   * (Quick Drills, skill names first).
    */
   mode?: Mode;
 }
@@ -19,16 +21,22 @@ interface DrillPickerProps {
 interface TypeStats {
   best: number;
   last: number;
+  /** Distinct drills of this type practised. */
+  practised: number;
 }
 
 /** Best and most recent score per drill type (results are stored newest first). */
 function statsByType(drills: DrillResult[]): Partial<Record<DrillType, TypeStats>> {
   const out: Partial<Record<DrillType, TypeStats>> = {};
+  const seen: Partial<Record<DrillType, Set<string>>> = {};
   for (const d of drills) {
     if (!d || typeof d.score !== "number" || !Number.isFinite(d.score)) continue;
+    const ids = (seen[d.type] ??= new Set());
+    if (d.scenarioId) ids.add(d.scenarioId);
     const cur = out[d.type];
-    if (!cur) out[d.type] = { best: d.score, last: d.score };
+    if (!cur) out[d.type] = { best: d.score, last: d.score, practised: 0 };
     else cur.best = Math.max(cur.best, d.score);
+    out[d.type]!.practised = ids.size;
   }
   return out;
 }
@@ -41,12 +49,18 @@ export default function DrillPicker({ onSelect, onBack, mode = "client" }: Drill
 
   useEffect(() => {
     const sessions = getSessions();
-    const drills = getDrillResults();
-    setStats(statsByType(drills));
+    const all = getDrillResults();
+    // Stats and recommendations read this mode's drill results only
+    setStats(statsByType(drillsForMode(all, mode)));
     // No history at all: no recommendation (recommendDrill would fall back to its default)
-    if (sessions.length === 0 && drills.length === 0) return;
-    setRecommendation(recommendDrill(sessions, drills));
-  }, []);
+    if (sessions.length === 0 && all.length === 0) return;
+    setRecommendation(recommendDrill(sessions, all, mode));
+  }, [mode]);
+
+  const types = drillTypesFor(mode)
+    .map((type) => DRILL_TYPES.find((d) => d.type === type))
+    .filter((d): d is (typeof DRILL_TYPES)[number] => !!d);
+  const perType = (type: DrillType) => drillScenariosFor(mode).filter((s) => s.type === type).length;
 
   return (
     <div className="screen-enter px-4 py-6 space-y-6">
@@ -69,22 +83,24 @@ export default function DrillPicker({ onSelect, onBack, mode = "client" }: Drill
         </div>
       </div>
 
-      {/* Drill cards */}
-      <div className="space-y-3">
-        {DRILL_TYPES.map((drill) => {
+      {/* Drill cards: one per type (Personal) or client moment, in the mode's order */}
+      <div className="space-y-3" data-testid="drill-moments">
+        {types.map((drill, i) => {
           const s = stats[drill.type];
           const recommended = recommendation?.type === drill.type;
+          // Client moments are numbered in conversation order; Personal keeps its codes
+          const code = client ? String(i + 1).padStart(2, "0") : drill.code;
           return (
             <button
               key={drill.type}
-              onClick={() => onSelect(drill.type)}
+              onClick={() => onSelect(drill.type, recommended ? recommendation?.scenarioId : undefined)}
               data-testid={`drill-row-${drill.type}`}
               className={`w-full text-left px-4 py-4 rounded-lg border bg-surface-raised hover:border-muted transition-all group ${
                 recommended ? "border-accent/60" : "border-subtle"
               }`}
             >
               <div className="flex items-start gap-3">
-                <span className="font-mono text-sm text-accent w-6 shrink-0 pt-px">{drill.code}</span>
+                <span className="font-mono text-sm text-accent w-6 shrink-0 pt-px">{code}</span>
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-sm font-medium text-gray-200 group-hover:text-accent transition-colors">
@@ -101,7 +117,9 @@ export default function DrillPicker({ onSelect, onBack, mode = "client" }: Drill
                   </div>
                   <p className="text-xs text-muted">{client ? drill.momentLine : drill.description}</p>
                   {client && (
-                    <p className="text-[10px] font-mono text-muted tracking-wider uppercase mt-1">{drill.label}</p>
+                    <p className="text-[10px] font-mono text-muted tracking-wider uppercase mt-1" data-testid={`drill-count-${drill.type}`}>
+                      {drill.label} · {s ? `${Math.min(s.practised, perType(drill.type))} of ${perType(drill.type)} done` : `${perType(drill.type)} drills`}
+                    </p>
                   )}
                   {recommended && recommendation && (
                     <p className="text-xs text-muted mt-1" data-testid="drill-recommended-reason">

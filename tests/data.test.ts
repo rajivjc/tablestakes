@@ -3,7 +3,18 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CURVEBALLS } from "@/lib/curveballs";
 import { DIFFICULTIES, getDifficultyById } from "@/lib/difficulty";
-import { DRILL_SCENARIOS, DRILL_TYPES, getRandomDrillScenario, type DrillType } from "@/lib/drillScenarios";
+import {
+  ALL_DRILL_TYPES,
+  CLIENT_DRILL_TYPES,
+  DRILL_SCENARIOS,
+  DRILL_TYPES,
+  PERSONAL_DRILL_TYPES,
+  drillScenariosFor,
+  drillTypesFor,
+  getDrillScenarioById,
+  getRandomDrillScenario,
+  type DrillType,
+} from "@/lib/drillScenarios";
 import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
 import { STRATEGIES, getStrategyById } from "@/lib/strategies";
@@ -24,22 +35,82 @@ function unique<T>(values: T[]): boolean {
 
 describe("drill scenarios", () => {
   const types: DrillType[] = ["anchoring", "countering", "walking-away", "reframing"];
+  const clientTypes: DrillType[] = ["discovery", "listening", "reframing", "countering", "anchoring", "walking-away", "closing"];
+  const personal = DRILL_SCENARIOS.filter((s) => s.mode === "personal");
+  const client = DRILL_SCENARIOS.filter((s) => s.mode === "client");
 
-  it("defines the 4 drill types once each", () => {
-    expect(DRILL_TYPES.map((t) => t.type)).toEqual(types);
+  it("defines the 7 drill types once each, the original 4 first", () => {
+    expect(DRILL_TYPES.map((t) => t.type)).toEqual([...types, "discovery", "listening", "closing"]);
+    expect(ALL_DRILL_TYPES).toEqual(DRILL_TYPES.map((t) => t.type));
+    expect(PERSONAL_DRILL_TYPES).toEqual(types);
+    expect(CLIENT_DRILL_TYPES).toEqual(clientTypes);
+    expect(drillTypesFor("personal")).toEqual(types);
+    expect(drillTypesFor("client")).toEqual(clientTypes);
   });
 
-  it("has 16 scenarios with unique ids", () => {
-    expect(DRILL_SCENARIOS).toHaveLength(16);
+  it("gives the new client moments their lines", () => {
+    const by = (t: DrillType) => DRILL_TYPES.find((d) => d.type === t)!;
+    expect([by("discovery").moment, by("discovery").momentLine]).toEqual([
+      "Opening with a question",
+      "Ask about their situation before you pitch.",
+    ]);
+    expect([by("listening").moment, by("listening").momentLine]).toEqual([
+      "Showing you heard them",
+      "Say back what they said before you answer.",
+    ]);
+    expect([by("closing").moment, by("closing").momentLine]).toEqual([
+      "Ending with a next step",
+      "Name what happens next, who does it and by when.",
+    ]);
+  });
+
+  it("has 37 scenarios with unique ids: 16 Personal and 21 client", () => {
+    expect(DRILL_SCENARIOS).toHaveLength(37);
     expect(unique(DRILL_SCENARIOS.map((s) => s.id))).toBe(true);
+    expect(personal).toHaveLength(16);
+    expect(client).toHaveLength(21);
+    expect(drillScenariosFor("personal")).toEqual(personal);
+    expect(drillScenariosFor("client")).toEqual(client);
   });
 
-  it.each(types)("has exactly 4 %s scenarios", (type) => {
-    expect(DRILL_SCENARIOS.filter((s) => s.type === type)).toHaveLength(4);
+  it.each(types)("has exactly 4 Personal %s scenarios", (type) => {
+    expect(personal.filter((s) => s.type === type)).toHaveLength(4);
   });
 
-  it("prefixes each id with its type", () => {
-    for (const s of DRILL_SCENARIOS) expect(s.id.startsWith(`${s.type}-`)).toBe(true);
+  it.each(clientTypes)("has exactly 3 client %s scenarios", (type) => {
+    expect(client.filter((s) => s.type === type)).toHaveLength(3);
+  });
+
+  it("keeps the Personal ids, prefixed with the type; client ids are client-<type>-<n>", () => {
+    for (const s of personal) expect(s.id).toMatch(new RegExp(`^${s.type}-[1-4]$`));
+    for (const s of client) expect(s.id).toMatch(new RegExp(`^client-${s.type}-[1-3]$`));
+  });
+
+  it("keeps Personal drills on the four original types", () => {
+    for (const s of personal) expect(types).toContain(s.type);
+  });
+
+  it("uses no real company names or regulated products in client drills", () => {
+    const text = client.map((s) => [s.title, s.context, s.opponentStatement, s.batna ?? ""].join(" ")).join(" ");
+    expect(text).not.toMatch(/\b(Inc|Ltd|LLC|plc|GmbH)\b|insurance|mortgage|pension|invest|loan|medical|pharma/i);
+    expect(text).not.toMatch(/\bopponent\b/i);
+  });
+
+  it("returns a client scenario of the requested type, and never the excluded one", () => {
+    for (const type of clientTypes) {
+      for (const r of [0, 0.5, 0.999]) {
+        vi.spyOn(Math, "random").mockReturnValue(r);
+        const s = getRandomDrillScenario(type, `client-${type}-1`, "client");
+        expect(s.type).toBe(type);
+        expect(s.mode).toBe("client");
+        expect(s.id).not.toBe(`client-${type}-1`);
+      }
+    }
+  });
+
+  it("finds a drill by id, and nothing for an unknown or non-string id", () => {
+    expect(getDrillScenarioById("client-closing-2")?.type).toBe("closing");
+    for (const bad of ["client-closing-9", "", 7, null, undefined]) expect(getDrillScenarioById(bad)).toBeUndefined();
   });
 
   it("fills every text field and has 3 grading criteria per scenario", () => {
@@ -58,8 +129,12 @@ describe("drill scenarios", () => {
     }
   });
 
-  it("returns a scenario of the requested type", () => {
-    for (const type of types) expect(getRandomDrillScenario(type).type).toBe(type);
+  it("returns a Personal scenario of the requested type by default", () => {
+    for (const type of types) {
+      const s = getRandomDrillScenario(type);
+      expect(s.type).toBe(type);
+      expect(s.mode).toBe("personal");
+    }
   });
 
   it("never returns the excluded scenario", () => {

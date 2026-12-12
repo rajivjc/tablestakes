@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, type ChangeEvent } from "react";
 import {
   getSessions,
   getDrillResults,
+  drillsForMode,
   clearSessions,
   exportHistory,
   importHistory,
@@ -13,7 +14,8 @@ import {
   type SessionResult,
   type DrillResult,
 } from "@/lib/storage";
-import { skillProfile, hasSkillEvidence } from "@/lib/skills";
+import { skillProfile, clientSkillProfile, hasSkillEvidence } from "@/lib/skills";
+import type { Mode } from "@/lib/modes";
 import SkillRadar from "./SkillRadar";
 import CompareView, { ComparePicker } from "./CompareView";
 import { detectPatterns } from "@/lib/patterns";
@@ -29,6 +31,11 @@ interface HistoryScreenProps {
   onNewSession: () => void;
   /** Opens the drill picker; enables the "Try a one-move drill" call to action on an empty Drills tab. */
   onOpenDrills?: () => void;
+  /**
+   * The current mode, for the skill radar only. "personal" (default): the four skill axes, as
+   * before. "client": the six scorecard competencies, from client sessions and client drills.
+   */
+  mode?: Mode;
 }
 
 type HistoryTab = "negotiations" | "drills";
@@ -39,7 +46,7 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export default function HistoryScreen({ onBack, onNewSession, onOpenDrills }: HistoryScreenProps) {
+export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode = "personal" }: HistoryScreenProps) {
   const [sessions, setSessions] = useState<SessionResult[]>([]);
   // Read for the skill radar only; DrillHistory keeps its own list
   const [drills, setDrills] = useState<DrillResult[]>([]);
@@ -177,7 +184,12 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills }: Hi
       </div>
 
       {/* Skill radar: both tabs, once there is enough history */}
-      {compareMode === "off" && hasSkillEvidence(sessions.length, drills.length) && <SkillRadar profile={skillProfile(sessions, drills)} />}
+      {compareMode === "off" &&
+        (mode === "client"
+          ? hasSkillEvidence(sessions.filter((s) => s.mode === "client").length, drillsForMode(drills, "client").length) && (
+              <SkillRadar mode="client" profile={clientSkillProfile(sessions, drills)} />
+            )
+          : hasSkillEvidence(sessions.length, drillsForMode(drills, "personal").length) && <SkillRadar profile={skillProfile(sessions, drills)} />)}
 
       {/* Tab content */}
       {activeTab === "negotiations" && (

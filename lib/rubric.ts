@@ -26,19 +26,39 @@ export interface CompetencyInfo {
   label: string;
   /** Short label for tight spaces, e.g. "Discovery". */
   short: string;
-  /** The drill type that practises this competency, or null when no drill does yet. */
-  drill: DrillType | null;
+  /**
+   * The client drill type recommended for this competency (lib/patterns.ts recommendDrill). In
+   * Personal mode only the four Personal types (anchoring, countering, walking away, reframing)
+   * are used, so discovery, listening and closing have no Personal drill.
+   */
+  drill: DrillType;
 }
 
 /** Display order. The overall score and every downstream view use this order for ties. */
 export const COMPETENCIES: readonly CompetencyInfo[] = [
-  { id: "discovery", label: "Discovery and questioning", short: "Discovery", drill: null },
-  { id: "listening", label: "Listening and acknowledging", short: "Listening", drill: null },
+  { id: "discovery", label: "Discovery and questioning", short: "Discovery", drill: "discovery" },
+  { id: "listening", label: "Listening and acknowledging", short: "Listening", drill: "listening" },
   { id: "value", label: "Value framing", short: "Value framing", drill: "reframing" },
   { id: "objections", label: "Handling objections", short: "Objections", drill: "countering" },
   { id: "positions", label: "Positions and concessions", short: "Positions", drill: "anchoring" },
-  { id: "closing", label: "Closing and next steps", short: "Closing", drill: null },
+  { id: "closing", label: "Closing and next steps", short: "Closing", drill: "closing" },
 ];
+
+/**
+ * The competency a client drill is graded against, and whose radar axis its score feeds.
+ * Walking away is a positions skill (using an alternative, leaving cleanly), so both anchoring
+ * and walking-away drills grade against positions and concessions. Countering is graded as
+ * objection handling, matching the drill recommended for that competency.
+ */
+export const DRILL_COMPETENCY: Readonly<Record<DrillType, CompetencyId>> = {
+  discovery: "discovery",
+  listening: "listening",
+  reframing: "value",
+  countering: "objections",
+  anchoring: "positions",
+  "walking-away": "positions",
+  closing: "closing",
+};
 
 export const COMPETENCY_IDS: readonly CompetencyId[] = COMPETENCIES.map((c) => c.id);
 

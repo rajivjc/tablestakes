@@ -35,7 +35,8 @@ const CALL_FLOW: { when: string; calls: string; detail: string }[] = [
   {
     when: "Quick Drill",
     calls: "1",
-    detail: "Grader. Score, one-line verdict, what worked, what to improve.",
+    detail:
+      "Grader. Score, one-line verdict, what worked, what to improve. A client drill is graded against the one rubric competency it practises, at temperature 0.",
   },
 ];
 
@@ -296,8 +297,14 @@ export default function AboutPage() {
                 turn-by-turn review.
               </p>
               <p>
-                Quick Drills are the short version: one prompt, one reply, one grade. Four skills
-                (anchoring, countering, walking away, reframing), four scenarios each.
+                Drills are the short version: one line from the other side, one reply, one grade.
+                In Client conversations there are 21, three for each of seven moments: opening with
+                a question, showing you heard them, moving the talk off price, answering a number
+                that doesn&apos;t work, stating your number, saying no, and ending with a next step.
+                Each is graded against the one rubric competency it practises, with the same written
+                descriptions the judge uses, plus three checks for that situation. Personal keeps
+                the original 16: four skills (anchoring, countering, walking away, reframing), four
+                scenarios each.
               </p>
             </div>
           </section>
@@ -378,6 +385,10 @@ export default function AboutPage() {
                 It measures whether the same level comes back on every run, whether the quotes
                 match the player&apos;s words, whether stronger conversations outrank weaker ones, and
                 whether changing a single line moves the skill that line is about.
+              </p>
+              <p>
+                The run below covers the judge of the full conversation. The client drill grader
+                has had no run of its own yet: it is in validation.
               </p>
             </div>
             <div data-testid="judge-run" className="space-y-3">

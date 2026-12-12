@@ -19,6 +19,8 @@ import { MAX_TOKENS } from "@/lib/server/model";
 import { getServerPackById } from "@/lib/server/packs";
 import { packBriefing } from "@/lib/packs";
 import { STANCE_REASON_MAX_WORDS } from "@/lib/momentum";
+import { buildClientDrillPrompt, clientDrillUserMessage, getDrillSystemPrompt } from "@/lib/prompts";
+import { DRILL_COMPETENCY, competencyInfo } from "@/lib/rubric";
 
 const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
 
@@ -929,6 +931,58 @@ describe("drill", () => {
     expect(args.messages).toEqual([
       { role: "user", content: "Grade this drill response. Return only the JSON object." },
     ]);
+  });
+
+  it("grades a client drill against its competency, at temperature 0, with the reply in the user message", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
+    const userResponse = "Before I pitch anything: what happened when the server went down, and what did it cost you?";
+    const res = await POST(makeRequest(drillBody({ scenarioId: "client-discovery-1", userResponse })));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(DRILL_JSON);
+    const server = getServerDrillScenarioById("client-discovery-1")!;
+    const args = callArgs()[0];
+    expect(args.model).toBe(MODEL);
+    expect(args.temperature).toBe(0);
+    expect(args.max_tokens).toBe(300);
+    expect(args.system).toBe(
+      buildClientDrillPrompt("discovery", "Opening with a question", server.context, server.opponentStatement, server.gradingFocus)
+    );
+    expect(args.system).not.toContain(userResponse);
+    expect(args.messages).toEqual([{ role: "user", content: clientDrillUserMessage(userResponse) }]);
+  });
+
+  it("resolves every client drill id and grades it against the competency its type maps to", async () => {
+    for (const s of DRILL_SCENARIOS.filter((d) => d.mode === "client")) {
+      mockCreate.mockClear();
+      mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
+      const res = await POST(makeRequest(drillBody({ scenarioId: s.id, userResponse: "A plain reply." }), { ip: `203.0.113.${DRILL_SCENARIOS.indexOf(s)}` }));
+      expect(res.status, s.id).toBe(200);
+      const label = competencyInfo(DRILL_COMPETENCY[s.type])!.label;
+      expect(callArgs()[0].system).toContain(`Grade only this competency: ${label}.`);
+      if (s.batna) expect(callArgs()[0].system).toContain(`The user's alternative: ${s.batna}`);
+    }
+  });
+
+  it("refuses an unknown client drill id", async () => {
+    for (const scenarioId of ["client-discovery-4", "client-anchoring-0", "discovery-1"]) {
+      const res = await POST(makeRequest(drillBody({ scenarioId })));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Invalid scenario" });
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Personal drill call as it was: temperature 0.3, the reply in the system prompt", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
+    const body = drillBody();
+    await POST(makeRequest(body));
+    const server = getServerDrillScenarioById("anchoring-1")!;
+    const args = callArgs()[0];
+    expect(args.temperature).toBe(0.3);
+    expect(args.system).toBe(
+      getDrillSystemPrompt(server.type, server.context, server.opponentStatement, body.userResponse, server.gradingFocus, server.batna)
+    );
+    expect(args.messages).toEqual([{ role: "user", content: "Grade this drill response. Return only the JSON object." }]);
   });
 
   it("clamps the drill score to 0-100", async () => {

@@ -5,6 +5,8 @@ import {
   buildMomentumPrompt,
   buildDebriefPrompt,
   getDrillSystemPrompt,
+  buildClientDrillPrompt,
+  clientDrillUserMessage,
 } from "@/lib/prompts";
 import { parseResponse, parseDebriefResponse, parseDrillResponse } from "@/lib/parseResponse";
 import { checkRateLimit, checkRequestRateLimit } from "@/lib/rateLimit";
@@ -19,6 +21,7 @@ import { cleanStanceReason } from "@/lib/momentum";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
+import { DRILL_TYPES } from "@/lib/drillScenarios";
 import { formatDebriefTranscript, debriefRequestBody, userMessagesOf } from "@/lib/server/debrief";
 import { readModelText } from "@/lib/server/modelText";
 import {
@@ -738,24 +741,39 @@ async function handleDrill(body: DrillRequest, ip: string) {
     return NextResponse.json({ error: usage.reason }, { status: 429 });
   }
 
-  const systemPrompt = getDrillSystemPrompt(
-    scenario.type,
-    scenario.context,
-    scenario.opponentStatement,
-    body.userResponse,
-    scenario.gradingFocus,
-    scenario.batna
-  );
+  // Client drills: graded against one rubric competency, at temperature 0 like the debrief
+  // judge, with the reply in the user message. Personal drills: the original prompt and call.
+  const competency = scenario.mode === "client" ? scenario.competency : undefined;
+  const clientDrill = competency !== undefined;
+  const systemPrompt = competency
+    ? buildClientDrillPrompt(
+        competency,
+        DRILL_TYPES.find((d) => d.type === scenario.type)?.moment ?? scenario.type,
+        scenario.context,
+        scenario.opponentStatement,
+        scenario.gradingFocus,
+        scenario.batna
+      )
+    : getDrillSystemPrompt(
+        scenario.type,
+        scenario.context,
+        scenario.opponentStatement,
+        body.userResponse,
+        scenario.gradingFocus,
+        scenario.batna
+      );
 
   const result = await client.messages.create({
     model: MODEL_ID,
     max_tokens: MAX_TOKENS.drill,
-    temperature: 0.3,
+    temperature: clientDrill ? 0 : 0.3,
     system: systemPrompt,
     messages: [
       {
         role: "user",
-        content: "Grade this drill response. Return only the JSON object.",
+        content: clientDrill
+          ? clientDrillUserMessage(body.userResponse)
+          : "Grade this drill response. Return only the JSON object.",
       },
     ],
   }, {

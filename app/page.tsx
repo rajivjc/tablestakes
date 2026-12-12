@@ -324,6 +324,8 @@ export default function Home() {
 
   // Drill state
   const [activeDrillType, setActiveDrillType] = useState<DrillType | null>(null);
+  // A recommended client drill to open first (the return strip or the picker's tagged row)
+  const [activeDrillScenarioId, setActiveDrillScenarioId] = useState<string | undefined>(undefined);
 
   // Prep plan state
   const [prepPlan, setPrepPlan] = useState<PrepPlan | null>(null);
@@ -386,8 +388,8 @@ export default function Home() {
           }
         : null
     );
-    setDrillRec(sessions.length > 0 || drills.length > 0 ? recommendDrill(sessions, drills) : null);
-  }, [screen, storageAvailable]);
+    setDrillRec(sessions.length > 0 || drills.length > 0 ? recommendDrill(sessions, drills, mode) : null);
+  }, [screen, storageAvailable, mode]);
 
   const savePrefs = (next: { planFirst: boolean; mode: Mode }) => {
     try {
@@ -1037,9 +1039,10 @@ export default function Home() {
     setScreen("drill-picker");
   };
 
-  const startDrill = (type: DrillType) => {
+  const startDrill = (type: DrillType, scenarioId?: string) => {
     track("drill_started", { type });
     setActiveDrillType(type);
+    setActiveDrillScenarioId(scenarioId);
     setScreen("drill-active");
   };
 
@@ -1271,7 +1274,7 @@ export default function Home() {
                     <button
                       onClick={() => {
                         track("start", { mode: "drill" });
-                        startDrill(drillRec.type);
+                        startDrill(drillRec.type, drillRec.scenarioId);
                       }}
                       className="min-h-[44px] -my-1 text-left text-xs font-mono text-accent hover:text-accent-bright transition-colors underline decoration-accent/40 underline-offset-4"
                     >
@@ -2160,6 +2163,7 @@ export default function Home() {
         {screen === "drill-active" && activeDrillType && (
           <DrillActive
             drillType={activeDrillType}
+            scenarioId={activeDrillScenarioId}
             onBack={() => setScreen("drill-picker")}
             onBackToDrills={() => setScreen("drill-picker")}
             mode={mode}
@@ -2172,6 +2176,7 @@ export default function Home() {
             onBack={resetGame}
             onNewSession={resetGame}
             onOpenDrills={startDrillPicker}
+            mode={mode}
           />
         )}
       </div>

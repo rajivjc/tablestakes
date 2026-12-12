@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DRILL_COMPETENCY,
   COMPETENCIES,
   COMPETENCY_IDS,
   COMPETENCY_WEIGHTS,
@@ -32,15 +33,29 @@ describe("rubric v1", () => {
     expect(Object.keys(COMPETENCY_WEIGHTS).sort()).toEqual([...COMPETENCY_IDS].sort());
   });
 
-  it("maps the drillable competencies to a drill type", () => {
+  it("maps every competency to the client drill type that practises it", () => {
     expect(Object.fromEntries(COMPETENCIES.map((c) => [c.id, c.drill]))).toEqual({
-      discovery: null,
-      listening: null,
+      discovery: "discovery",
+      listening: "listening",
       value: "reframing",
       objections: "countering",
       positions: "anchoring",
-      closing: null,
+      closing: "closing",
     });
+  });
+
+  it("grades each client drill type against one competency, consistent with the recommendation map", () => {
+    expect(DRILL_COMPETENCY).toEqual({
+      discovery: "discovery",
+      listening: "listening",
+      reframing: "value",
+      countering: "objections",
+      anchoring: "positions",
+      "walking-away": "positions",
+      closing: "closing",
+    });
+    // The drill recommended for a competency is graded against that competency
+    for (const c of COMPETENCIES) expect(DRILL_COMPETENCY[c.drill]).toBe(c.id);
   });
 
   it("has server-side anchors for every competency and level", () => {

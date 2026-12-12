@@ -8,7 +8,7 @@
 
 import type { Difficulty } from "./difficulty";
 import { SKILL_KEYWORDS } from "./patterns";
-import type { DrillType } from "./drillScenarios";
+import type { PersonalDrillType as DrillType } from "./drillScenarios";
 import type { SessionResult } from "./storage";
 
 export interface Delta {

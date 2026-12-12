@@ -612,3 +612,109 @@ describe("detectPatterns: sessions without an overall score", () => {
     expect(detectPatterns([session(80), sc({}, null), session(75)])).toEqual([]);
   });
 });
+
+// ── recommendDrill in Client conversations ──
+
+/** A client scorecard session. */
+const csc = (levels: Partial<Record<CompetencyId, 0 | 1 | 2 | 3>>): SessionResult => ({ ...sc(levels), mode: "client" });
+
+let clientDrillCounter = 0;
+/** A client drill result; newest first when created in order (timestamps fall). */
+function cdr(type: DrillResult["type"], score: number, n = 1): DrillResult {
+  clientDrillCounter++;
+  return { ...dr(type, score), id: `c${clientDrillCounter}`, mode: "client", schemaVersion: 2, scenarioId: `client-${type}-${n}` };
+}
+
+const CLIENT_ORDER = ["discovery", "listening", "reframing", "countering", "anchoring", "walking-away", "closing"] as const;
+
+describe("recommendDrill: Client conversations", () => {
+  const expected: [CompetencyId, DrillResult["type"]][] = [
+    ["discovery", "discovery"],
+    ["listening", "listening"],
+    ["value", "reframing"],
+    ["objections", "countering"],
+    ["positions", "anchoring"],
+    ["closing", "closing"],
+  ];
+
+  it.each(expected)("recommends the client drill for a weak %s (%s), unpractised, with a short reason", (id, type) => {
+    const levels = Object.fromEntries(COMPETENCY_IDS.map((c) => [c, 3])) as Record<CompetencyId, 3>;
+    const r = recommendDrill([csc({ ...levels, [id]: 1 })], [], "client");
+    expect(r).toMatchObject({ type, rule: "competency", scenarioId: `client-${type}-1` });
+    expect(r.reason.split(/\s+/).length).toBeLessThanOrEqual(12);
+    expect(r.reason).toMatch(/scorecards/);
+  });
+
+  it("names the first client drill of that type not yet practised", () => {
+    const drills = [cdr("discovery", 50, 1), cdr("discovery", 55, 2)];
+    expect(recommendDrill([csc({ discovery: 1 })], drills, "client").scenarioId).toBe("client-discovery-3");
+  });
+
+  it("once all three are practised, names the one practised longest ago", () => {
+    // Newest first: 2, then 3, then 1 (oldest)
+    const drills = [cdr("closing", 50, 2), cdr("closing", 50, 3), cdr("closing", 50, 1)];
+    expect(recommendDrill([csc({ closing: 1 })], drills, "client").scenarioId).toBe("client-closing-1");
+  });
+
+  it("reads client sessions and client drills only", () => {
+    // A Personal scorecard with weak discovery, and Personal drills, change nothing
+    const personalWeak = sc({ discovery: 1 });
+    expect(recommendDrill([personalWeak], allDrills(20), "client")).toMatchObject({ type: "discovery", rule: "default" });
+  });
+
+  it("skips a client moment just drilled well", () => {
+    const r = recommendDrill([csc({ listening: 1, closing: 2 })], [cdr("listening", 90, 1), cdr("listening", 85, 2)], "client");
+    expect(r).toMatchObject({ type: "closing", rule: "competency" });
+  });
+
+  it("keeps the plan rule first", () => {
+    const planned = { ...csc({ discovery: 1 }), planAdherence: { score: 20, assessment: "", stuckTo: [], deviations: [] } };
+    expect(recommendDrill([planned], [], "client")).toMatchObject({ type: "walking-away", rule: "plan", scenarioId: "client-walking-away-1" });
+  });
+
+  it("then an untried moment, in conversation order, naming it", () => {
+    const r = recommendDrill([], [cdr("discovery", 90)], "client");
+    expect(r).toMatchObject({ type: "listening", rule: "untried", reason: "Not tried yet: showing you heard them." });
+  });
+
+  it("then the weakest moment average below 60, else the default", () => {
+    const every = ["discovery", "listening", "reframing", "countering", "anchoring", "walking-away", "closing"] as const;
+    const low = every.map((t) => cdr(t, t === "closing" ? 30 : 70));
+    expect(recommendDrill([], low, "client")).toMatchObject({ type: "closing", rule: "weakest" });
+    const high = every.map((t) => cdr(t, 75));
+    expect(recommendDrill([], high, "client")).toMatchObject({ type: "discovery", rule: "default", reason: "Start with a question. The rest follows from the answer." });
+  });
+
+  it("every client reason is one deadpan line of at most 12 words", () => {
+    const reasons = [
+      ...COMPETENCY_IDS.map((id) => recommendDrill([csc({ [id]: 1 })], [], "client").reason),
+      // The untried reason for each moment: every other moment already practised
+      ...CLIENT_ORDER.map((t) => {
+        const r = recommendDrill([], CLIENT_ORDER.filter((o) => o !== t).map((o) => cdr(o, 90)), "client");
+        expect(r).toMatchObject({ type: t, rule: "untried" });
+        return r.reason;
+      }),
+      recommendDrill([], [], "client").reason,
+    ];
+    for (const reason of reasons) {
+      expect(reason.split(/\s+/).filter(Boolean).length, reason).toBeLessThanOrEqual(12);
+      expect(reason).toMatch(/\.$/);
+    }
+  });
+});
+
+describe("recommendDrill: Personal ignores client drills", () => {
+  it("gives the same recommendation with or without client drill results", () => {
+    const sessions = [rs({ missed: ["No anchor"] }), rs({ missed: ["No anchor"] })];
+    const personal = [dr("anchoring", 50)];
+    const clientDrills = [cdr("anchoring", 95), cdr("anchoring", 95), cdr("discovery", 10)];
+    expect(recommendDrill(sessions, [...clientDrills, ...personal])).toEqual(recommendDrill(sessions, personal));
+    expect(recommendDrill([], clientDrills)).toEqual(recommendDrill([], []));
+  });
+
+  it("never recommends a client-only type, and names no scenario", () => {
+    const r = recommendDrill([sc({ discovery: 1, listening: 1, closing: 1 })], []);
+    expect(["anchoring", "countering", "walking-away", "reframing"]).toContain(r.type);
+    expect(r).not.toHaveProperty("scenarioId");
+  });
+});

@@ -74,6 +74,14 @@ describe("About page (server render)", () => {
     expect(text).not.toMatch(/In validation/);
   });
 
+  it("describes the drills: 21 client drills over seven moments, graded per competency; Personal keeps 16", () => {
+    expect(text).toMatch(/In Client conversations there are 21, three for each of seven moments/);
+    expect(text).toMatch(/graded against the one rubric competency it practises/);
+    expect(text).toMatch(/Personal keeps the original 16/);
+    // No live run of the drill grader yet: no numbers, and said plainly
+    expect(text).toMatch(/The client drill grader has had no run of its own yet: it is in validation\./);
+  });
+
   it("uses no emoji", () => {
     expect(text).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
   });

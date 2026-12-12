@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { SCENARIOS } from "@/lib/scenarios";
 import { STRATEGIES, getRandomStrategy } from "@/lib/strategies";
@@ -20,7 +20,7 @@ import { clearInProgress, loadInProgress, saveInProgress, type InProgressGame } 
 import MomentumMeter from "@/components/MomentumMeter";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import ScoreDial, { prefersReducedMotion } from "@/components/ScoreDial";
-import TurnTimeline from "@/components/TurnTimeline";
+import TurnTimeline, { turnRowId, type TurnDetail } from "@/components/TurnTimeline";
 import HistoryScreen from "@/components/HistoryScreen";
 import DrillPicker from "@/components/DrillPicker";
 import DrillActive from "@/components/DrillActive";
@@ -174,7 +174,9 @@ export default function Home() {
   // Debrief state
   const [debrief, setDebrief] = useState<DebriefData | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  // Staged reveal: 0 = dial counting, 1 = strategy line shown, 2 = key takeaway shown
+  // Debrief turn rows expanded (1-based turn numbers)
+  const [expandedTurns, setExpandedTurns] = useState<number[]>([]);
+  // Staged reveal: 0 = dial counting, 1 = key takeaway shown, 2 = strategy line shown
   const [revealStage, setRevealStage] = useState(0);
   const revealTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -455,7 +457,6 @@ export default function Home() {
       saveSession(result);
       setSessionCount((prev) => prev + 1);
       setShowToast(true);
-      setTimeout(() => setShowToast(false), 2000);
     },
     [storageAvailable, activeStrategy, scenario, isCustomScenario, difficulty, prepPlan, curveball, curveballTurn]
   );
@@ -588,6 +589,8 @@ export default function Home() {
   // Reveal the debrief and save the session (exactly once per game)
   const showDebrief = (data: DebriefData, finalMessages: Message[], guess: StrategyGuess | null) => {
     clearRevealTimers();
+    setExpandedTurns([]);
+    setShowToast(false);
     setRevealStage(0);
     setDebrief(data);
     setScreen("debrief");
@@ -622,6 +625,40 @@ export default function Home() {
     setGuessAnswered(false);
     setStrategyGuess(null);
     setHeldDebrief(null);
+  };
+
+  // Debrief turn rows: You / Them / momentum delta from the game's own messages and
+  // momentum history (index 0 is the 50 baseline, so turn N's delta is m[N] − m[N−1]).
+  const turnDetails = useMemo<TurnDetail[]>(() => {
+    const out: TurnDetail[] = [];
+    for (let n = 1; n <= TOTAL_TURNS; n++) {
+      const user = messages[(n - 1) * 2];
+      const them = messages[(n - 1) * 2 + 1];
+      if (!user || !them) break;
+      const prev = momentumHistory[n - 1];
+      const cur = momentumHistory[n];
+      out.push({
+        user: user.content,
+        them: them.content,
+        delta: typeof prev === "number" && typeof cur === "number" ? cur - prev : null,
+        curveball: !!curveball && curveballTurn === n,
+      });
+    }
+    return out;
+  }, [messages, momentumHistory, curveball, curveballTurn]);
+
+  const toggleTurn = (turn: number) =>
+    setExpandedTurns((open) => (open.includes(turn) ? open.filter((t) => t !== turn) : [...open, turn]));
+
+  // Language-flag "Turn N" tag: expand row N and bring it into view
+  const jumpToTurn = (turn: number) => {
+    setExpandedTurns((open) => (open.includes(turn) ? open : [...open, turn]));
+    requestAnimationFrame(() => {
+      document.getElementById(turnRowId(turn))?.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "center",
+      });
+    });
   };
 
   // Resume a game from before a reload
@@ -782,6 +819,8 @@ export default function Home() {
   // Reset
   const resetGame = () => {
     setConfirmNewGame(false);
+    setExpandedTurns([]);
+    setShowToast(false);
     clearRevealTimers();
     setRevealStage(0);
     setScreen("setup");
@@ -1425,19 +1464,47 @@ export default function Home() {
           <div className="screen-enter px-4 py-6 space-y-8 pb-24">
             {/* Capturable area */}
             <div ref={debriefRef} className="space-y-8">
-              {/* Score dial */}
-              <div className="pt-4" data-testid="debrief-dial">
+              {/* Score dial, with the plan score beside it in prep-mode games */}
+              <div className="relative pt-4" data-testid="debrief-dial">
                 <ScoreDial score={debrief.overallScore} countUp onCountEnd={handleCountEnd} />
+                {debrief.planAdherence && (
+                  <span
+                    data-testid="plan-chip"
+                    className={`absolute top-4 right-0 text-[11px] font-mono px-2 py-1 rounded border ${
+                      debrief.planAdherence.score >= 70
+                        ? "border-emerald-400/30 text-emerald-400"
+                        : debrief.planAdherence.score >= 40
+                          ? "border-amber-400/30 text-amber-400"
+                          : "border-red-400/30 text-red-400"
+                    }`}
+                  >
+                    Plan {debrief.planAdherence.score}
+                  </span>
+                )}
                 <p className="text-[11px] font-mono text-muted text-center mt-2">
                   AI assessment. Not professional advice.
                 </p>
               </div>
 
-              {/* Strategy reveal (fades in after the count) */}
+              {/* Key takeaway (fades in first after the count) */}
+              <section
+                data-testid="key-takeaway"
+                data-reveal
+                className={`bg-surface-raised border border-accent/20 rounded-lg p-4 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}
+              >
+                <p className="text-xs font-mono text-accent tracking-wider uppercase mb-2">
+                  Key Takeaway
+                </p>
+                <p className="text-sm text-gray-200 leading-relaxed">
+                  {debrief.keyTakeaway}
+                </p>
+              </section>
+
+              {/* Strategy reveal, with the guess line (fades in after the takeaway) */}
               <div
                 data-testid="strategy-reveal"
                 data-reveal
-                className={`text-center space-y-1 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}
+                className={`text-center space-y-1 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 2 ? "opacity-100" : "opacity-0"}`}
               >
                 {strategyChoice === "random" ? (
                   <>
@@ -1487,31 +1554,100 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Turn-by-turn timeline */}
+              {/* What worked / Missed: two columns from sm up */}
+              {((debrief.tacticsUsed && debrief.tacticsUsed.length > 0) ||
+                (debrief.missedOpportunities && debrief.missedOpportunities.length > 0)) && (
+                <div data-testid="worked-missed" className="grid grid-cols-1 sm:grid-cols-2 gap-8 sm:gap-6">
+                  {debrief.tacticsUsed && debrief.tacticsUsed.length > 0 && (
+                    <section data-testid="worked" className="space-y-3">
+                      <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                        What worked
+                      </h2>
+                      <div className="space-y-2">
+                        {debrief.tacticsUsed.map((tactic, i) => (
+                          <div key={i} className="flex items-start gap-2 text-sm text-gray-300">
+                            <span className="text-accent mt-0.5 shrink-0">·</span>
+                            <span>{tactic}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {debrief.missedOpportunities && debrief.missedOpportunities.length > 0 && (
+                    <section data-testid="missed" className="space-y-3">
+                      <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                        Missed
+                      </h2>
+                      <div className="space-y-2">
+                        {debrief.missedOpportunities.map((opp, i) => (
+                          <div key={i} className="flex items-start gap-2 text-sm text-gray-400">
+                            <span className="text-subtle mt-0.5 shrink-0">·</span>
+                            <span>{opp}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </div>
+              )}
+
+              {/* Turn by turn (rows expand to You / Them / momentum delta) */}
               <section className="space-y-3">
                 <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
                   Turn-by-Turn Analysis
                 </h2>
-                <TurnTimeline annotations={debrief.annotations} />
+                <TurnTimeline
+                  annotations={debrief.annotations}
+                  details={turnDetails}
+                  expanded={expandedTurns}
+                  onToggle={toggleTurn}
+                />
               </section>
 
-              {/* Key takeaway */}
-              <section
-                data-testid="key-takeaway"
-                data-reveal
-                className={`bg-surface-raised border border-accent/20 rounded-lg p-4 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 2 ? "opacity-100" : "opacity-0"}`}
-              >
-                <p className="text-xs font-mono text-accent tracking-wider uppercase mb-2">
-                  Key Takeaway
-                </p>
-                <p className="text-sm text-gray-200 leading-relaxed">
-                  {debrief.keyTakeaway}
-                </p>
-              </section>
-
-              {/* Plan Adherence */}
+              {/* Language Flags */}
+              {debrief.languageFlags && debrief.languageFlags.length > 0 && (
+                <section className="space-y-3">
+                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
+                    Language Analysis
+                  </h2>
+                  <div className="space-y-2.5">
+                    {debrief.languageFlags.map((flag, i) => (
+                      <div
+                        key={i}
+                        className="bg-surface-raised border border-subtle rounded-lg px-3 py-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${flagBadgeColor[flag.type] || "bg-subtle/50 text-muted"}`}
+                          >
+                            {flag.label}
+                          </span>
+                          {flag.turnNumber >= 1 && flag.turnNumber <= turnDetails.length ? (
+                            <button
+                              type="button"
+                              onClick={() => jumpToTurn(flag.turnNumber)}
+                              aria-label={`Show turn ${flag.turnNumber}`}
+                              className="-my-3 -mr-2 min-h-[44px] min-w-[44px] px-2 shrink-0 text-[10px] font-mono text-muted hover:text-accent underline decoration-subtle underline-offset-4 transition-colors"
+                            >
+                              Turn {flag.turnNumber}
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-mono text-muted shrink-0">
+                              Turn {flag.turnNumber}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm text-gray-300 leading-relaxed">
+                          {flag.detail}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+              {/* Plan adherence detail */}
               {debrief.planAdherence && (
-                <section className="space-y-4">
+                <section data-testid="plan-detail" className="space-y-4">
                   <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
                     Plan Adherence
                   </h2>
@@ -1558,76 +1694,6 @@ export default function Home() {
                 </section>
               )}
 
-              {/* Tactics Used */}
-              {debrief.tacticsUsed && debrief.tacticsUsed.length > 0 && (
-                <section className="space-y-3">
-                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                    Tactics Identified
-                  </h2>
-                  <div className="space-y-2">
-                    {debrief.tacticsUsed.map((tactic, i) => (
-                      <div
-                        key={i}
-                        className="flex items-start gap-2 text-sm text-gray-300"
-                      >
-                        <span className="text-accent mt-0.5 shrink-0">·</span>
-                        <span>{tactic}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Missed Opportunities */}
-              {debrief.missedOpportunities && debrief.missedOpportunities.length > 0 && (
-                <section className="space-y-3">
-                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                    Missed Opportunities
-                  </h2>
-                  <div className="space-y-2">
-                    {debrief.missedOpportunities.map((opp, i) => (
-                      <div
-                        key={i}
-                        className="flex items-start gap-2 text-sm text-gray-400"
-                      >
-                        <span className="text-subtle mt-0.5 shrink-0">·</span>
-                        <span>{opp}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {/* Language Flags */}
-              {debrief.languageFlags && debrief.languageFlags.length > 0 && (
-                <section className="space-y-3">
-                  <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
-                    Language Analysis
-                  </h2>
-                  <div className="space-y-2.5">
-                    {debrief.languageFlags.map((flag, i) => (
-                      <div
-                        key={i}
-                        className="bg-surface-raised border border-subtle rounded-lg px-3 py-2.5 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${flagBadgeColor[flag.type] || "bg-subtle/50 text-muted"}`}
-                          >
-                            {flag.label}
-                          </span>
-                          <span className="text-[10px] font-mono text-muted shrink-0">
-                            Turn {flag.turnNumber}
-                          </span>
-                        </div>
-                        <p className="text-sm text-gray-300 leading-relaxed">
-                          {flag.detail}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
             </div>
 
             {/* Share buttons */}
@@ -1662,6 +1728,11 @@ export default function Home() {
                   {isSaving ? "Saving..." : "Download"}
                 </button>
               </div>
+              {showToast && (
+                <p data-testid="session-saved" className="text-[11px] font-mono text-muted">
+                  Session saved to history.
+                </p>
+              )}
             </section>
 
             {/* Actions */}
@@ -1710,14 +1781,6 @@ export default function Home() {
         )}
       </div>
 
-      {/* Session saved toast */}
-      {showToast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 toast-enter">
-          <div className="bg-surface-raised border border-subtle rounded-lg px-4 py-2 text-sm text-muted shadow-lg">
-            Session saved
-          </div>
-        </div>
-      )}
     </main>
   );
 }

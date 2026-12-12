@@ -76,7 +76,8 @@ ranked independently by people with negotiation-coaching experience, and replace
 with their consensus.
 
 **Live run (12 December 2026):** 14 fixtures × 20 runs = 280 calls at temperature 0, the
-Personal-mode prompt (the harness default). Modal-level agreement 100% for every competency,
+Personal-mode prompt (the harness default) on main after row 49. Row 50 has since changed one
+context-only line ("approach" became "profile"); the rubric and rules are unchanged. Modal-level agreement 100% for every competency,
 overall SD 0 on every fixture, Spearman rho 0.837, 0% weak-over-strong inversions, 3 of 4
 minimal pairs moved the targeted competency (positions-worse did not), verbatim quotes
 2,060/2,060, 0 parse failures. Strong fixtures separate cleanly; mediocre and weak overlap. The

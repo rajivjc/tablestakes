@@ -117,8 +117,10 @@ describe("debrief wording by mode", () => {
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
   const plan = { batna: "B", walkAway: "W", openingStrategy: "" };
 
-  it("Personal mode is byte for byte the prompt the live eval measured", () => {
-    // Changing the Personal prompt invalidates the published eval results: re-run the eval first.
+  it("Personal mode is unchanged since the live eval's follow-up (row 50)", () => {
+    // The 12 December live run measured the Personal prompt as it stood after row 49. It differs
+    // from this pin only by approach -> profile in the context-only line (row 50). Any further
+    // change to the Personal prompt moves away from the measured wording: re-run the eval first.
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false))).toBe(
       "40b4aec073676d7fbf46757b6f5d580f23ccc0c97c1330ea0c30fdf8980e859d"
     );

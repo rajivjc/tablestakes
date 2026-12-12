@@ -209,8 +209,9 @@ Keep verdict under 20 words. Keep each bullet point under 15 words.`;
  * the same words earn the same rating whatever the opponent's setting.
  *
  * In Client conversations the other side is "the client" in the context line, the transcript
- * labels (formatDebriefTranscript) and every sentence the grader writes. Personal mode keeps the
- * prompt the offline eval measured, byte for byte (tests pin it).
+ * labels (formatDebriefTranscript) and every sentence the grader writes. The Personal prompt is
+ * pinned by SHA-256 in the tests. It differs from the prompt the 12 December live eval measured
+ * only by approach -> profile in the context-only line (row 50).
  */
 export function buildDebriefPrompt(
   scenario: string,

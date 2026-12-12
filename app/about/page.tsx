@@ -142,7 +142,7 @@ const EVIDENCE: Item[] = [
   {
     term: "Sealed sessions",
     detail:
-      "The server, not your browser, decides who plays the other side and any curveball, keeps that in a sealed token, and signs every reply. The judge only reads a transcript whose every reply the server signed, so an invented or edited reply never reaches the score. It does not stop a retry: a turn or a review can be requested again and the preferred version kept.",
+      "The server, not your browser, picks any random strategy and curveball, seals who plays the other side in a token, and signs every reply. The judge only reads a transcript whose every reply the server signed, so an invented or edited reply never reaches the score. It does not stop a retry: a turn or a review can be requested again and the preferred version kept.",
   },
 ];
 
@@ -412,7 +412,8 @@ export default function AboutPage() {
                   The conversations are synthetic and ranked by the author, not by expert raters. So
                   this shows the judge is consistent and checks its evidence, not that its ratings
                   agree with an expert&apos;s. The run used the Personal wording of the judge&apos;s
-                  prompt; Client conversations differ only in calling the other side the client.
+                  prompt. Client conversations use the same rubric and rules with client wording; that
+                  version has not yet had its own run.
                 </p>
               </div>
             </div>

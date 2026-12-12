@@ -1885,10 +1885,14 @@ export default function Home() {
               </p>
               <Link
                 href="/about#assessment"
+                target="_blank"
+                rel="noopener noreferrer"
                 data-testid="debrief-how-assessed"
                 className="-my-3 min-h-[44px] inline-flex items-center text-[11px] font-mono text-muted hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
               >
                 How this is assessed
+                {/* A new tab: the live review (share, Week Pass) is not restorable once left */}
+                <span className="sr-only"> (opens in a new tab)</span>
               </Link>
             </div>
             {/* Desktop (lg): two columns. Left: the scorecard, next time, rewrites, flags and the

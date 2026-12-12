@@ -709,6 +709,17 @@ await check('debrief (no prep)'); await shot('03-debrief');
     const how = await page.getByTestId('debrief-how-assessed').getAttribute('href');
     const howBox = await page.getByTestId('debrief-how-assessed').boundingBox();
     assert(how === '/about#assessment' && howBox && howBox.height >= 43.5, `L3. the debrief links "How this is assessed" to /about#assessment with a 44px target ${JSON.stringify({ how, h: howBox && howBox.height })}`);
+    // L3a. The link opens a new tab, so the live review is still there when the reader comes back
+    const target = await page.getByTestId('debrief-how-assessed').getAttribute('target');
+    const [popup] = await Promise.all([page.context().waitForEvent('page'), page.getByTestId('debrief-how-assessed').click()]);
+    await popup.waitForLoadState('domcontentloaded');
+    const popupUrl = popup.url();
+    const popupHasSection = await popup.locator('#assessment').count();
+    await popup.close();
+    await page.bringToFront();
+    const stillDebrief = await page.getByTestId('debrief-scorecard-column').isVisible();
+    assert(target === '_blank' && /\/about#assessment$/.test(popupUrl) && popupHasSection === 1 && stillDebrief,
+      `L3a. "How this is assessed" opens /about#assessment in a new tab and the debrief stays on screen ${JSON.stringify({ target, popupUrl, popupHasSection, stillDebrief })}`);
   }
   await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(300);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);

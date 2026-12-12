@@ -128,6 +128,13 @@ describe("cleanStanceReason", () => {
     expect(cleanStanceReason("Price moved 5%.")).toBe("Price moved 5%.");
   });
 
+  it("keeps quotes that do not wrap the whole reason", () => {
+    expect(cleanStanceReason('"Budget" worries outweigh "value"')).toBe('"Budget" worries outweigh "value"');
+    expect(cleanStanceReason("“Budget” worries outweigh “value”")).toBe(
+      "“Budget” worries outweigh “value”"
+    );
+  });
+
   it("caps a very long single run of text", () => {
     expect(cleanStanceReason("x".repeat(500))!.length).toBeLessThanOrEqual(120);
   });

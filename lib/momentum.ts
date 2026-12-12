@@ -61,7 +61,7 @@ export function cleanStanceReason(raw: unknown): string | null {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^[-\u2010-\u2015\u2022*\s]+/, "")
-    .replace(/^["\u201C](.*)["\u201D]$/, "$1")
+    .replace(/^["\u201C]([^"\u201C\u201D]*)["\u201D]$/, "$1")
     .trim();
   if (!line || !/[\p{L}\p{N}]/u.test(line) || /[{}<>]/.test(line)) return null;
   const words = line.split(" ");

@@ -1,6 +1,6 @@
 # TableStakes — Project Status
 
-Last updated: 2026-12-12 (refresh session, maintenance only)
+Last updated: 2026-12-12 (add-unit-tests session: Vitest suite, no application source changed)
 
 This file is the current-state record for the project. **Every session should end by updating it.**
 
@@ -37,10 +37,10 @@ This file is the current-state record for the project. **Every session should en
 - Rate limiting: 15 sessions/day per IP + 500/day global (`lib/rateLimit.ts`).
 - 50KB request size limit.
 - PII redaction on AI output.
-- Error sanitisation — the client gets a generic message, never a stack trace.
+- Error sanitisation — the client gets a generic message, never a stack trace. (A failed Claude call bypasses the route's own message and gets Next's default 500 instead; see §5 item 10.)
 - CSP and related security headers in `next.config.ts`.
-- Strategy, difficulty, drill scenario, and curveball text all resolved **server-side** by id; the client never supplies prompt content.
-- Conversation-history length and role-alternation validated on every turn.
+- Strategy, difficulty, drill scenario, and curveball text all resolved **server-side** by id on turn and drill requests. The debrief still takes `strategyLabel` and `strategyDescription` from the client (see §5 item 12).
+- Conversation-history length and role-alternation validated on every turn (but `turnNumber` itself is not type-checked, and only the latest user message is injection-checked; see §5 items 11–12).
 
 ### Not built yet
 Phase 3 and Phase 4 (below). No database, no auth, no cookies. Unit and API-contract tests exist (§4 Tests); UI components are untested.
@@ -82,6 +82,7 @@ Refresh session, 2026-12-12. All updates stayed inside the current major version
 | `typescript` | 5.8.2 | 5.9.3 | kept on 5.x (7.x exists) |
 | `eslint` | — | 9.39.5 | **new** — lint was broken before, see §4 |
 | `eslint-config-next` | — | 15.5.29 | **new** |
+| `vitest` | — | 5.1.2 | **new** — add-unit-tests session, see §4 Tests |
 
 Two `overrides` were added to `package.json` to clear high-severity advisories in transitive dependencies:
 
@@ -91,6 +92,8 @@ Two `overrides` were added to `package.json` to clear high-severity advisories i
 | `"sharp": "^0.35.6"` | Next declares `^0.34.3 \|\| ^0.35.5`; npm had resolved 0.34.5. 0.35.6 is inside Next's own range. |
 
 Also updated via lockfile only (no `package.json` change): `postcss-selector-parser` 6.1.2 → 6.1.6.
+
+Add-unit-tests session, lockfile only (pulled in by `vitest`'s dependency tree): `@jridgewell/sourcemap-codec` 1.5.5 → 1.6.0, `tinyglobby` 0.2.15 → 0.2.17.
 
 No application source file was changed in this session. The only non-dependency edits are the new `.eslintrc.json`, `docs/STATUS.md`, and `CLAUDE.md`.
 
@@ -115,7 +118,7 @@ One build-time notice, unchanged from before: `Using edge runtime on a page curr
 ### Tests
 Runner: **Vitest 5.1.2** (`npm test` → `vitest run`), config in `vitest.config.ts` (Node environment, `@/` alias). Deterministic: no network, no API key, `@anthropic-ai/sdk` replaced with `vi.mock`, a hand-written `localStorage` stub, fake timers for rate-limit windows. `npm run lint` now passes `--dir tests --file vitest.config.ts` so the tests are linted too.
 
-**7 test files, 234 tests, all passing.**
+**7 test files, 251 tests, all passing.**
 
 | File | Tests | Covers |
 |---|---|---|
@@ -125,9 +128,9 @@ Runner: **Vitest 5.1.2** (`npm test` → `vitest run`), config in `vitest.config
 | `tests/patterns.test.ts` | 26 | the <3-session guard, each of the 8 checks firing and not firing, ordering and the cap of 3 |
 | `tests/storage.test.ts` | 20 | save/get/clear for sessions and drills, caps 50/100, corrupted JSON, storage missing or throwing |
 | `tests/data.test.ts` | 28 | 16 drill scenarios (4 per type, unique ids), 6 curveballs, curveball turn 3 or 4, strategies, difficulties, presets, lookups by id |
-| `tests/api-negotiate.test.ts` | 62 | `/api/negotiate` contract: origin check in production, 413 over 50KB, request type, strategy, history length and role alternation, injection, curveball validation and `max_tokens` 150/100, drill lookup and `temperature: 0.3`, response shapes and score clamping, SDK failure |
+| `tests/api-negotiate.test.ts` | 79 | `/api/negotiate` contract: origin check in production, 413 over 50KB, request type, strategy, history length and role alternation (integer `turnNumber` only), injection, curveball validation and `max_tokens` 150/100, drill lookup and `temperature: 0.3`, response shapes and score clamping, route-level rate limits (100 requests/IP across all types, 15 sessions/IP, 500 global), SDK failure; plus characterization tests for the gaps in §5 items 10–13 |
 
-The SDK-failure tests describe current behaviour, which is not what the route intends: the handlers are returned without `await`, so a rejected Claude call escapes the route's `try/catch` and Next.js produces the 500, not the route's generic JSON message. Not fixed here.
+Some route tests pin current behaviour that looks wrong: the SDK-failure tests (§5 item 10), the `turnNumber is not type-checked` block (item 11), the `client-supplied text that is not validated` block (item 12) and the turn-1 quota test (item 13). They are characterization tests, not specs: each must be changed when the matching source fix lands. No source was fixed here.
 
 Not tested: UI components and `app/page.tsx`, prompt wording in `lib/prompts.ts` (only checked indirectly through what the route sends), the OG/Twitter image routes, and the quality of any real model output.
 
@@ -186,6 +189,10 @@ Listed, not fixed, because each would change app behaviour, UI, or prompts — o
 7. **`momentumHistory` is flagged unused** (`app/page.tsx:67`). It is genuinely used, but only inside a `setMomentumHistory` updater; the read path is obscure enough that the linter cannot see it and nor can a reader.
 8. ~~**No tests at all.**~~ **Resolved** — Vitest suite added (§4 Tests): all `lib/` logic except prompt wording, plus the `/api/negotiate` contract. Still untested: UI components and `app/page.tsx`.
 9. **Dev-only Next warning:** `Cross origin request detected from 127.0.0.1 to /_next/* resource` — Next 16 will require `allowedDevOrigins` in `next.config.ts`. Affects local development only.
+10. **Handlers returned without `await` in `POST`** (`app/api/negotiate/route.ts:115-119`). `return handleTurn(...)` inside the `try` hands back the pending promise, so a rejected `client.messages.create` call escapes the route's `try/catch`. The client gets Next's default 500 instead of `{ "error": "Something went wrong. Try again." }`, and the route's `console.error` never runs. Pinned by `tests/api-negotiate.test.ts` "SDK failures", which must change when this is fixed (`return await handleTurn(...)`).
+11. **`turnNumber` is not type-checked** (`route.ts:143`, `:167`, `:187`). The expected history length is `(turnNumber - 1) * 2 + 1`, the injection check runs only when the last message is from the user, and the session limit applies only when `turnNumber === 1`. With `turnNumber: 1.5` a history of `[user, assistant]` passes, so the injection check is skipped and the session limit never applies; `turnNumber: "1"` (a string) also skips the session limit; `turnNumber: 0.5` passes an empty history to the SDK. The per-IP 100-request limit still applies. Fix: reject anything that is not an integer in `1..totalTurns`. Pinned by the `turnNumber is not type-checked` tests.
+12. **Client-supplied text that skips `validateInput`.** On turns, only the latest user message is checked: earlier user turns and every assistant turn are client-controlled and forwarded unchanged (forged history; assistant turns are not even wrapped in tags). On debriefs, the whole transcript (`messages`), `strategyLabel` and `strategyDescription` are interpolated into the prompt unchecked, and `strategyId` is echoed back in the response without being resolved. Fix: validate every message, and resolve strategy label/description server-side from `strategyId`. Pinned by the `client-supplied text that is not validated` tests.
+13. **Rejected turn-1 requests use up session quota** (`route.ts:151`). `incrementRateLimit` runs before the strategy, history and injection checks, so 15 invalid turn-1 requests lock an IP out for the day and also count toward the 500/day global limit. Fix: increment after validation, as `incrementRequestRateLimit` already does. Pinned by "turn 1 requests rejected after the session check still use up session quota".
 
 ---
 
@@ -200,4 +207,5 @@ Reconstructed from git history; one line per session.
 | 3 | 2026-04-07 | `f0ee4bd`, `ae04778` (#10–#11) | Drill Mode — 1-turn targeted exercises; then the drill audit fixes (server-side scenario lookup, clean reset, defensive guard). |
 | 4 | 2026-04-07 | `aee92dd`, `8d7246a` (#12–#13) | Easy/Medium/Hard difficulty tiers; pre-negotiation prep mode plus difficulty audit fixes. |
 | 5 | 2026-04-07 | `e9c2cf8`, `260192b`, `1064ef2` (#14–#16) | Curveball injection on Hard; `max_tokens` bumped to 150 on curveball turns; mobile overflow and layout fixes for 375px. |
-| 6 | 2026-12-12 | this branch (`refresh-dec-2026`) | Maintenance refresh, no behaviour change. Dependencies updated inside their current majors, npm audit taken from 7 vulnerabilities (1 critical) to 0, ESLint installed and `npm run lint` made to work for the first time, full 375px smoke test run with the API stubbed, and this file created. |
+| 6 | 2026-12-12 | `1ebce39` (#17, `refresh-dec-2026`) | Maintenance refresh, no behaviour change. Dependencies updated inside their current majors, npm audit taken from 7 vulnerabilities (1 critical) to 0, ESLint installed and `npm run lint` made to work for the first time, full 375px smoke test run with the API stubbed, and this file created. |
+| 7 | 2026-12-12 | this branch (`add-unit-tests`) | Vitest suite added: 7 files, 251 tests, no network or API key, `@anthropic-ai/sdk` mocked. `npm test` added; `npm run lint` widened to `tests/` and `vitest.config.ts`. No application source changed. Four suspected route bugs recorded as §5 items 10–13 and pinned by characterization tests. |

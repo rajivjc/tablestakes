@@ -28,7 +28,7 @@ One AI route, `POST /api/negotiate`, dispatches on `type`:
 
 Strategies, difficulties, curveballs and drill scenarios are sent as ids and resolved server-side from `lib/server/*`; no prompt material reaches the client bundle. Difficulty modifies behaviour independently of strategy.
 
-Other routes: `POST /api/events` (anonymous daily event totals via Supabase `public.record_event`; 204, own per-IP cap); `GET /card` (1080×1350 share PNG from ids and numbers only, dynamic, own rate bucket); `/opengraph-image`, `/twitter-image`, `/icon`, `/apple-icon`, `/icons/{192,512,maskable-512}` (static `next/og` images); `/manifest.webmanifest`; `/sitemap.xml`. No service worker.
+Other routes: `GET /api/keepalive` (daily Vercel cron in `vercel.json`, pings Supabase `public.keepalive()` so the free project does not pause; `CRON_SECRET` locks it to the cron); `POST /api/events` (anonymous daily event totals via Supabase `public.record_event`; 204, own per-IP cap); `GET /card` (1080×1350 share PNG from ids and numbers only, dynamic, own rate bucket); `/opengraph-image`, `/twitter-image`, `/icon`, `/apple-icon`, `/icons/{192,512,maskable-512}` (static `next/og` images); `/manifest.webmanifest`; `/sitemap.xml`. No service worker.
 
 Client-side features (no model calls): history dashboard, pattern insights, drill recommendation, skill radar, session comparison, lexical tone scoring, export/import, analytics event layer (enum-only events posted to `/api/events`).
 

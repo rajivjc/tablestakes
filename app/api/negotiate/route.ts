@@ -11,7 +11,7 @@ import {
 import { parseResponse, parseDebriefResponse, parseDrillResponse, parseEvaluatorReply } from "@/lib/parseResponse";
 import { checkRateLimit, checkRequestRateLimit } from "@/lib/rateLimit";
 import { takeUsage } from "@/lib/server/sharedRateLimit";
-import { validateInput, redactPII } from "@/lib/security";
+import { validateInput, redactPII, injectionPatternIndex } from "@/lib/security";
 import { type Difficulty } from "@/lib/difficulty";
 import { getStrategyById } from "@/lib/strategies";
 import { getServerStrategyById } from "@/lib/server/strategies";
@@ -602,12 +602,27 @@ async function handleTurn(body: TurnRequest, ip: string) {
   const evaluator = parseEvaluatorReply(momentum.text);
   const score = evaluator.score ?? 50;
   const reason = evaluator.reason ? redactPII(evaluator.reason) : null;
+  // Shape only, never the text: enough to tell an unreadable reply from a reason the cleaner refused.
+  if (!momentum.incomplete && (evaluator.score === null || !reason)) {
+    console.error(
+      `API notice: momentum ${evaluator.score === null ? "reply had no score" : "reason not shown"} ` +
+        `(${momentum.text.length} chars, reason key ${/"reason"\s*:/.test(momentum.text) ? "present" : "absent"})`
+    );
+  }
 
   // The reply comes back as an assistant turn on every later request, where it must pass the
   // same validation as user input. A reply that would not (empty, or tripping the injection
   // filter) is not sent, so the client keeps a history it can continue; the user can retry.
   if (!validateInput(aiMessage).valid) {
-    console.error("API error: opponent reply failed validation");
+    // Which check failed, never the text
+    const pattern = typeof aiMessage === "string" ? injectionPatternIndex(aiMessage) : -1;
+    const why =
+      typeof aiMessage !== "string" || aiMessage.trim().length === 0
+        ? "empty"
+        : aiMessage.length > 2000
+          ? "too long"
+          : `injection pattern ${pattern}`;
+    console.error(`API error: opponent reply failed validation (${why})`);
     return NextResponse.json(
       { error: "Something went wrong. Try again." },
       { status: 500 }

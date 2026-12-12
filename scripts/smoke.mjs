@@ -1191,6 +1191,27 @@ rec('── 12. Wiring: Delivery card, return strip, drills CTA, New game keeps 
   await reset();
 }
 {
+  // W2c: last game is a scorecard with one competency observed → no overall number in the strip
+  // (W2's two seeded sessions are put back afterwards; W5 counts them)
+  const keep = await page.evaluate(() => localStorage.getItem('tablestakes_sessions'));
+  await page.evaluate(() => {
+    const turns = Array.from({ length: 6 }, (_, i) => ({ turnNumber: i + 1, userMessage: `I need 165 for move ${i + 1}.`, aiResponse: 'No.', momentum: 50 }));
+    const rate = (id, level) => ({ id, level, evidence: level ? [{ turn: 1, quote: 'I need 165' }] : [], why: level ? 'Named a number.' : 'Not observed in this conversation.' });
+    const scorecard = { rubricVersion: 1, competencies: ['discovery', 'listening', 'value', 'objections', 'positions', 'closing'].map((id) => rate(id, id === 'positions' ? 2 : 0)),
+      rewrites: [], nextTime: '', languageFlags: [] };
+    localStorage.setItem('tablestakes_sessions', JSON.stringify([{ id: 'n1', timestamp: '2026-12-09T10:00:00.000Z', schemaVersion: 2,
+      scenario: { title: 'Salary Negotiation', description: 'Seeded.', isCustom: false }, strategy: { id: 'hardball', name: 'Hardball' }, difficulty: 'hard',
+      score: null, momentum: [50, 50, 50, 50, 50, 50, 50], turns, scorecard,
+      debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: '' } }]));
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  const stripText = ((await page.getByTestId('return-strip').textContent().catch(() => '')) || '').trim();
+  assert(/^Last time vs Hardball: not enough evidence for an overall score\./.test(stripText), `W2c. no-overall strip reads "${stripText}"`);
+  await page.evaluate((v) => localStorage.setItem('tablestakes_sessions', v), keep);
+  await page.reload({ waitUntil: 'networkidle' });
+  await reset();
+}
+{
   // W3: empty Drills tab → "Try a one-move drill" opens the picker
   await page.locator('header').getByRole('button', { name: /History/ }).click(); await page.waitForTimeout(600);
   await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(400);

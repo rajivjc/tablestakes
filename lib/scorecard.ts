@@ -6,7 +6,8 @@
  * Checks (verifyScorecard):
  * - Every quote must be a verbatim substring of the user message of the turn it cites, after
  *   whitespace normalisation only (runs of whitespace become one space; nothing else changes,
- *   not case, not punctuation). Quotes that are not are dropped.
+ *   not case, not punctuation). It must not start or end mid-word, and it must be at least two
+ *   words or eight characters unless it is the whole message (isVerbatim). Others are dropped.
  * - A level of 1 or more with no surviving quote becomes 0, with why = UNVERIFIED_WHY.
  * - A rewrite whose `original` is not verbatim in its turn is dropped.
  * - A language flag whose quote is not verbatim in its turn is dropped.
@@ -99,12 +100,37 @@ export function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** True when `quote` appears in `message` exactly, after whitespace normalisation of both. */
+/** A quote shorter than this (and under MIN_QUOTE_WORDS words) must be the whole message. */
+export const MIN_QUOTE_CHARS = 8;
+/** A quote of this many words or more is long enough, whatever its length in characters. */
+export const MIN_QUOTE_WORDS = 2;
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && WORD_CHAR.test(ch);
+}
+
+/**
+ * True when `quote` appears in `message` exactly, after whitespace normalisation of both, and
+ * stands on its own as evidence:
+ * - it neither starts nor ends in the middle of a word ("65 f" in "165 for" is refused);
+ * - it is at least MIN_QUOTE_WORDS words or MIN_QUOTE_CHARS characters long, unless it is the
+ *   whole message ("ok" quoted from a message that is just "ok" is kept; "e" is not).
+ */
 export function isVerbatim(quote: unknown, message: unknown): boolean {
   if (typeof quote !== "string" || typeof message !== "string") return false;
   const q = normalizeWhitespace(quote);
+  const m = normalizeWhitespace(message);
   if (!q) return false;
-  return normalizeWhitespace(message).includes(q);
+  if (q !== m && q.split(" ").length < MIN_QUOTE_WORDS && q.length < MIN_QUOTE_CHARS) return false;
+  for (let at = m.indexOf(q); at !== -1; at = m.indexOf(q, at + 1)) {
+    const end = at + q.length;
+    const midWordStart = isWordChar(m[at - 1]) && isWordChar(q[0]);
+    const midWordEnd = isWordChar(m[end]) && isWordChar(q[q.length - 1]);
+    if (!midWordStart && !midWordEnd) return true;
+  }
+  return false;
 }
 
 /** At most `max` words; longer text is cut and ends with an ellipsis. */

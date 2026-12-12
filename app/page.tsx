@@ -221,7 +221,6 @@ export default function Home() {
 
   // Debrief turn rows expanded (1-based turn numbers)
   const [expandedTurns, setExpandedTurns] = useState<number[]>([]);
-  // Staged reveal: 0 = dial counting, 1 = key takeaway shown, 2 = strategy line shown
 
   // Failure and limit states
   const [debriefFailed, setDebriefFailed] = useState(false);
@@ -1078,7 +1077,9 @@ export default function Home() {
                 className="bg-surface-raised border border-subtle rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3"
               >
                 <p className="text-xs text-gray-300">
-                  Last time: {lastGame.score ?? "no overall score"} vs {lastGame.strategyName}.
+                  {lastGame.score !== null
+                    ? `Last time: ${lastGame.score} vs ${lastGame.strategyName}.`
+                    : `Last time vs ${lastGame.strategyName}: not enough evidence for an overall score.`}
                 </p>
                 {drillRec && drillRec.rule !== "default" && (
                   <button
@@ -1310,9 +1311,10 @@ export default function Home() {
                   meter tracks who has the upper hand after each exchange.
                 </p>
                 <p>
-                  When the negotiation ends, you get a score, turn-by-turn
-                  analysis, and a key takeaway. If you chose Random, the
-                  opponent&apos;s strategy is revealed.
+                  When the negotiation ends, you get a scorecard of six
+                  competencies with your own words as evidence, rewrites of
+                  your weakest lines, and turn-by-turn notes. If you chose
+                  Random, the opponent&apos;s strategy is revealed.
                 </p>
                 <p>
                   Your sessions are saved locally so you can track your progress

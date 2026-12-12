@@ -52,6 +52,32 @@ describe("whitespace normalisation and the verbatim check", () => {
     expect(isVerbatim("I'd rather keep the current scope", USER_TURNS[4])).toBe(true);
   });
 
+  it("rejects single characters and mid-word fragments", () => {
+    const messages = ["I need 165 for this role.", "ok"];
+    expect(isVerbatim("e", messages[0])).toBe(false);
+    expect(isVerbatim("o", messages[1])).toBe(false);
+    expect(isVerbatim("65 f", messages[0])).toBe(false);
+    expect(isVerbatim("need 16", messages[0])).toBe(false);
+    expect(isVerbatim("eed 165 for this", messages[0])).toBe(false);
+    expect(isVerbatim("I need 165 for this ro", messages[0])).toBe(false);
+  });
+
+  it("needs two words or eight characters, unless the quote is the whole message", () => {
+    expect(isVerbatim("I need 165", "I need 165 for this role.")).toBe(true);
+    expect(isVerbatim("need 165", "I need 165 for this role.")).toBe(true);
+    expect(isVerbatim("165", "I need 165 for this role.")).toBe(false);
+    expect(isVerbatim("guaranteed", "Results are guaranteed.")).toBe(true);
+    expect(isVerbatim("ok", "ok")).toBe(true);
+    expect(isVerbatim("No.", "  No. ")).toBe(true);
+  });
+
+  it("accepts a quote that starts or ends on punctuation, and finds a later clean occurrence", () => {
+    expect(isVerbatim("for this role.", "I need 165 for this role.")).toBe(true);
+    expect(isVerbatim("$165k, firm", "I need $165k, firm.")).toBe(true);
+    // First occurrence is inside "cannot", the second stands alone
+    expect(isVerbatim("not now", "I cannot now, and not now either.")).toBe(true);
+  });
+
   it("rejects empty and non-string input", () => {
     expect(isVerbatim("", USER_TURNS[0])).toBe(false);
     expect(isVerbatim("   ", USER_TURNS[0])).toBe(false);
@@ -61,6 +87,20 @@ describe("whitespace normalisation and the verbatim check", () => {
 });
 
 describe("verifyScorecard: quotes", () => {
+  it("does not let trivial fragments carry ratings to a full overall", () => {
+    const messages = ["I need 165 for this role.", "ok", "", "", "", ""];
+    const reply = graderReply();
+    reply.competencies = reply.competencies.map((c, i) => ({
+      ...c,
+      level: 3,
+      evidence: [i % 2 === 0 ? { turn: 1, quote: i === 0 ? "e" : "65 f" } : { turn: 2, quote: "o" }],
+    })) as Reply["competencies"];
+    const { scorecard, stats } = verify(reply, messages);
+    expect(stats.verifiedQuotes).toBe(0);
+    expect(stats.downgraded).toBe(6);
+    expect(scorecard.competencies.every((c) => c.level === 0 && c.why === UNVERIFIED_WHY)).toBe(true);
+  });
+
   it("keeps a fully verbatim reply unchanged and counts every quote", () => {
     const { scorecard, stats } = verify(graderReply());
     expect(stats).toEqual({ quotes: 7, verifiedQuotes: 7, downgraded: 0, rewrites: 1, verifiedRewrites: 1, flags: 0, verifiedFlags: 0 });

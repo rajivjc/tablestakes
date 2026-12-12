@@ -120,6 +120,7 @@ export default function SessionCard({ session }: SessionCardProps) {
             score={session.score}
             difficultyLabel={difficultyName(session.difficulty)}
           />
+          <TurnNotes annotations={session.debrief.annotations} />
           {session.planAdherence && (
             <div className="space-y-2 pt-2 border-t border-subtle">
               <p className="text-xs font-mono text-muted tracking-wider uppercase">
@@ -150,21 +151,7 @@ export default function SessionCard({ session }: SessionCardProps) {
             </div>
           )}
 
-          {/* Annotations */}
-          {session.debrief.annotations.length > 0 && (
-            <div>
-              <p className="text-xs font-mono text-muted tracking-wider uppercase mb-2">
-                Turn-by-Turn
-              </p>
-              <div className="space-y-1.5">
-                {session.debrief.annotations.map((a, i) => (
-                  <p key={i} className="text-xs text-gray-400 leading-relaxed">
-                    {a.text}
-                  </p>
-                ))}
-              </div>
-            </div>
-          )}
+          <TurnNotes annotations={session.debrief.annotations} />
 
           {/* Tactics Used */}
           {session.debrief.tacticsUsed.length > 0 && (
@@ -249,6 +236,23 @@ export default function SessionCard({ session }: SessionCardProps) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The stored turn-by-turn notes, shown in both the scorecard and the legacy view. */
+function TurnNotes({ annotations }: { annotations: SessionResult["debrief"]["annotations"] }) {
+  if (annotations.length === 0) return null;
+  return (
+    <div data-testid="session-turn-notes">
+      <p className="text-xs font-mono text-muted tracking-wider uppercase mb-2">Turn-by-Turn</p>
+      <div className="space-y-1.5">
+        {annotations.map((a, i) => (
+          <p key={i} className="text-xs text-gray-400 leading-relaxed">
+            {a.text}
+          </p>
+        ))}
+      </div>
     </div>
   );
 }

@@ -301,6 +301,9 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
     aiResponse: str(t.aiResponse),
     momentum: num(t.momentum, 50),
   }));
+  // TODO(rubric v2): a scorecard from another rubric version is ignored here, so its session
+  // falls back to the stored legacy score, or is dropped when that score is null. Before a new
+  // rubric version ships, keep older scorecards readable (docs/STATUS.md §5).
   const scorecard =
     isObj(raw.scorecard) && raw.scorecard.rubricVersion === RUBRIC_VERSION
       ? verifyScorecard(raw.scorecard, turnRecords.map((t) => t.userMessage))?.scorecard ?? null

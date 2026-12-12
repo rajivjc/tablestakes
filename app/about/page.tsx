@@ -75,7 +75,7 @@ const PROMPT_DESIGN: Item[] = [
   {
     term: "Every rating cites your words",
     detail:
-      "The debrief rates six competencies (discovery, listening, value framing, objections, positions and concessions, closing) from 0 not observed to 3 strong, against written anchors, at temperature 0. Each rating of 1 or more must quote what you wrote. The server checks every quote against your message for that turn, character for character apart from spacing; a quote it cannot find is dropped, and a rating left without one becomes not observed. A suggested rewrite is kept only if the line it rewrites is really yours.",
+      "The debrief rates six competencies (discovery, listening, value framing, objections, positions and concessions, closing) from 0 not observed to 3 strong, against written anchors, at temperature 0. Each rating of 1 or more must quote what you wrote. The server checks every quote against your message for that turn, character for character apart from spacing, in whole words and at least two words long unless it is your entire message; a quote it cannot find is dropped, and a rating left without one becomes not observed. A suggested rewrite is kept only if the line it rewrites is really yours.",
   },
   {
     term: "The overall score is arithmetic",

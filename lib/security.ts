@@ -25,7 +25,12 @@ const INJECTION_PATTERNS = [
 ];
 
 export function detectInjection(input: string): boolean {
-  return INJECTION_PATTERNS.some((pattern) => pattern.test(input));
+  return injectionPatternIndex(input) !== -1;
+}
+
+/** The index of the first injection pattern the input matches, or -1. For logs: never log the text. */
+export function injectionPatternIndex(input: string): number {
+  return INJECTION_PATTERNS.findIndex((pattern) => pattern.test(input));
 }
 
 // SSNs and phone numbers are only redacted in their usual formatted shapes, so bare

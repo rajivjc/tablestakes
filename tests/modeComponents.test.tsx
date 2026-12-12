@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import MomentumMeter from "@/components/MomentumMeter";
 import DrillPicker from "@/components/DrillPicker";
 import PrepScreen from "@/components/PrepScreen";
+import DrillActive from "@/components/DrillActive";
+import TurnTimeline from "@/components/TurnTimeline";
 
 const text = (html: string) =>
   html.replace(/<[^>]+>/g, " ").replace(/&#x27;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
@@ -43,6 +45,18 @@ describe("MomentumMeter", () => {
     expect(meter({ mode: "client", score })).toMatch(new RegExp(`data-testid="momentum-label"[^>]*>${label}<`));
   });
 
+  it("Client uses no winning or losing colours: grey toward Resistant, the accent toward Receptive", () => {
+    for (const [score, delta] of [[38, -4], [72, 6]] as const) {
+      const html = meter({ mode: "client", score, delta });
+      expect(html).not.toMatch(/text-emerald-400|text-red-400|#4b9c6b|#5ab87a|#d4655a|#c44b4b/);
+      expect(html).toMatch(/data-testid="momentum-delta" class="[^"]*text-gray-200/);
+    }
+    expect(meter({ mode: "client", score: 72, delta: 6 })).toContain("#d4a843");
+    // Personal keeps green and red
+    expect(meter({ score: 72, delta: 6 })).toMatch(/text-emerald-400[\s\S]*#5ab87a/);
+    expect(meter({ score: 38, delta: -4 })).toMatch(/text-red-400[\s\S]*#c44b4b/);
+  });
+
   it("shows the reason under the meter only when there is one", () => {
     expect(meter({ mode: "client" })).not.toContain("stance-reason");
     const html = meter({ mode: "client", reason: "Heard the value, still worried about budget." });
@@ -64,6 +78,56 @@ describe("DrillPicker", () => {
       expect(t.toLowerCase()).toContain(skill.toLowerCase());
     }
     expect(t).not.toMatch(/opponent/i);
+  });
+});
+
+describe("DrillPicker in Personal", () => {
+  const t = text(renderToStaticMarkup(<DrillPicker mode="personal" onSelect={noop} onBack={noop} />));
+
+  it("keeps the game wording: Quick Drills and skill names", () => {
+    expect(t).toContain("Quick Drills");
+    expect(t).toContain("One turn. One skill. Instant feedback.");
+    for (const skill of ["Anchoring", "Countering", "Walking Away", "Reframing"]) expect(t).toContain(skill);
+    expect(t).not.toMatch(/Practice one moment|Stating your number/);
+  });
+});
+
+describe("DrillActive", () => {
+  it("labels the other side Counterpart in Client conversations and Opponent in Personal", () => {
+    const client = text(renderToStaticMarkup(<DrillActive drillType="anchoring" onBack={noop} onBackToDrills={noop} />));
+    expect(client).toContain("Stating your number");
+    expect(client).toContain("Counterpart");
+    const personal = text(renderToStaticMarkup(<DrillActive mode="personal" drillType="anchoring" onBack={noop} onBackToDrills={noop} />));
+    expect(personal).toContain("Anchoring");
+    expect(personal).toContain("Opponent");
+    expect(personal).not.toMatch(/Counterpart|Stating your number/);
+  });
+});
+
+describe("TurnTimeline", () => {
+  const timeline = (mode?: "client" | "personal") =>
+    renderToStaticMarkup(
+      <TurnTimeline
+        annotations={["Turn 1: Opened well."]}
+        details={[{ user: "My ask", them: "Their reply", delta: 6 }]}
+        expanded={[1]}
+        mode={mode}
+      />
+    );
+
+  it("Personal keeps Them and Momentum, green for a gain", () => {
+    const html = timeline();
+    expect(text(html)).toContain("Them:");
+    expect(text(html)).toContain("Momentum +6");
+    expect(html).toContain("text-emerald-400");
+  });
+
+  it("Client reads Client and Stance, in neutral colours", () => {
+    const html = timeline("client");
+    expect(text(html)).toContain("Client:");
+    expect(text(html)).toContain("Stance +6");
+    expect(text(html)).not.toMatch(/Them:|Momentum/);
+    expect(html).not.toMatch(/text-emerald-400|text-red-400/);
   });
 });
 

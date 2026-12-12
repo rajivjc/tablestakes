@@ -369,6 +369,8 @@ await check('first run setup'); await shot('00-first-run');
   const feeDetails = await page.getByTestId('pack-details').textContent();
   await page.getByRole('button', { name: 'Write your own' }).click(); await page.waitForTimeout(150);
   const customArea = await page.getByLabel('Scenario briefing').isVisible();
+  const customFocused = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Scenario briefing');
+  assert(customFocused, 'MODE-1e. "Write your own" in Client conversations moves focus to the textarea once it mounts');
   const customHelper = await page.getByText('Pick a client conversation or write your own.').isVisible();
   assert(/Jordan Reyes/.test(feeDetails) && customArea && customHelper, `MODE-1b. packs switch the details card; Write your own shows the textarea ${JSON.stringify({ fee: feeDetails.slice(0, 60), customArea, customHelper })}`);
   await page.getByRole('button', { name: /Renewal with a price rise/ }).click(); await page.waitForTimeout(150);
@@ -874,11 +876,14 @@ async function sendMove(text) {
 // ── Drill ──
 rec('── 6. Quick Drill ──');
 await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(600);
+assert(await page.getByRole('heading', { name: 'Quick Drills' }).isVisible() && (await page.getByText('Practice one moment').count()) === 0,
+  'C9. Personal keeps the drill picker game wording (Quick Drills, skill names)');
 rec('  drill picker buttons: ' + JSON.stringify((await page.getByRole('button').allTextContents()).filter(t => t && t !== 'TableStakes')));
 await check('drill picker'); await shot('06-drill-picker');
 assert(!!(await page.locator('button', { hasText: '←' }).first().getAttribute('aria-label')), 'A5. DrillPicker back arrow has aria-label');
 await page.getByRole('button', { name: /Anchoring/i }).first().click(); await page.waitForTimeout(700);
 await check('drill active (prompt)'); await shot('06b-drill-active');
+assert(/Opponent/.test((await page.getByTestId('bubble-assistant').first().textContent().catch(() => '')) || ''), 'C9b. Personal drill bubble keeps "Opponent"');
 assert(!!(await page.locator('button', { hasText: '←' }).first().getAttribute('aria-label')), 'A5. DrillActive back arrow has aria-label');
 await page.locator('textarea').last().fill('The number I need is $11,000 a month. That reflects the extra two workstreams you added in October.');
 await page.waitForTimeout(200);
@@ -1245,8 +1250,8 @@ rec('── 12. Wiring: Delivery card, return strip, drills CTA, New game keeps 
   await check('setup with return strip'); await shot('12b-return-strip');
   await strip.getByRole('button').click(); await page.waitForTimeout(700);
   const drillHeading = await page.locator('h2').first().textContent();
-  assert(/Last time: 78 vs Hardball\./.test(stripText) && fold.firstPresetBottom <= fold.barTop && /Saying no/i.test(drillHeading),
-    `W2. strip "${stripText.trim()}" with the reason button opening a walking-away ("Saying no") drill (${drillHeading}); first preset above the sticky bar ${JSON.stringify(fold)}`);
+  assert(/Last time: 78 vs Hardball\./.test(stripText) && fold.firstPresetBottom <= fold.barTop && /Walking Away/i.test(drillHeading),
+    `W2. strip "${stripText.trim()}" with the reason button opening a walking-away drill, titled with the skill in Personal (${drillHeading}); first preset above the sticky bar ${JSON.stringify(fold)}`);
   await reset();
 }
 {
@@ -1309,7 +1314,7 @@ rec('── 9. Client conversation ──');
   assert(empty.ai && empty.open && /with Morgan Hale · Operations Director/.test(brief) && /You speak first\./.test(brief),
     `CL2. client chat opens with the AI-client line and the pack brief ${JSON.stringify({ empty, brief: brief.slice(0, 120) })}`);
   const stances = [], reasons = [];
-  let watcher = null, sendLabel = null, leave = null, snapshot = null, axes = null, bubbleLabel = null;
+  let watcher = null, sendLabel = null, leave = null, snapshot = null, axes = null, bubbleLabel = null, meterColours = null;
   for (let t = 1; t <= 6; t++) {
     if (t === 6) sendLabel = (await page.getByTestId('send-button').textContent()).trim();
     await page.locator('textarea').last().fill(`Turn ${t}: the 9% covers two new sites and priority support. What would make this work for your finance team?`);
@@ -1333,11 +1338,21 @@ rec('── 9. Client conversation ──');
       await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(250);
       snapshot = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tablestakes-inprogress') || 'null'));
     }
-    if (t === 5) { await check('client / conversation turn 5'); await shot('13b-client-t5'); }
+    if (t === 5) {
+      await check('client / conversation turn 5'); await shot('13b-client-t5');
+      meterColours = await page.evaluate(() => ({
+        fill: getComputedStyle(document.querySelector('[data-testid="momentum-fill"]')).backgroundImage,
+        delta: getComputedStyle(document.querySelector('[data-testid="momentum-delta"]')).color,
+      }));
+    }
   }
   const wantStances = ['Resistant', 'Guarded', 'Neutral', 'Open', 'Receptive'];
   assert(JSON.stringify(stances) === JSON.stringify(wantStances) && axes.caption && axes.resistant >= 1 && axes.receptive >= 1 && axes.them === 0,
     `CL3. "Client stance" meter reads Resistant → Receptive with neutral axis labels ${JSON.stringify({ stances, axes })}`);
+  // No winning or losing colours: the Receptive side fills with the amber accent, the delta is grey
+  const greenOrRed = /rgb\((75, 156, 107|90, 184, 122|212, 101, 90|196, 75, 75|52, 211, 153|248, 113, 113)\)/;
+  assert(meterColours && /rgb\(212, 168, 67\)/.test(meterColours.fill) && !greenOrRed.test(meterColours.fill) && !greenOrRed.test(meterColours.delta),
+    `CL3b. the stance meter uses no green or red above neutral (fill and delta chip) ${JSON.stringify(meterColours)}`);
   assert(reasons.every((r, i) => r === `Turn ${i + 1}: heard the value, still worried about the budget.`),
     `CL4. the evaluator's reason (≤12 words) shows under the meter after each turn ${JSON.stringify(reasons)}`);
   assert(/^Leave this conversation\? It won't be saved\./.test(leave) && sendLabel === 'Final reply' && bubbleLabel >= 1,
@@ -1353,6 +1368,11 @@ rec('── 9. Client conversation ──');
   const pass = await page.getByTestId('pass-offer').count();
   const newSession = await page.getByRole('button', { name: 'New session', exact: true }).count();
   const guessLine = await page.getByTestId('guess-result').count();
+  await page.getByTestId('turn-row-2').getByRole('button').click(); await page.waitForTimeout(200);
+  const row2 = ((await page.getByTestId('turn-detail-2').textContent()) || '').replace(/\s+/g, ' ');
+  const row2Colour = await page.getByTestId('turn-delta-2').evaluate((el) => getComputedStyle(el).color);
+  assert(/Client:/.test(row2) && /Stance \+18/.test(row2) && !/Them:|Momentum/.test(row2) && !greenOrRed.test(row2Colour),
+    `CL8b. the review's turn rows read Client / Stance in a neutral colour ${JSON.stringify({ row2: row2.slice(0, 160), row2Colour })}`);
   await check('client / review'); await shot('13c-client-review');
   assert(/^Client profile: Budget-pressured/.test(reveal) && share === 0 && pass === 0 && guessLine === 0 && newSession >= 1,
     `CL8. review reveals "Client profile: …"; no share card, no Week Pass, no guess ${JSON.stringify({ reveal, share, pass, guessLine, newSession })}`);

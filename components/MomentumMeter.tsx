@@ -64,7 +64,7 @@ export default function MomentumMeter({ score, delta, completed, totalTurns, pul
               key={completed}
               data-testid="momentum-delta"
               className={`text-[11px] font-mono px-1.5 py-0.5 rounded bg-surface-overlay ${
-                delta > 0 ? "text-emerald-400" : delta < 0 ? "text-red-400" : "text-muted"
+                client ? "text-gray-200" : delta > 0 ? "text-emerald-400" : delta < 0 ? "text-red-400" : "text-muted"
               }`}
             >
               {formatDelta(delta)}
@@ -93,10 +93,14 @@ export default function MomentumMeter({ score, delta, completed, totalTurns, pul
             left: `${fill.left}%`,
             width: `${fill.width}%`,
             background:
-              fill.side === "you"
-                ? "linear-gradient(90deg, #4b9c6b, #5ab87a)"
-                : client
-                  ? "linear-gradient(90deg, #6b6b78, #8b8b98)"
+              // Client stance: no winning or losing colours. Grey toward Resistant, the amber
+              // accent toward Receptive. Personal: red toward Them, green toward You.
+              client
+                ? fill.side === "you"
+                  ? "linear-gradient(90deg, #a8893f, #d4a843)"
+                  : "linear-gradient(90deg, #6b6b78, #8b8b98)"
+                : fill.side === "you"
+                  ? "linear-gradient(90deg, #4b9c6b, #5ab87a)"
                   : "linear-gradient(90deg, #d4655a, #c44b4b)",
           }}
         />

@@ -5,11 +5,14 @@ import { type DrillScenario, type DrillType, getRandomDrillScenario, DRILL_TYPES
 import { saveDrillResult, isStorageAvailable } from "@/lib/storage";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import { track, trackApiFailure, scoreBucket } from "@/lib/analytics";
+import type { Mode } from "@/lib/modes";
 
 interface DrillActiveProps {
   drillType: DrillType;
   onBack: () => void;
   onBackToDrills: () => void;
+  /** "client" (default): the client moment and "Counterpart". "personal": the skill and "Opponent". */
+  mode?: Mode;
 }
 
 const PLACEHOLDER_TEXT: Record<DrillType, string> = {
@@ -26,7 +29,8 @@ interface DrillDebrief {
   whatToImprove: string[];
 }
 
-export default function DrillActive({ drillType, onBack, onBackToDrills }: DrillActiveProps) {
+export default function DrillActive({ drillType, onBack, onBackToDrills, mode = "client" }: DrillActiveProps) {
+  const client = mode === "client";
   const [scenario, setScenario] = useState<DrillScenario>(() =>
     getRandomDrillScenario(drillType)
   );
@@ -147,9 +151,9 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
         </button>
         <div className="min-w-0">
           <h2 className="font-display text-xl text-gray-100 italic">
-            {drillInfo?.moment ?? drillType}
+            {(client ? drillInfo?.moment : drillInfo?.label) ?? drillType}
           </h2>
-          {drillInfo && (
+          {client && drillInfo && (
             <p className="text-[11px] font-mono text-muted tracking-wider uppercase">{drillInfo.label}</p>
           )}
         </div>
@@ -175,7 +179,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
       <ChatBubble
         role="assistant"
         content={scenario.opponentStatement}
-        turnLabel="Counterpart"
+        turnLabel={client ? "Counterpart" : "Opponent"}
       />
 
       {/* User response (shown after submit) */}

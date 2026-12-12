@@ -134,6 +134,9 @@ describe("compareSessions summary", () => {
     [{ score: 60 }, { score: 60, strategy: { id: "evasive", name: "Evasive" } }, "Same score. Different counterpart, same difficulty."],
     [{ score: 60, difficulty: "hard" as const }, { score: 61, difficulty: "easy" as const, strategy: { id: "emotional", name: "Emotional" } }, "Score up 1. Different counterpart, easier difficulty."],
     [{ score: 60, difficulty: undefined }, { score: 61 }, "Score up 1. Same counterpart."],
+    // A custom client scenario that drew hardball is not the same counterpart as Personal Hardball
+    [{ score: 60 }, { score: 60, mode: "client" as const, strategy: { id: "hardball", name: "Hard-line" } }, "Same score. Different counterpart, same difficulty."],
+    [{ score: 60, mode: "client" as const, packId: "fee-objection", strategy: { id: "fee-objection", name: "P" } }, { score: 60, mode: "client" as const, packId: "fee-objection", strategy: { id: "fee-objection", name: "P" } }, "Same score. Same counterpart, same difficulty."],
   ])("%j → %j", (older, newer, summary) => {
     expect(compareSessions(s({ timestamp: EARLY, ...older }), s({ timestamp: LATE, ...newer })).summary).toBe(summary);
   });

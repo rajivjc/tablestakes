@@ -116,6 +116,11 @@ function scoreClause(score: Delta): string {
   return "Same score.";
 }
 
+/** The stored mode; sessions saved before modes existed are Personal. */
+function modeOf(raw: unknown): "client" | "personal" {
+  return raw === "client" ? "client" : "personal";
+}
+
 function contextClause(
   strategySame: boolean,
   change: DifficultyChange,
@@ -176,7 +181,8 @@ export function compareSessions(a: SessionResult, b: SessionResult): SessionComp
   const strategy = {
     older: typeof sOlder.name === "string" && sOlder.name ? sOlder.name : "Unknown",
     newer: typeof sNewer.name === "string" && sNewer.name ? sNewer.name : "Unknown",
-    same: strategyIdOlder !== "" && strategyIdOlder === strategyIdNewer,
+    // Same id and same mode: a custom client scenario can carry a Personal strategy id
+    same: strategyIdOlder !== "" && strategyIdOlder === strategyIdNewer && modeOf(o.mode) === modeOf(n.mode),
   };
 
   const dbO: Record<string, unknown> = isObj(o.debrief) ? o.debrief : {};

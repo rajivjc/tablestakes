@@ -1298,6 +1298,21 @@ describe("model response handling", () => {
     expect(consoleError).toHaveBeenCalledWith("API error: opponent reply incomplete");
   });
 
+  it("turn: a stance reply cut off by a long reason falls back to 50 with no reason, and is logged", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockImplementation(async (args: CreateArgs) =>
+      args.max_tokens === MOMENTUM_TOKENS
+        ? truncated('```json\n{"score": 64, "reason": "They heard the value argument but still want proof that the')
+        : text('{"message":"Fine, show me the numbers."}')
+    );
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toMatchObject({ message: "Fine, show me the numbers.", momentum: 50 });
+    expect(json.reason ?? null).toBeNull();
+    expect(consoleError).toHaveBeenCalledWith("API error: momentum reply incomplete");
+  });
+
   it("turn: a complete-looking reply that hit max_tokens is still treated as a failure", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mockCreate.mockImplementation(async (args: CreateArgs) =>
@@ -2016,6 +2031,17 @@ describe("client conversations (modes and packs)", () => {
     const system = callArgs()[0].system;
     expect(system).toContain(`The other side was played with the "${pack.profile.label}" profile: ${pack.profile.summary}`);
     expect(system).toContain(packBriefing(pack));
+  });
+
+  it("a pack session's debrief is never graded as custom, whatever the body claims", async () => {
+    mockAll();
+    const game = await playClient(6, { userLines: ["Ask 1", "Ask 2", "Ask 3", "Ask 4", "Ask 5", "Ask 6"] });
+    mockCreate.mockClear();
+    const res = await POST(
+      makeRequest({ type: "debrief", packId: PACK, isCustomScenario: true, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(res.status).toBe(200);
+    expect(callArgs()[0].system).not.toContain("The user wrote this scenario");
   });
 
   it("a custom client scenario gets a hidden strategy, revealed in client words", async () => {

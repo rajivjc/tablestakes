@@ -628,7 +628,8 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
         scenario.text,
         counterpart.label,
         counterpart.description,
-        body.isCustomScenario === true,
+        // A pack session is never custom, whatever the body says: the seal decides
+        !counterpart.packId && body.isCustomScenario === true,
         hasPrepContent ? prepPlan : undefined,
         curveball?.label
       ),

@@ -4,10 +4,16 @@ import { useEffect, useState } from "react";
 import { DRILL_TYPES, type DrillType } from "@/lib/drillScenarios";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
 import { getDrillResults, getSessions, type DrillResult } from "@/lib/storage";
+import type { Mode } from "@/lib/modes";
 
 interface DrillPickerProps {
   onSelect: (type: DrillType) => void;
   onBack: () => void;
+  /**
+   * "client" (default): client-moment labels ("Practice one moment"). "personal": the game
+   * wording (Quick Drills, skill names first).
+   */
+  mode?: Mode;
 }
 
 interface TypeStats {
@@ -27,7 +33,8 @@ function statsByType(drills: DrillResult[]): Partial<Record<DrillType, TypeStats
   return out;
 }
 
-export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
+export default function DrillPicker({ onSelect, onBack, mode = "client" }: DrillPickerProps) {
+  const client = mode === "client";
   // Read from storage after mount (keeps server and client markup identical)
   const [stats, setStats] = useState<Partial<Record<DrillType, TypeStats>>>({});
   const [recommendation, setRecommendation] = useState<DrillRecommendation | null>(null);
@@ -54,10 +61,10 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
         </button>
         <div>
           <h2 className="font-display text-xl text-gray-100 italic">
-            Practice one moment
+            {client ? "Practice one moment" : "Quick Drills"}
           </h2>
           <p className="text-sm text-muted">
-            One line from the other side. One reply. A scored review.
+            {client ? "One line from the other side. One reply. A scored review." : "One turn. One skill. Instant feedback."}
           </p>
         </div>
       </div>
@@ -81,7 +88,7 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-sm font-medium text-gray-200 group-hover:text-accent transition-colors">
-                      {drill.moment}
+                      {client ? drill.moment : drill.label}
                     </p>
                     {recommended && (
                       <span
@@ -92,8 +99,10 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-muted">{drill.momentLine}</p>
-                  <p className="text-[10px] font-mono text-muted tracking-wider uppercase mt-1">{drill.label}</p>
+                  <p className="text-xs text-muted">{client ? drill.momentLine : drill.description}</p>
+                  {client && (
+                    <p className="text-[10px] font-mono text-muted tracking-wider uppercase mt-1">{drill.label}</p>
+                  )}
                   {recommended && recommendation && (
                     <p className="text-xs text-muted mt-1" data-testid="drill-recommended-reason">
                       {recommendation.reason}

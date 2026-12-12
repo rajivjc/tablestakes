@@ -344,6 +344,8 @@ export default function Home() {
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scenarioInputRef = useRef<HTMLTextAreaElement>(null);
+  /** "Write your own" was pressed before the textarea existed; focus it once it mounts. */
+  const focusScenarioPending = useRef(false);
 
   // Check localStorage availability on mount
   useEffect(() => {
@@ -477,8 +479,18 @@ export default function Home() {
     setSelectedPreset(null);
     setScenario("");
     setIsCustomScenario(true);
-    scenarioInputRef.current?.focus();
+    // In Client conversations the textarea mounts only once the pack is cleared, so the focus
+    // waits for the render (effect below). In Personal it is already there.
+    if (scenarioInputRef.current) scenarioInputRef.current.focus();
+    else focusScenarioPending.current = true;
   };
+
+  useEffect(() => {
+    if (focusScenarioPending.current && scenarioInputRef.current) {
+      focusScenarioPending.current = false;
+      scenarioInputRef.current.focus();
+    }
+  }, [isCustomScenario, activePack]);
 
   // Primary CTA: plan first routes to prep, otherwise straight into the negotiation
   const startFromSetup = () => {
@@ -1945,7 +1957,7 @@ export default function Home() {
                 )}
               </div>
 
-              {/* Turn by turn (rows expand to You / Them / momentum delta) */}
+              {/* Turn by turn (rows expand to You / Them or Client / momentum or stance delta) */}
               <section className="space-y-3">
                 <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
                   Turn-by-Turn Analysis
@@ -1955,6 +1967,7 @@ export default function Home() {
                   details={turnDetails}
                   expanded={expandedTurns}
                   onToggle={toggleTurn}
+                  mode={mode}
                 />
               </section>
 
@@ -2096,6 +2109,7 @@ export default function Home() {
           <DrillPicker
             onSelect={startDrill}
             onBack={resetGame}
+            mode={mode}
           />
         )}
 
@@ -2105,6 +2119,7 @@ export default function Home() {
             drillType={activeDrillType}
             onBack={() => setScreen("drill-picker")}
             onBackToDrills={() => setScreen("drill-picker")}
+            mode={mode}
           />
         )}
 

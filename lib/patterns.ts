@@ -1,9 +1,10 @@
 /**
  * Pattern detection for session history.
- * Pure functions — no side effects.
+ * Pure functions — no side effects. Also home to recommendDrill (rule-based next-drill pick).
  */
 
-import type { SessionResult } from './storage';
+import type { SessionResult, DrillResult } from './storage';
+import { DRILL_TYPES, type DrillType } from './drillScenarios';
 
 export interface PatternInsight {
   type: 'streak' | 'weakness' | 'strength' | 'improvement' | 'decline';
@@ -121,4 +122,182 @@ export function detectPatterns(sessions: SessionResult[]): PatternInsight[] {
   insights.sort((a, b) => (typeOrder[a.type] ?? 3) - (typeOrder[b.type] ?? 3));
 
   return insights.slice(0, 3);
+}
+
+// ── Drill recommendation ──
+//
+// recommendDrill picks the next drill type from stored history with fixed, ordered rules.
+// The first rule that matches wins. Deterministic: same input, same output, no API call.
+// Ties break in DRILL_TYPES order (anchoring, countering, walking away, reframing).
+//
+//   1. plan        Latest session with a prep plan scored plan adherence below 50.
+//   2. missed      A skill appears in missedOpportunities in 2+ of the recent sessions.
+//   3. hedging     3+ hedging/vague language flags across recent sessions → anchoring.
+//      emotional   2+ emotional language flags across recent sessions → reframing.
+//   4. late-slide  Final momentum 15+ below the late-game peak (3 readings before it), 2+ sessions.
+//   5. untried     A drill type with no results yet.
+//      weakest     The drill type with the lowest average, if that average is below 60.
+//   6. default     Anchoring.
+//
+// Rules 1–4 skip a type the user has just drilled well (last two scores of that type ≥ 80).
+// Reason lines are deadpan and at most 12 words.
+
+
+export type DrillRecommendationRule =
+  | 'plan'
+  | 'missed'
+  | 'hedging'
+  | 'emotional'
+  | 'late-slide'
+  | 'untried'
+  | 'weakest'
+  | 'default';
+
+export interface DrillRecommendation {
+  type: DrillType;
+  reason: string;
+  rule: DrillRecommendationRule;
+}
+
+/** How many of the newest sessions the debrief rules look at. */
+export const RECOMMENDATION_WINDOW = 5;
+
+const DRILL_ORDER: DrillType[] = DRILL_TYPES.map((d) => d.type);
+
+/** Keywords that tie free-text debrief lines to a drill type. Checked case-insensitively. */
+const SKILL_KEYWORDS: Record<DrillType, RegExp> = {
+  anchoring: /\banchor|opening (offer|number|ask|move|position)|first (number|offer)|name[sd]? a (number|figure|price)|specific (number|figure|ask)/i,
+  countering: /\bcounter|concession|conced|gave (ground|in|away)|caved|push(ed|ing)? back|trade[sd]?\b|trading|in return|reciproc/i,
+  'walking-away': /walk[- ]?away|\bbatna\b|alternative|\bfloor\b|bottom line|\bleave\b|\bleaving\b|competing offer|other options?/i,
+  reframing: /refram|\bframe\b|framing|underlying|interests?\b|mutual|shared (goal|problem)|perspective|reposition/i,
+};
+
+const REASONS = {
+  plan: 'You broke your own plan last time. Practice holding the line.',
+  missed: {
+    anchoring: 'Your debriefs keep flagging the opening number.',
+    countering: 'Your debriefs keep flagging concessions you gave too easily.',
+    'walking-away': 'Your debriefs keep flagging a missing walk-away or alternative.',
+    reframing: 'Your debriefs keep flagging chances to change the frame.',
+  } as Record<DrillType, string>,
+  hedging: 'You hedge a lot. Practice saying a number and stopping.',
+  emotional: 'Emotion keeps steering your replies. Practice shifting the frame.',
+  lateSlide: 'You lose ground in the final turns. Practice pushing back.',
+  untried: "You haven't tried this drill yet.",
+  weakest: 'Your lowest drill average so far. Worth another round.',
+  default: 'Start with the opening move. The rest follows from it.',
+};
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function numbers(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    : [];
+}
+
+function average(values: number[]): number {
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+/** Drill types whose two most recent results both scored 80 or more. */
+function recentlyMastered(drills: DrillResult[]): Set<DrillType> {
+  const mastered = new Set<DrillType>();
+  for (const type of DRILL_ORDER) {
+    const recent = drills.filter((d) => d.type === type).slice(0, 2);
+    if (recent.length === 2 && recent.every((d) => d.score >= 80)) mastered.add(type);
+  }
+  return mastered;
+}
+
+/** Final momentum is 15+ below the late-game peak: the three readings just before it. */
+function slidLate(momentum: number[]): boolean {
+  if (momentum.length < 4) return false;
+  const latePeak = Math.max(...momentum.slice(-4, -1));
+  return latePeak - momentum[momentum.length - 1] >= 15;
+}
+
+/**
+ * Recommend the next drill type from stored negotiation sessions and drill results.
+ * Both lists are expected newest-first, as lib/storage returns them. Malformed entries are
+ * ignored rather than thrown on.
+ */
+export function recommendDrill(sessions: SessionResult[], drills: DrillResult[]): DrillRecommendation {
+  const recent = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && typeof s === 'object')
+    .slice(0, RECOMMENDATION_WINDOW);
+  const drillList = (Array.isArray(drills) ? drills : []).filter(
+    (d) => d && DRILL_ORDER.includes(d.type) && typeof d.score === 'number' && Number.isFinite(d.score)
+  );
+  const mastered = recentlyMastered(drillList);
+  const allowed = (type: DrillType) => !mastered.has(type);
+
+  // 1. Plan adherence: the latest session that had a plan
+  const planned = recent.find((s) => s.planAdherence && typeof s.planAdherence.score === 'number');
+  if (planned && planned.planAdherence!.score < 50 && allowed('walking-away')) {
+    return { type: 'walking-away', reason: REASONS.plan, rule: 'plan' };
+  }
+
+  // 2. Repeated misses: count sessions whose missedOpportunities mention each skill
+  const missedIn: Record<DrillType, number> = { anchoring: 0, countering: 0, 'walking-away': 0, reframing: 0 };
+  const usedIn: Record<DrillType, number> = { anchoring: 0, countering: 0, 'walking-away': 0, reframing: 0 };
+  for (const s of recent) {
+    const missed = strings(s.debrief?.missedOpportunities);
+    const used = strings(s.debrief?.tacticsUsed);
+    for (const type of DRILL_ORDER) {
+      if (missed.some((line) => SKILL_KEYWORDS[type].test(line))) missedIn[type]++;
+      if (used.some((line) => SKILL_KEYWORDS[type].test(line))) usedIn[type]++;
+    }
+  }
+  // Most sessions with the miss; then the skill used least; then DRILL_TYPES order
+  const missedPick = DRILL_ORDER.filter((t) => missedIn[t] >= 2 && allowed(t)).sort(
+    (a, b) => missedIn[b] - missedIn[a] || usedIn[a] - usedIn[b] || DRILL_ORDER.indexOf(a) - DRILL_ORDER.indexOf(b)
+  )[0];
+  if (missedPick) {
+    return { type: missedPick, reason: REASONS.missed[missedPick], rule: 'missed' };
+  }
+
+  // 3. Language flags across recent sessions
+  let hedging = 0;
+  let emotional = 0;
+  for (const s of recent) {
+    const flags = Array.isArray(s.debrief?.languageFlags) ? s.debrief.languageFlags : [];
+    for (const flag of flags) {
+      if (flag?.type === 'hedging' || flag?.type === 'vague') hedging++;
+      if (flag?.type === 'emotional') emotional++;
+    }
+  }
+  if (hedging >= 3 && allowed('anchoring')) {
+    return { type: 'anchoring', reason: REASONS.hedging, rule: 'hedging' };
+  }
+  if (emotional >= 2 && allowed('reframing')) {
+    return { type: 'reframing', reason: REASONS.emotional, rule: 'emotional' };
+  }
+
+  // 4. Late momentum slide
+  const slides = recent.filter((s) => slidLate(numbers(s.momentum))).length;
+  if (slides >= 2 && allowed('countering')) {
+    return { type: 'countering', reason: REASONS.lateSlide, rule: 'late-slide' };
+  }
+
+  // 5. Drill coverage, then the weakest drill average
+  const untried = DRILL_ORDER.find((t) => !drillList.some((d) => d.type === t));
+  if (untried && drillList.length > 0) {
+    return { type: untried, reason: REASONS.untried, rule: 'untried' };
+  }
+  if (drillList.length > 0) {
+    const averages = DRILL_ORDER.map((t) => ({
+      type: t,
+      avg: average(drillList.filter((d) => d.type === t).map((d) => d.score)),
+    }));
+    const weakest = averages.reduce((lo, cur) => (cur.avg < lo.avg ? cur : lo));
+    if (weakest.avg < 60) {
+      return { type: weakest.type, reason: REASONS.weakest, rule: 'weakest' };
+    }
+  }
+
+  // 6. Default
+  return { type: 'anchoring', reason: REASONS.default, rule: 'default' };
 }

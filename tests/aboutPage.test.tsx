@@ -39,7 +39,8 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/The stance observer .*not part of the score/);
     expect(text).toMatch(/The judge One call after the sixth exchange, at temperature 0/);
     expect(text).toContain("It is not told the difficulty, and it gives no overall number.");
-    expect(text).toContain("It is not told the difficulty: difficulty changes only how the other side behaves");
+    expect(text).toContain("Difficulty plays no part in the reading; it changes only how the other side behaves.");
+    expect(text).not.toContain("same reading at any setting");
   });
 
   it("lists the rubric: six competencies with their observable descriptions and the four levels", () => {

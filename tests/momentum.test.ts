@@ -141,7 +141,7 @@ describe("cleanStanceReason", () => {
     expect(cleanStanceReason("Price <-> value trade landed.")).toBe("Price <-> value trade landed.");
   });
 
-  it.each([["<i>", "Client <i>softened</i>."], ["a closing tag", "Client softened</p>"], ["a comment", "Client <!-- x --> softened"], ["a script tag", "< script>x"]])(
+  it.each([["<i>", "Client <i>softened</i>."], ["a closing tag", "Client softened</p>"], ["a comment", "Client <!-- x --> softened"], ["a script tag", "< script>x"], ["a \"<\" before a letter", "Budget < cost now."]])(
     "still returns null for %s",
     (_label, raw) => {
       expect(cleanStanceReason(raw)).toBeNull();

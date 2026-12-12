@@ -87,8 +87,8 @@ Respond with ONLY a JSON object: {"message": "your response here"}`;
  * (STANCE_REASON_MAX_WORDS) rarely has to cut one, and asked for without double quotes, which
  * would break the JSON (parseEvaluatorReply in lib/parseResponse.ts still reads such a reply).
  *
- * Difficulty is not given: it changes only how the other side behaves, never how a reading is
- * scored, so the same exchange gets the same reading at any difficulty.
+ * Difficulty is not given: it plays no part in the reading and changes only how the other side
+ * behaves.
  */
 export function buildMomentumPrompt(scenario: string, mode: Mode = "personal"): string {
   const reasonRule = `- "reason": at most 10 words, one plain sentence, on what in the last exchange moved the score (e.g. ${

@@ -50,9 +50,10 @@ export const STANCE_REASON_MAX_WORDS = 12;
 
 /**
  * The evaluator's short reason, cleaned for display: a single line, at most
- * STANCE_REASON_MAX_WORDS words (longer ones are cut with an ellipsis), no braces and no tag
- * ("<b", "</", "<!"), so never raw JSON or markup; a bare arrow or comparison ("->", "> 50") is
- * plain text and is kept. Leading dashes and bullets, and wrapping double quotes, are
+ * STANCE_REASON_MAX_WORDS words (longer ones are cut with an ellipsis), no braces and nothing
+ * that could start a tag ("<b", "</", "<!", also "< b" with spaces), so never raw JSON or markup.
+ * An arrow or a ">" comparison ("->", "<->", "> 50") is plain text and is kept; a "<" before a
+ * letter ("a < b") is refused with the tags, which only drops that reason. Leading dashes and bullets, and wrapping double quotes, are
  * dropped, and a reason with no letter or digit left (a lone "-", "—" or "...") is no reason:
  * null, so the meter renders nothing rather than a stray mark.
  */

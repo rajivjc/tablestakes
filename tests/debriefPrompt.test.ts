@@ -125,10 +125,10 @@ describe("debrief wording by mode", () => {
     // results are published. Any further change to the Personal prompt moves away from the
     // measured wording again: re-run the eval first.
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false))).toBe(
-      "61314ea3ce99114dd563da4777a474b0f4f8d150dc18590c02ca029cb63c4717"
+      "486bea72e3dcf807e36ce9180dd9de82973e036cbb081e944596a27dae35a795"
     );
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", true, plan, "Budget Cut", "personal"))).toBe(
-      "e8b6e62d50a5f9bb6740f5d0cfd9ec3fb4b7725beac0d21499352582e3efec95"
+      "b5b5592c6c0b643a7b96d9039e30de7543c4975f8caa4df90be41d53ebc52026"
     );
     expect(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, "personal")).toBe(
       buildDebriefPrompt("Scn", "Hardball", "Pushes.", false)

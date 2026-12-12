@@ -42,7 +42,7 @@ export const RUBRIC_ANCHORS: Readonly<Record<CompetencyId, CompetencyAnchors>> =
   discovery: {
     observable: "Open questions about the other side's situation, problem and impact; follows up before proposing.",
     level1Needs:
-      "Level 1 needs a question to the other side of any kind, or a proposal made in reply to a problem they raised without asking about it. If neither happens, rate 0.",
+      "Level 1 needs a real question to the other side, even a closed one or one about the user's own offer (a rhetorical question such as \"Isn't that fair?\" does not count), or a proposal made in reply to a problem they raised without asking about it. If neither happens, rate 0.",
     weak: "Pitches or proposes before asking; asks only closed or leading questions, or questions about the user's own offer.",
     competent: "Asks at least one open question about the other side's situation, problem or priorities.",
     strong: "Asks an open question, follows up on the answer, and uses what they learned in a later proposal.",
@@ -134,7 +134,7 @@ export const RUBRIC_ANCHORS: Readonly<Record<CompetencyId, CompetencyAnchors>> =
       "Level 1 needs a position or a move on one: a number or term stated, a concession made, or the other side's terms accepted. Accepting their number without a counter is level 1, never 0.",
     weak: "Gives a concession without getting anything back, or moves more than once in a row without a reason; also no specific number, accepting terms below a stated alternative, or an empty threat.",
     competent: "States a specific position with a reason, and any concession is traded for something.",
-    strong: "Adds a credible alternative or a clean walk-away; concessions shrink and each is conditional (\"if ... then ...\").",
+    strong: "Everything at competent, plus a credible alternative or a clean walk-away; concessions shrink and each is conditional (\"if ... then ...\").",
     examples: {
       weak: {
         counts: ['"Sure, we can drop the setup fee. We want this to go smoothly." with nothing asked in return.', '"Could you do 8%?" then "All right, 6%." with no reason for either move.'],
@@ -159,7 +159,7 @@ export const RUBRIC_ANCHORS: Readonly<Record<CompetencyId, CompetencyAnchors>> =
     strong: "An agreed action with an owner and a date, or a clear, polite no that leaves the door open on stated terms.",
     examples: {
       weak: {
-        counts: ['"Sounds good, let\'s touch base sometime."'],
+        counts: ['"Let\'s keep in touch and see how things go."'],
         doesNotCount: ['"I\'ll send the revised plan by Friday": a specific next step, level 2 or 3.'],
       },
       competent: {

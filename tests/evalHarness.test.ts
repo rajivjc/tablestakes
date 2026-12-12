@@ -30,6 +30,7 @@ function runHarness(env: Record<string, string>, args: string[] = ["--yes"]) {
     stdout: res.stdout,
     stderr: res.stderr,
     summary: json ? JSON.parse(readFileSync(join(out, json), "utf8")) : null,
+    markdown: json ? readFileSync(join(out, json.replace(/\.json$/, ".md")), "utf8") : "",
     files: readdirSync(out),
   };
 }
@@ -56,6 +57,7 @@ describe("eval harness modes (mock)", () => {
     expect(report.latencyMs.p50).toBeLessThanOrEqual(report.latencyMs.p95);
     expect(report.latencyMs.p95).toBeLessThanOrEqual(report.latencyMs.max);
     expect(r.summary.modeComparison).toBeNull();
+    expect(r.markdown).not.toContain("not a client pack's profile");
     expect(r.stdout).toMatch(/Mode: personal/);
     expect(r.stdout).toMatch(/Latency per call \(stub client: times the stub, not the model\):\*\* p50 \d+ ms, p95 \d+ ms, max \d+ ms over 20 calls/);
   });
@@ -69,6 +71,8 @@ describe("eval harness modes (mock)", () => {
     expect(r.summary.reports.client.fixtures).toHaveLength(20);
     expect(r.summary.reports.personal).toBeUndefined();
     expect(r.files.some((f) => /-mock-client\.json$/.test(f))).toBe(true);
+    // The report says in its own header that client mode uses strategy context, not pack profiles
+    expect(r.markdown).toContain("not a client pack's profile as the route sends, so the cross-mode comparison checks wording only");
   });
 
   it("EVAL_MODE=both reports each mode and compares their levels", () => {

@@ -113,7 +113,7 @@ const ROLES: Item[] = [
   {
     term: "The stance observer",
     detail:
-      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter and kept with that turn in your history. In Personal mode it reads the balance of power instead. It is not told the difficulty: difficulty changes only how the other side behaves, so the same exchange gets the same reading at any setting. It is a guide during the conversation and is not part of the score.",
+      "A separate call after every exchange, with its own prompt, reads the same transcript as a neutral observer. It places the client's stance from 0 Resistant to 100 Receptive, with a reason of a few words shown under the meter and kept with that turn in your history. In Personal mode it reads the balance of power instead. Difficulty plays no part in the reading; it changes only how the other side behaves. It is a guide during the conversation and is not part of the score.",
   },
   {
     term: "The judge",

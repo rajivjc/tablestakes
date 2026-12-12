@@ -795,6 +795,12 @@ async function main() {
     `Model \`${MODEL_ID}\`, max_tokens ${MAX_TOKENS.debrief}, temperature ${DEBRIEF_TEMPERATURE}, rubric v${RUBRIC_VERSION}, modes ${MODES.join(" and ")}, ${RUNS} runs per fixture, concurrency ${CONCURRENCY}. Fixtures are synthetic.`
   );
   md.push("");
+  if (MODES.includes("client")) {
+    md.push(
+      "> Client mode grades the same Personal fixtures with the Client wording (context line, wording rule, transcript labels). Its context line carries the fixture's strategy label and description, not a client pack's profile as the route sends, so the cross-mode comparison checks wording only."
+    );
+    md.push("");
+  }
   for (const r of reports) md.push(...modeMarkdown(r));
   if (modeComparison) {
     md.push("## Personal vs Client wording");

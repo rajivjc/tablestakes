@@ -58,9 +58,27 @@ describe("parseResponse", () => {
     expect(parseResponse("Prose {not: valid, json} more prose")).toBeNull();
   });
 
-  it("returns null when prose contains braces before the JSON object (greedy match)", () => {
-    // Documents current behaviour: the fallback regex spans from the first "{" to the last "}".
-    expect(parseResponse('Note {aside} then {"score": 50}')).toBeNull();
+  it("finds the JSON object when prose contains braces before it", () => {
+    expect(parseResponse('Note {aside} then {"score": 50}')).toEqual({ score: 50 });
+  });
+
+  it("finds the JSON object after an unclosed brace in prose", () => {
+    expect(parseResponse('Note { unfinished, then {"score": 61} trailing')).toEqual({ score: 61 });
+  });
+
+  it("prefers a fenced block over braces in surrounding prose", () => {
+    expect(parseResponse('See {this}:\n```json\n{"score": 42}\n```\nDone {x}.')).toEqual({ score: 42 });
+  });
+
+  it("handles braces inside JSON strings", () => {
+    expect(parseResponse('Result: {"message": "Use {curly} braces }", "n": 1} ok')).toEqual({
+      message: "Use {curly} braces }",
+      n: 1,
+    });
+  });
+
+  it("returns a nested object whole", () => {
+    expect(parseResponse('Here: {"a": {"b": 2}} end')).toEqual({ a: { b: 2 } });
   });
 });
 

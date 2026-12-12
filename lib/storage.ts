@@ -112,7 +112,9 @@ export function getSessions(): SessionResult[] {
     if (!isStorageAvailable()) return [];
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    return JSON.parse(raw) as SessionResult[];
+    const parsed: unknown = JSON.parse(raw);
+    // Valid JSON that is not an array (e.g. a hand-edited value) is treated as empty
+    return Array.isArray(parsed) ? (parsed as SessionResult[]) : [];
   } catch {
     return [];
   }
@@ -157,7 +159,8 @@ export function getDrillResults(): DrillResult[] {
     if (!isStorageAvailable()) return [];
     const raw = localStorage.getItem(DRILL_STORAGE_KEY);
     if (!raw) return [];
-    return JSON.parse(raw) as DrillResult[];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as DrillResult[]) : [];
   } catch {
     return [];
   }

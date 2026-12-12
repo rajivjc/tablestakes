@@ -148,6 +148,18 @@ describe("negotiation sessions", () => {
     expect(getSessions().map((s) => s.id)).toEqual(["a"]);
   });
 
+  it.each(['{"a":1}', "42", '"text"', "null", "true"])(
+    "treats valid JSON that is not an array (%s) as empty, and later saves still work",
+    (stored) => {
+      storage.setItem(SESSION_KEY, stored);
+      expect(getSessions()).toEqual([]);
+      expect(getSession("a")).toBeNull();
+      saveSession(session("a"));
+      saveSession(session("b"));
+      expect(getSessions().map((s) => s.id)).toEqual(["b", "a"]);
+    }
+  );
+
   it("fails silently when localStorage is unavailable", () => {
     vi.stubGlobal("localStorage", undefined);
     expect(() => saveSession(session("a"))).not.toThrow();
@@ -205,6 +217,16 @@ describe("drill results", () => {
     storage.setItem(DRILL_KEY, "nope");
     expect(getDrillResults()).toEqual([]);
   });
+
+  it.each(['{"a":1}', "7", "null"])(
+    "treats valid JSON that is not an array (%s) as empty, and later saves still work",
+    (stored) => {
+      storage.setItem(DRILL_KEY, stored);
+      expect(getDrillResults()).toEqual([]);
+      saveDrillResult(drill("a"));
+      expect(getDrillResults().map((d) => d.id)).toEqual(["a"]);
+    }
+  );
 
   it("fails silently when localStorage is unavailable", () => {
     vi.stubGlobal("localStorage", undefined);

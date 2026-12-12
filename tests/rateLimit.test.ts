@@ -137,3 +137,41 @@ describe("request rate limit (per IP, 100/day)", () => {
     expect(rl.checkRequestRateLimit("1.1.1.1")).toEqual({ allowed: true });
   });
 });
+
+describe("global request ceiling (3,500/day)", () => {
+  function sendGlobalRequests(n: number) {
+    for (let i = 0; i < n; i++) rl.incrementRequestRateLimit(`10.${Math.floor(i / 60_000)}.${Math.floor(i / 60) % 1000}.${i % 60}`);
+  }
+
+  it("is 500 games x 7 requests", () => {
+    expect(rl.GLOBAL_REQUEST_LIMIT).toBe(3_500);
+  });
+
+  it("allows the 3,500th request and blocks the 3,501st for every IP", () => {
+    sendGlobalRequests(3_499);
+    expect(rl.checkRequestRateLimit("9.9.9.9").allowed).toBe(true);
+    sendGlobalRequests(1);
+    expect(rl.checkRequestRateLimit("9.9.9.9")).toEqual({
+      allowed: false,
+      reason: "Service is at capacity. Try again later.",
+    });
+  });
+
+  it("does not count checks, only increments", () => {
+    for (let i = 0; i < 4_000; i++) rl.checkRequestRateLimit(`8.8.${Math.floor(i / 200)}.${i % 200}`);
+    expect(rl.checkRequestRateLimit("9.9.9.9").allowed).toBe(true);
+  });
+
+  it("is independent of the global session limit", () => {
+    sendGlobalRequests(3_500);
+    expect(rl.checkRateLimit("9.9.9.9").allowed).toBe(true);
+  });
+
+  it("resets 24 hours after the module was loaded", () => {
+    sendGlobalRequests(3_500);
+    vi.advanceTimersByTime(DAY_MS - 1);
+    expect(rl.checkRequestRateLimit("9.9.9.9").allowed).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(rl.checkRequestRateLimit("9.9.9.9")).toEqual({ allowed: true });
+  });
+});

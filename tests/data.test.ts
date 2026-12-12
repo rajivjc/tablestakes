@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CURVEBALLS, getCurveballTurn, getRandomCurveball } from "@/lib/curveballs";
 import { DIFFICULTIES, getDifficultyById } from "@/lib/difficulty";
@@ -5,6 +7,12 @@ import { DRILL_SCENARIOS, DRILL_TYPES, getRandomDrillScenario, type DrillType } 
 import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
 import { STRATEGIES, getRandomStrategy, getStrategyById } from "@/lib/strategies";
+import { SERVER_CURVEBALLS, getServerCurveballById } from "@/lib/server/curveballs";
+import { getServerDifficultyById } from "@/lib/server/difficulty";
+import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
+import { getServerStrategyById } from "@/lib/server/strategies";
+
+const ROOT = path.resolve(__dirname, "..");
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -39,7 +47,7 @@ describe("drill scenarios", () => {
       expect(s.title.trim()).not.toBe("");
       expect(s.context.trim()).not.toBe("");
       expect(s.opponentStatement.trim()).not.toBe("");
-      expect(s.gradingFocus).toHaveLength(3);
+      expect(getServerDrillScenarioById(s.id)?.gradingFocus).toHaveLength(3);
     }
   });
 
@@ -81,8 +89,9 @@ describe("curveballs", () => {
   });
 
   it("has unique, non-empty prompt instructions", () => {
-    expect(unique(CURVEBALLS.map((c) => c.promptInstruction))).toBe(true);
-    for (const c of CURVEBALLS) expect(c.promptInstruction.startsWith("CURVEBALL: ")).toBe(true);
+    expect(SERVER_CURVEBALLS.map((c) => c.id)).toEqual(CURVEBALLS.map((c) => c.id));
+    expect(unique(SERVER_CURVEBALLS.map((c) => c.promptInstruction))).toBe(true);
+    for (const c of SERVER_CURVEBALLS) expect(c.promptInstruction.startsWith("CURVEBALL: ")).toBe(true);
   });
 
   it("picks curveball turn 3 or 4 only", () => {
@@ -110,7 +119,7 @@ describe("strategies", () => {
     for (const s of STRATEGIES) {
       expect(s.label.trim()).not.toBe("");
       expect(s.description.trim()).not.toBe("");
-      expect(s.promptFragment.trim()).not.toBe("");
+      expect(getServerStrategyById(s.id)?.promptFragment.trim()).not.toBe("");
     }
   });
 
@@ -137,15 +146,47 @@ describe("difficulties", () => {
   });
 
   it("gives medium no prompt modifier and the others a non-empty one", () => {
-    expect(getDifficultyById("medium")?.promptModifier).toBe("");
-    expect(getDifficultyById("easy")?.promptModifier).not.toBe("");
-    expect(getDifficultyById("hard")?.promptModifier).not.toBe("");
+    expect(getServerDifficultyById("medium")?.promptModifier).toBe("");
+    expect(getServerDifficultyById("easy")?.promptModifier).not.toBe("");
+    expect(getServerDifficultyById("hard")?.promptModifier).not.toBe("");
   });
 
   it("looks difficulties up by id and returns undefined for an unknown id", () => {
     expect(getDifficultyById("hard")?.label).toBe("Hard");
     expect(getDifficultyById("extreme")).toBeUndefined();
     expect(getDifficultyById("")).toBeUndefined();
+  });
+});
+
+describe("server-only prompt data", () => {
+  it("resolves every public id and nothing else", () => {
+    for (const s of STRATEGIES) expect(getServerStrategyById(s.id)).toMatchObject(s);
+    for (const d of DIFFICULTIES) expect(getServerDifficultyById(d.id)).toMatchObject(d);
+    for (const c of CURVEBALLS) expect(getServerCurveballById(c.id)).toMatchObject(c);
+    for (const s of DRILL_SCENARIOS) expect(getServerDrillScenarioById(s.id)).toMatchObject(s);
+    for (const bad of ["nope", "", "__proto__", "constructor", "toString", 1, null, undefined, {}]) {
+      expect(getServerStrategyById(bad)).toBeUndefined();
+      expect(getServerDifficultyById(bad)).toBeUndefined();
+      expect(getServerCurveballById(bad)).toBeUndefined();
+      expect(getServerDrillScenarioById(bad)).toBeUndefined();
+    }
+  });
+
+  it("keeps prompt material out of the client-importable modules", () => {
+    for (const s of STRATEGIES) expect(s).not.toHaveProperty("promptFragment");
+    for (const d of DIFFICULTIES) expect(d).not.toHaveProperty("promptModifier");
+    for (const c of CURVEBALLS) expect(c).not.toHaveProperty("promptInstruction");
+    for (const s of DRILL_SCENARIOS) expect(s).not.toHaveProperty("gradingFocus");
+  });
+
+  it("is never imported by client code", () => {
+    const files = [
+      path.join(ROOT, "app/page.tsx"),
+      ...fs.readdirSync(path.join(ROOT, "components")).map((f) => path.join(ROOT, "components", f)),
+    ];
+    for (const file of files) {
+      expect(fs.readFileSync(file, "utf8"), file).not.toMatch(/lib\/server\//);
+    }
   });
 });
 

@@ -123,12 +123,14 @@ describe("debrief wording by mode", () => {
     // per competency) and added the <calibration> block. The published 12 December live run
     // measured the rubric v1 prompt, so that run will be redone on this wording before any v2
     // results are published. Any further change to the Personal prompt moves away from the
-    // measured wording again: re-run the eval first.
+    // measured wording again: re-run the eval first. Re-pinned once more in row 55 after the first
+    // live v2 run: the output skeleton lists all six competencies (the grader had returned only
+    // one on a transcript) and the evidence rules ask it to check a quote is in the User line.
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false))).toBe(
-      "486bea72e3dcf807e36ce9180dd9de82973e036cbb081e944596a27dae35a795"
+      "3fbb690ca320c3a5b7617d93c000384f91980534a565211e06ce492801a1ca64"
     );
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", true, plan, "Budget Cut", "personal"))).toBe(
-      "b5b5592c6c0b643a7b96d9039e30de7543c4975f8caa4df90be41d53ebc52026"
+      "3e89ef87d2fed81df3c61ef3222095c6f7ffa4966619986450236052e9c8df1a"
     );
     expect(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, "personal")).toBe(
       buildDebriefPrompt("Scn", "Hardball", "Pushes.", false)

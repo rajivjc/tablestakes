@@ -700,7 +700,7 @@ describe("debrief", () => {
     expect(body.overallScore).toBe(DEBRIEF_OVERALL);
   });
 
-  it("drops a quote that is not in the user's message for that turn and sets the rating to not observed", async () => {
+  it("drops a quote that is in no user message, sets the rating to not observed, and corrects a wrong turn", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const competencies = [
       DEBRIEF_JSON.competencies[0],
@@ -712,14 +712,15 @@ describe("debrief", () => {
     const body = await (await POST(makeRequest(debriefBody()))).json();
     const byId = Object.fromEntries(body.scorecard.competencies.map((c: { id: string }) => [c.id, c]));
     expect(byId.positions).toEqual({ id: "positions", level: 0, evidence: [], why: "Evidence could not be verified." });
-    expect(byId.closing).toEqual({ id: "closing", level: 0, evidence: [], why: "Evidence could not be verified." });
+    // "Ask 6" cited at turn 5 is verbatim in exactly one other user message: the turn is corrected.
+    expect(byId.closing).toMatchObject({ id: "closing", level: 1, evidence: [{ turn: 6, quote: "Ask 6" }] });
     expect(body.scorecard.rewrites).toEqual([]);
-    // One competency left observed: no overall score
-    expect(body.overallScore).toBeNull();
-    expect(body.observed).toBe(1);
+    // Two competencies left observed: an overall score from those two
+    expect(body.observed).toBe(2);
+    expect(body.overallScore).not.toBeNull();
     // The log line carries counts only, never the quotes
     const logged = errors.mock.calls.map((c) => String(c[0])).join("\n");
-    expect(logged).toContain("dropped 2 quotes, 1 rewrites, 0 flags; 2 ratings set to not observed");
+    expect(logged).toContain("dropped 1 quotes, 1 rewrites, 0 flags; 1 ratings set to not observed");
     expect(logged).not.toContain("Reply 2");
   });
 

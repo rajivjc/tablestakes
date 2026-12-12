@@ -49,8 +49,12 @@ export async function loadIconFont(): Promise<OgFont[]> {
   ];
 }
 
-/** Italic gold "T" on the surface colour, sized to the square icon. */
-export function IconMark({ size }: { size: number }) {
+/**
+ * Italic gold "T" on the surface colour, sized to the square icon. `glyph` is the glyph size as
+ * a share of the icon: 0.9 for ordinary icons, smaller for maskable icons, whose outer edge the
+ * OS may crop (the safe zone is the central 80% circle).
+ */
+export function IconMark({ size, glyph = 0.9 }: { size: number; glyph?: number }) {
   return (
     <div
       style={{
@@ -63,11 +67,11 @@ export function IconMark({ size }: { size: number }) {
         color: ACCENT,
         fontFamily: "Instrument Serif",
         fontStyle: "italic",
-        fontSize: Math.round(size * 0.9),
+        fontSize: Math.round(size * glyph),
         lineHeight: 1,
         // Optical centring: the italic T sits a little high and right
-        paddingTop: Math.round(size * 0.08),
-        paddingRight: Math.round(size * 0.04),
+        paddingTop: Math.round(size * glyph * 0.09),
+        paddingRight: Math.round(size * glyph * 0.045),
       }}
     >
       T

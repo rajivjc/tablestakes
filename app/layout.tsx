@@ -63,6 +63,12 @@ export const metadata: Metadata = {
     index: true,
     follow: true,
   },
+  // Home-screen launch on iOS; the icon itself comes from app/apple-icon.tsx
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "TableStakes",
+  },
 };
 
 export const viewport: Viewport = {

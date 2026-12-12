@@ -1,0 +1,194 @@
+import { describe, expect, it } from "vitest";
+import {
+  hasSkillEvidence,
+  skillProfile,
+  weakestSkill,
+  SKILL_DRILL_WINDOW,
+  SKILL_SESSION_WINDOW,
+  type SkillProfile,
+} from "@/lib/skills";
+import type { DrillResult, SessionResult } from "@/lib/storage";
+
+let n = 0;
+
+function session(used: string[] = [], missed: string[] = []): SessionResult {
+  n++;
+  return {
+    id: `s${n}`,
+    timestamp: new Date(2026, 0, n).toISOString(),
+    scenario: { title: "Salary", description: "", isCustom: false },
+    strategy: { id: "hardball", name: "Hardball" },
+    score: 50,
+    momentum: [50, 50, 50, 50, 50, 50, 50],
+    turns: [],
+    debrief: {
+      summary: "",
+      annotations: [],
+      tacticsUsed: used,
+      missedOpportunities: missed,
+      languageFlags: [],
+      keyTakeaway: "",
+    },
+  };
+}
+
+function drill(type: DrillResult["type"], score: number): DrillResult {
+  n++;
+  return {
+    id: `d${n}`,
+    timestamp: 1_000_000 - n,
+    type,
+    scenarioId: `${type}-1`,
+    scenarioTitle: "x",
+    userResponse: "x",
+    score,
+    verdict: "x",
+    whatWorked: [],
+    whatToImprove: [],
+  };
+}
+
+const axis = (profile: SkillProfile, type: DrillResult["type"]) => profile.find((a) => a.type === type)!;
+
+describe("skillProfile shape", () => {
+  it("returns the four axes in drill order with labels, all null without evidence", () => {
+    expect(skillProfile([], [])).toEqual([
+      { type: "anchoring", label: "Anchoring", score: null, n: 0, source: null },
+      { type: "countering", label: "Countering", score: null, n: 0, source: null },
+      { type: "walking-away", label: "Walking Away", score: null, n: 0, source: null },
+      { type: "reframing", label: "Reframing", score: null, n: 0, source: null },
+    ]);
+  });
+
+  it("stays null for sessions whose debriefs mention no skill", () => {
+    const profile = skillProfile([session(["Spoke clearly"], ["Talked too fast"])], []);
+    expect(profile.every((a) => a.score === null)).toBe(true);
+  });
+
+  it("does not throw on malformed input", () => {
+    const junk = [null, 7, { debrief: null }, { debrief: { tacticsUsed: "anchor", missedOpportunities: [1, null] } }];
+    const badDrills = [null, { type: "anchoring", score: "90" }, { type: "bluffing", score: 50 }, { type: "anchoring", score: NaN }];
+    expect(() => skillProfile(junk as unknown as SessionResult[], badDrills as unknown as DrillResult[])).not.toThrow();
+    expect(skillProfile(junk as unknown as SessionResult[], badDrills as unknown as DrillResult[]).every((a) => a.score === null)).toBe(true);
+    expect(skillProfile(null as unknown as SessionResult[], undefined as unknown as DrillResult[])).toHaveLength(4);
+  });
+
+  it("is deterministic and leaves its input alone", () => {
+    const sessions = Object.freeze([session(["Strong anchor"], ["No BATNA"])]) as unknown as SessionResult[];
+    const drills = Object.freeze([drill("countering", 70)]) as unknown as DrillResult[];
+    const before = JSON.stringify([sessions, drills]);
+    expect(skillProfile(sessions, drills)).toEqual(skillProfile(sessions, drills));
+    expect(JSON.stringify([sessions, drills])).toBe(before);
+  });
+});
+
+describe("skillProfile from drills", () => {
+  it("averages the drill scores of each type", () => {
+    const profile = skillProfile([], [drill("anchoring", 80), drill("anchoring", 61), drill("reframing", 40)]);
+    expect(axis(profile, "anchoring")).toMatchObject({ score: 71, n: 2, source: "drills" });
+    expect(axis(profile, "reframing")).toMatchObject({ score: 40, n: 1, source: "drills" });
+    expect(axis(profile, "countering").score).toBeNull();
+  });
+
+  it(`uses only the newest ${SKILL_DRILL_WINDOW} results of a type`, () => {
+    const drills = [...Array.from({ length: SKILL_DRILL_WINDOW }, () => drill("countering", 90)), drill("countering", 0)];
+    expect(axis(skillProfile([], drills), "countering")).toMatchObject({ score: 90, n: SKILL_DRILL_WINDOW });
+  });
+
+  it("clamps out-of-range drill scores", () => {
+    expect(axis(skillProfile([], [drill("anchoring", 140), drill("anchoring", -20)]), "anchoring").score).toBe(50);
+  });
+});
+
+describe("skillProfile from debriefs", () => {
+  it("scores one positive mention at 67 and one negative at 33", () => {
+    expect(axis(skillProfile([session(["Anchored high"])], []), "anchoring")).toMatchObject({
+      score: 67,
+      n: 1,
+      source: "debriefs",
+    });
+    expect(axis(skillProfile([session([], ["No BATNA named"])], []), "walking-away")).toMatchObject({
+      score: 33,
+      n: 1,
+      source: "debriefs",
+    });
+  });
+
+  it("counts a session once per side, however many lines match", () => {
+    const s = session(["Anchor", "Strong opening offer", "Anchored again"]);
+    expect(axis(skillProfile([s], []), "anchoring")).toMatchObject({ score: 67, n: 1 });
+  });
+
+  it("counts a session as both positive and negative when both lists mention the skill", () => {
+    expect(axis(skillProfile([session(["Good counter"], ["Conceded too early"])], []), "countering")).toMatchObject({
+      score: 50,
+      n: 2,
+    });
+  });
+
+  it("moves toward 100 or 0 as mentions agree", () => {
+    const pos = Array.from({ length: 4 }, () => session(["Reframed around shared goals"]));
+    expect(axis(skillProfile(pos, []), "reframing").score).toBe(83); // 5/6
+    const neg = Array.from({ length: 4 }, () => session([], ["Missed their underlying interests"]));
+    expect(axis(skillProfile(neg, []), "reframing").score).toBe(17); // 1/6
+  });
+
+  it(`uses only the newest ${SKILL_SESSION_WINDOW} sessions`, () => {
+    const list = [...Array.from({ length: SKILL_SESSION_WINDOW }, () => session()), session([], ["No anchor"])];
+    expect(axis(skillProfile(list, []), "anchoring").score).toBeNull();
+  });
+
+  it("uses the same keyword map as recommendDrill", () => {
+    const profile = skillProfile([session(["Named the BATNA", "Pushed back on price", "Reframed the ask"], ["Let them anchor first"])], []);
+    expect(profile.map((a) => a.score)).toEqual([33, 67, 67, 67]);
+  });
+});
+
+describe("skillProfile blend", () => {
+  it("weights each drill result and each debrief mention once", () => {
+    // drills 80, 80 and one negative mention (33.3): (160 + 33.3) / 3 = 64.4
+    const profile = skillProfile([session([], ["Caved on price"])], [drill("countering", 80), drill("countering", 80)]);
+    expect(axis(profile, "countering")).toMatchObject({ score: 64, n: 3, source: "both" });
+  });
+
+  it("returns integers in 0–100", () => {
+    const profile = skillProfile(
+      [session(["anchor"], ["anchor"]), session(["counter"])],
+      [drill("anchoring", 33), drill("anchoring", 34), drill("walking-away", 100)]
+    );
+    for (const a of profile) {
+      if (a.score === null) continue;
+      expect(Number.isInteger(a.score)).toBe(true);
+      expect(a.score).toBeGreaterThanOrEqual(0);
+      expect(a.score).toBeLessThanOrEqual(100);
+    }
+  });
+});
+
+describe("weakestSkill", () => {
+  it("returns the lowest axis with data", () => {
+    const profile = skillProfile([], [drill("anchoring", 70), drill("walking-away", 42), drill("reframing", 55)]);
+    expect(weakestSkill(profile)).toMatchObject({ type: "walking-away", score: 42 });
+  });
+
+  it("breaks ties by drill order and ignores null axes", () => {
+    const profile = skillProfile([], [drill("reframing", 50), drill("countering", 50)]);
+    expect(weakestSkill(profile)?.type).toBe("countering");
+  });
+
+  it("returns null when no axis has data", () => {
+    expect(weakestSkill(skillProfile([], []))).toBeNull();
+  });
+});
+
+describe("hasSkillEvidence", () => {
+  it.each([
+    [0, 0, false],
+    [2, 3, false],
+    [3, 0, true],
+    [0, 4, true],
+    [2, 4, true],
+  ])("%i sessions, %i drills → %s", (s, d, expected) => {
+    expect(hasSkillEvidence(s, d)).toBe(expected);
+  });
+});

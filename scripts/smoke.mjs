@@ -91,7 +91,9 @@ await page.route('**/api/negotiate', async route => {
     apiCalls.push(`debrief diff=${b.difficulty} prepPlan=${b.prepPlan ? 'YES' : '-'} curveballLabel=${b.curveballLabel || '-'} delay=${debriefDelay}${forced ? ' -> ' + forced : ''}`);
     await new Promise(r => setTimeout(r, debriefDelay));
     if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(usePrepDebrief ? debriefWithPrep : debriefPayload) });
+    // Echo the strategy actually played, as the real route does
+    const payload = { ...(usePrepDebrief ? debriefWithPrep : debriefPayload), strategy: b.strategyId, strategyLabel: b.strategyLabel };
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
   }
   if (b.type === 'drill') {
     apiCalls.push(`drill scenarioId=${b.scenarioId} respLen=${b.userResponse.length}`);
@@ -189,6 +191,7 @@ const watchReveal = () => page.evaluate(() => new Promise(resolve => {
       const l = q('[data-testid="analyzing-line"]');
       if (l && !out.lines.includes(l.textContent)) out.lines.push(l.textContent);
     } else if (out.overlay && out.overlayGoneAt === null) out.overlayGoneAt = Math.round(performance.now() - start);
+    if (q('[data-testid="guess-question"]')) out.question = true;
     const err = q('[data-testid="debrief-failure"]');
     if (err && !out.error) out.error = err.querySelector('[role="alert"]').textContent;
     const dialText = () => q('[data-testid="debrief-dial"] svg text');
@@ -452,6 +455,7 @@ debriefDelay = 3000;
     `R1. analysing overlay covers the viewport, announces only the main line, rotating line changed ${JSON.stringify({ ov, lines: w.lines })}`);
   const a = Number(w.at300), b = Number(w.at1400);
   assert(Number(w.first) >= 0 && Number(w.first) < 74 && a > 0 && a < 74 && b === 74, `R2. dial counts up: first frame ${w.first}, ~300ms reads ${w.at300} (0 < n < 74), 1.4s reads ${w.at1400} (74)`);
+  assert(!w.question, 'G5. a named-strategy game (Hardball) shows no guess question');
   assert(w.strategyOpacityAtFirst !== '1' && w.strategyAt >= 1200 && w.takeawayAt > w.strategyAt,
     `R3. strategy line reaches opacity 1 after the count (${w.strategyAt}ms), takeaway after it (${w.takeawayAt}ms)`);
 }
@@ -640,6 +644,10 @@ async function sendMove(text) {
   const bannerText = (await page.getByTestId('resume-banner').textContent().catch(() => '')) || '';
   await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(200);
   const overlay = await page.locator('[data-testid="analyzing-overlay"]').count();
+  // This game is Random (the reload reset the choice), so GUESS-1's question must reappear on resume
+  const question = await page.getByTestId('guess-question').waitFor({ timeout: 3000 }).then(() => true, () => false);
+  assert(question, 'G8. a game resumed at turn 6 still asks "What were they playing?"');
+  if (question) await page.getByTestId('guess-question').getByRole('button', { name: 'Skip', exact: true }).click();
   await page.waitForSelector('[data-testid="debrief-dial"]', { timeout: 8000 });
   await page.waitForTimeout(400);
   const after = await historyCount();
@@ -705,6 +713,114 @@ rec('  drill verdict visible: ' + await page.getByText(/Solid anchor/).isVisible
 assert(await page.getByText(DRILL_AI_LINE, { exact: true }).isVisible().catch(() => false), `drill result: "${DRILL_AI_LINE}" visible`);
 await check('drill result'); await shot('06c-drill-result');
 rec('  drills saved: ' + await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]').length));
+
+// ── GUESS-1: guess the opponent's strategy before the reveal ──
+rec('── 9. Guess the strategy (GUESS-1) ──');
+await reset();
+const STRATEGY_LABELS = { hardball: 'Hardball', collaborative: 'Collaborative', evasive: 'Evasive', emotional: 'Emotional' };
+await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+await page.getByRole('button', { name: /^Random/ }).click(); await page.waitForTimeout(150);
+await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(150);
+{
+  // Game A: debrief arrives first and is held; a wrong pick shows the "You guessed X" line.
+  turnIdx = 0; debriefDelay = 300;
+  await startBtn().click(); await page.waitForTimeout(700);
+  await play6('09a-guess', { wait: 0 });
+  const actual = lastTurnBody.strategyId;
+  const q = page.getByTestId('guess-question');
+  await q.waitFor({ timeout: 4000 });
+  const buttons = await q.getByRole('button').allTextContents();
+  const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
+  await check('analysing overlay with guess question'); await shot('09a-guess-question');
+  assert(buttons.length === 5 && buttons.includes('Skip') && focused === 'guess-heading',
+    `G1. after turn 6: four strategy buttons and Skip, focus on the question ${JSON.stringify({ buttons, focused })}`);
+  await page.waitForTimeout(2000); // debrief (300ms stub) is back by now and must be held
+  const held = { overlay: await page.getByTestId('analyzing-overlay').count(), dial: await page.locator('[data-testid="debrief-dial"]').count(),
+    status: await page.getByRole('status').first().textContent() };
+  assert(held.overlay === 1 && held.dial === 0 && /Analysis ready/.test(held.status), `G1b. debrief that arrives first is held until the answer (no timeout) ${JSON.stringify(held)}`);
+  const wrongId = Object.keys(STRATEGY_LABELS).find(id => id !== actual);
+  const watcher = page.evaluate(() => new Promise(res => {
+    const iv = setInterval(() => { const t = document.querySelector('[data-testid="debrief-dial"] svg text'); if (t) { clearInterval(iv); res(t.textContent); } }, 20);
+    setTimeout(() => { clearInterval(iv); res(null); }, 5000);
+  }));
+  await q.getByRole('button', { name: STRATEGY_LABELS[wrongId], exact: true }).click();
+  const firstDial = await watcher;
+  await page.waitForTimeout(3000);
+  const line = (await page.getByTestId('guess-result').textContent().catch(() => '')) || '';
+  const expected = `You guessed ${STRATEGY_LABELS[wrongId]}. They were playing ${STRATEGY_LABELS[actual]}.`;
+  assert(line === expected && Number(firstDial) < 74, `G2. wrong pick: "${line}" (expected "${expected}"); count-up starts after the answer (first dial ${firstDial})`);
+  await check('debrief with guess line'); await shot('09b-guess-debrief');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0].strategyGuess);
+  assert(saved && saved.guessedId === wrongId && saved.correct === false, `G2b. session saved with strategyGuess ${JSON.stringify(saved)}`);
+  await page.getByRole('button', { name: 'View History' }).click(); await page.waitForTimeout(700);
+  const firstTag = await page.locator('.session-card-enter').first().getByTestId('guess-tag').textContent().catch(() => null);
+  const otherTags = await page.getByTestId('guess-tag').count();
+  const acc = await page.getByTestId('read-accuracy').count();
+  await check('history with missed tag'); await shot('09c-history-missed');
+  assert(firstTag === 'missed' && otherTags === 1 && acc === 0, `G3. history: newest card tagged "missed", older cards untagged, no accuracy with 1 guess ${JSON.stringify({ firstTag, otherTags, acc })}`);
+  // G6: pre-existing sessions without the field render (expand one) with no page errors
+  const before = consoleErrors.length;
+  await page.getByText('Vendor Pricing').first().click(); await page.waitForTimeout(400);
+  assert(consoleErrors.length === before, 'G6. pre-existing sessions without strategyGuess render and expand with no errors');
+  await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
+}
+{
+  // Game B, reduced motion: answer (correctly) before the debrief arrives; final values at once.
+  turnIdx = 0; debriefDelay = 2500;
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await startBtn().click(); await page.waitForTimeout(700);
+  await play6('09d-guess-correct', { wait: 0 });
+  const actual = lastTurnBody.strategyId;
+  const q = page.getByTestId('guess-question');
+  await q.waitFor({ timeout: 4000 });
+  await q.getByRole('button', { name: STRATEGY_LABELS[actual], exact: true }).click();
+  const stillAnalysing = await page.getByTestId('analyzing-overlay').count();
+  await page.waitForSelector('[data-testid="debrief-dial"] svg text', { timeout: 6000 });
+  const dial = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
+  const line = await page.getByTestId('guess-result').textContent().catch(() => '');
+  assert(stillAnalysing === 1 && dial === '74' && line === 'You read it.', `G2c. correct pick before the debrief arrives: overlay stays until it does, "You read it.", reduced motion shows 74 at once ${JSON.stringify({ stillAnalysing, dial, line })}`);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  debriefDelay = 1500;
+  await reset();
+}
+{
+  // G4: three seeded guessed sessions → Read accuracy
+  const now = Date.now();
+  await page.evaluate((now) => {
+    const all = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]');
+    const mk = (i, guessedId, actual) => ({ id: 'guess-seed-' + i, timestamp: new Date(now - (i + 1) * 3600e3).toISOString(),
+      scenario: { title: 'Salary Negotiation', description: 'Raise.', isCustom: false }, strategy: { id: actual, name: actual }, difficulty: 'medium',
+      score: 60, momentum: [50, 55], turns: [], debrief: { summary: '', annotations: [], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: 'x' },
+      strategyGuess: { guessedId, correct: guessedId === actual } });
+    // keep only sessions without a guess, then add exactly three guessed ones: 2 read, 1 missed
+    const plain = all.filter(s => !s.strategyGuess);
+    localStorage.setItem('tablestakes_sessions', JSON.stringify([mk(0, 'hardball', 'hardball'), mk(1, 'evasive', 'evasive'), mk(2, 'evasive', 'hardball'), ...plain]));
+  }, now);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('header').getByRole('button', { name: /History/ }).click(); await page.waitForTimeout(700);
+  const acc = (await page.getByTestId('read-accuracy').textContent().catch(() => '')) || '';
+  const tags = await page.getByTestId('guess-tag').allTextContents();
+  await check('history with read accuracy'); await shot('09e-read-accuracy');
+  assert(/Read accuracy 67%/.test(acc) && tags.filter(t => t === 'read').length === 2 && tags.filter(t => t === 'missed').length === 1,
+    `G4. three guessed sessions: "${acc.trim()}" and tags ${JSON.stringify(tags)}`);
+  // G7: Export, clear, Import keeps strategyGuess (and drops a malformed one)
+  const dlP = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const file = await dlP; const path_ = `${OUT}/guess-export.json`; await file.saveAs(path_);
+  const exported = JSON.parse(fs.readFileSync(path_, 'utf8'));
+  exported.sessions.push({ ...exported.sessions[0], id: 'guess-malformed', strategyGuess: { guessedId: 'nope', correct: 'yes' } });
+  await page.evaluate(() => { localStorage.removeItem('tablestakes_sessions'); });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('header').getByRole('button', { name: /History/ }).click(); await page.waitForTimeout(500);
+  await page.getByTestId('history-import-input').setInputFiles({ name: 'guess-export.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)) });
+  await page.waitForTimeout(800);
+  const after = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]'));
+  const kept = after.filter(s => s.id.startsWith('guess-seed-')).map(s => s.strategyGuess);
+  const malformed = after.find(s => s.id === 'guess-malformed');
+  assert(kept.length === 3 && kept.every(g => g && typeof g.correct === 'boolean') && malformed && !('strategyGuess' in malformed),
+    `G7. export → import keeps strategyGuess on 3 sessions and drops a malformed one ${JSON.stringify({ kept, malformedGuess: malformed && malformed.strategyGuess })}`);
+  await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
+}
 
 // ── F8: a resumed game's next turn passes the real route's validation ──
 // Needs a production server (`next start`) at SMOKE_REAL_BASE with no API key: turns 1-3 are

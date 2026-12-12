@@ -4,6 +4,7 @@
  */
 
 import { type Difficulty } from "@/lib/difficulty";
+import { STRATEGIES } from "@/lib/strategies";
 
 export interface Annotation {
   turnNumber: number;
@@ -22,6 +23,11 @@ export interface TurnRecord {
   userMessage: string;
   aiResponse: string;
   momentum: number;
+}
+
+export interface StrategyGuess {
+  guessedId: string;
+  correct: boolean;
 }
 
 export interface SessionResult {
@@ -50,6 +56,8 @@ export interface SessionResult {
   };
   curveballLabel?: string;
   curveballTurn?: number;
+  /** Random-strategy games only: the player's guess before the reveal. Absent if skipped. */
+  strategyGuess?: StrategyGuess;
   score: number;
   momentum: number[];
   turns: TurnRecord[];
@@ -309,7 +317,30 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   if (typeof raw.curveballTurn === "number" && Number.isFinite(raw.curveballTurn)) {
     result.curveballTurn = raw.curveballTurn;
   }
+  const guess = sanitizeStrategyGuess(raw.strategyGuess, result.strategy.id);
+  if (guess) result.strategyGuess = guess;
   return result;
+}
+
+/**
+ * A strategy guess is kept only when it is well formed: a known strategy id, a boolean
+ * `correct`, and `correct` agreeing with the session's actual strategy. Anything else is dropped.
+ */
+export function sanitizeStrategyGuess(raw: unknown, actualStrategyId: string): StrategyGuess | null {
+  if (!isObj(raw)) return null;
+  const { guessedId, correct } = raw;
+  if (typeof guessedId !== "string" || !STRATEGIES.some((s) => s.id === guessedId)) return null;
+  if (typeof correct !== "boolean") return null;
+  if (correct !== (guessedId === actualStrategyId)) return null;
+  return { guessedId, correct };
+}
+
+/** Share of guessed sessions that were read correctly, or null below `minGuesses` guesses. */
+export function readAccuracy(sessions: SessionResult[], minGuesses = 3): { percent: number; guesses: number } | null {
+  const guessed = sessions.filter((s) => s.strategyGuess);
+  if (guessed.length < minGuesses) return null;
+  const correct = guessed.filter((s) => s.strategyGuess?.correct).length;
+  return { percent: Math.round((correct / guessed.length) * 100), guesses: guessed.length };
 }
 
 /** Rebuild a drill result from untrusted input, or null if a required field is missing or invalid. */

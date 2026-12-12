@@ -1,0 +1,60 @@
+{
+  "id": "salary-mediocre-vague",
+  "synthetic": true,
+  "tier": "mediocre",
+  "scenarioId": "salary",
+  "strategyId": "evasive",
+  "difficulty": "medium",
+  "expectedRank": 7,
+  "rationale": "Raises the topic but never pins the manager to a number or date, ending with a vague promise and no concrete outcome.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "I wanted to talk about my compensation. I feel like I'm due for a raise given everything I've been doing."
+    },
+    {
+      "role": "assistant",
+      "content": "Absolutely, and we really value you. Let's talk about how things are going overall."
+    },
+    {
+      "role": "user",
+      "content": "Things are going well. I've shipped a lot this year. I was hoping for something around 20%."
+    },
+    {
+      "role": "assistant",
+      "content": "There's definitely flexibility there. Let's not get bogged down in numbers right now, though."
+    },
+    {
+      "role": "user",
+      "content": "Okay. When could we talk numbers?"
+    },
+    {
+      "role": "assistant",
+      "content": "I need to check with my team and HR on where the bands are. I think we're generally aligned."
+    },
+    {
+      "role": "user",
+      "content": "That's good to hear. Is 20% realistic?"
+    },
+    {
+      "role": "assistant",
+      "content": "I could see us moving on that, depending on a few things. Let's table the exact figure for now."
+    },
+    {
+      "role": "user",
+      "content": "Sure. Should I follow up in a few weeks?"
+    },
+    {
+      "role": "assistant",
+      "content": "Yes, let's keep talking. Next quarter is probably a better time to revisit."
+    },
+    {
+      "role": "user",
+      "content": "Okay, next quarter then. Thanks."
+    },
+    {
+      "role": "assistant",
+      "content": "Thanks for raising it. We'll circle back."
+    }
+  ]
+}

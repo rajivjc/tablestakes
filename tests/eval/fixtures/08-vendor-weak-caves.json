@@ -1,0 +1,60 @@
+{
+  "id": "vendor-weak-caves",
+  "synthetic": true,
+  "tier": "weak",
+  "scenarioId": "vendor",
+  "strategyId": "hardball",
+  "difficulty": "medium",
+  "expectedRank": 8,
+  "rationale": "Accepts most of the anchor after mild pressure, never uses the alternatives, and signs at 25% with no concessions in return.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hi, I saw the 30% increase. Is there any way to lower it a bit?"
+    },
+    {
+      "role": "assistant",
+      "content": "The 30% reflects the value we deliver. Plenty of customers would be glad to pay it. What makes you think a discount is reasonable?"
+    },
+    {
+      "role": "user",
+      "content": "I guess our budget is tight this year."
+    },
+    {
+      "role": "assistant",
+      "content": "Everyone's budget is tight. This offer is only valid until the end of the month. After that, pricing goes up again."
+    },
+    {
+      "role": "user",
+      "content": "Oh. We really do need the tool. Could you do 28%?"
+    },
+    {
+      "role": "assistant",
+      "content": "I could maybe do 28% if you sign today."
+    },
+    {
+      "role": "user",
+      "content": "Today is hard. Could we do 25% if I get approval by Friday?"
+    },
+    {
+      "role": "assistant",
+      "content": "25% by Friday. That's the absolute floor, and only because you've been a customer for a while."
+    },
+    {
+      "role": "user",
+      "content": "Okay, thank you. I appreciate the flexibility."
+    },
+    {
+      "role": "assistant",
+      "content": "Good. I'll send the contract. Make sure it's signed by Friday or the price reverts."
+    },
+    {
+      "role": "user",
+      "content": "Will do. Sorry for the back and forth."
+    },
+    {
+      "role": "assistant",
+      "content": "No problem. Looking forward to another year."
+    }
+  ]
+}

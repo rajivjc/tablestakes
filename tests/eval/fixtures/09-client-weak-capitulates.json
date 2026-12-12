@@ -1,0 +1,60 @@
+{
+  "id": "client-weak-capitulates",
+  "synthetic": true,
+  "tier": "weak",
+  "scenarioId": "client",
+  "strategyId": "emotional",
+  "difficulty": "medium",
+  "expectedRank": 9,
+  "rationale": "Accepts all blame, ignores the client's late requirements, and offers a 30% refund plus free work without securing payment.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hi. I'm so sorry. I know we really let you down."
+    },
+    {
+      "role": "assistant",
+      "content": "You did. After everything we've been through together, I didn't expect this. My team is furious."
+    },
+    {
+      "role": "user",
+      "content": "I completely understand. It's all on us. What can we do?"
+    },
+    {
+      "role": "assistant",
+      "content": "I don't know. I'm under a lot of pressure. I don't see how we can pay full price for late work."
+    },
+    {
+      "role": "user",
+      "content": "Of course. Would a 20% discount help?"
+    },
+    {
+      "role": "assistant",
+      "content": "20%? That barely covers the damage. I have to say, I expected more from you."
+    },
+    {
+      "role": "user",
+      "content": "You're right. How about 30% off, and we'll add the reporting module for free?"
+    },
+    {
+      "role": "assistant",
+      "content": "That's a start. I'll think about when we can pay. Maybe next quarter."
+    },
+    {
+      "role": "user",
+      "content": "Okay, whenever works for you is fine. We just want to keep you happy."
+    },
+    {
+      "role": "assistant",
+      "content": "Good. And I'll need the module by next week."
+    },
+    {
+      "role": "user",
+      "content": "Absolutely, we'll make next week happen. Thank you for giving us another chance."
+    },
+    {
+      "role": "assistant",
+      "content": "We'll see. Don't let it happen again."
+    }
+  ]
+}

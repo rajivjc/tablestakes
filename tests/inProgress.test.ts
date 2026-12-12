@@ -8,6 +8,7 @@ import {
   saveInProgress,
   type InProgressGame,
 } from "@/lib/inProgress";
+import { levelsOf, type ReplayOrigin } from "@/lib/replay";
 
 class MemoryStorage {
   store = new Map<string, string>();
@@ -27,7 +28,7 @@ const TOKEN = "s1." + "A".repeat(300);
 const MAC = "B".repeat(43);
 
 const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
-  v: 5,
+  v: 6,
   savedAt: Date.now(),
   mode: "personal",
   packId: null,
@@ -48,6 +49,8 @@ const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
   replyMacs: [MAC],
   curveballId: null,
   curveballTurn: null,
+  startedAt: null,
+  replay: null,
   ...over,
 });
 
@@ -145,17 +148,21 @@ describe("isValidInProgress", () => {
     delete rest.packId;
     delete rest.stanceReasons;
     delete rest.opened;
+    delete rest.startedAt;
+    delete rest.replay;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 2 }));
-    expect(loadInProgress()).toMatchObject({ v: 5, mode: "personal", packId: null, opened: false, scenario: "You're asking for a raise.", stanceReasons: [null] });
+    expect(loadInProgress()).toMatchObject({ v: 6, mode: "personal", packId: null, opened: false, scenario: "You're asking for a raise.", stanceReasons: [null] });
   });
 
   it("reads a v3 snapshot (from before reasons were kept) with no reasons", () => {
     const rest: Record<string, unknown> = { ...game({ mode: "client", packId: null, isCustom: true }) };
     delete rest.stanceReasons;
     delete rest.opened;
+    delete rest.startedAt;
+    delete rest.replay;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 3 }));
     const loaded = loadInProgress();
-    expect(loaded).toMatchObject({ v: 5, mode: "client", packId: null, opened: false, stanceReasons: [null] });
+    expect(loaded).toMatchObject({ v: 6, mode: "client", packId: null, opened: false, stanceReasons: [null] });
     expect(loaded?.messages).toEqual(game().messages);
   });
 
@@ -163,9 +170,11 @@ describe("isValidInProgress", () => {
     for (const over of [{}, { mode: "client" as const, packId: null, isCustom: true }]) {
       const rest: Record<string, unknown> = { ...game(over) };
       delete rest.opened;
+      delete rest.startedAt;
+      delete rest.replay;
       session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 4 }));
       const loaded = loadInProgress();
-      expect(loaded).toMatchObject({ v: 5, opened: false, turnNumber: 1, stanceReasons: ["Raise asked before any case was made."] });
+      expect(loaded).toMatchObject({ v: 6, opened: false, turnNumber: 1, stanceReasons: ["Raise asked before any case was made."] });
       expect(loaded?.messages).toEqual(game().messages);
       expect(loaded?.replyMacs).toEqual([MAC]);
     }
@@ -175,6 +184,8 @@ describe("isValidInProgress", () => {
     for (const v of [3, 4]) {
       const rest: Record<string, unknown> = { ...game({ mode: "client", packId: "fee-objection" }) };
       delete rest.opened;
+      delete rest.startedAt;
+      delete rest.replay;
       if (v === 3) delete rest.stanceReasons;
       session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v }));
       expect(loadInProgress()).toBeNull();
@@ -316,5 +327,72 @@ describe("save / load / clear", () => {
     expect(() => saveInProgress(game())).not.toThrow();
     expect(loadInProgress()).toBeNull();
     expect(() => clearInProgress()).not.toThrow();
+  });
+});
+
+describe("v6: the session's start and a replay in progress", () => {
+  const origin = (over: Partial<ReplayOrigin> = {}): ReplayOrigin => ({
+    of: "orig-1",
+    fromTurn: 2,
+    beforeLine: "I want 20% more.",
+    beforeLevels: levelsOf([{ id: "positions", level: 1 }]),
+    strategyId: "hardball",
+    ...over,
+  });
+
+  it("saves and resumes a replay with its origin and start time", () => {
+    const g = game({ startedAt: Date.now() - 60_000, replay: origin() });
+    saveInProgress(g);
+    expect(loadInProgress()).toEqual(g);
+  });
+
+  it("resumes a pack replay from turn 1 at 0 turns (the opening only)", () => {
+    const g = packGame(0, { replay: origin({ fromTurn: 1, strategyId: null }) });
+    saveInProgress(g);
+    expect(loadInProgress()).toEqual(g);
+  });
+
+  it("reads a v5 snapshot with no start time and no replay", () => {
+    const g = game();
+    const rest: Record<string, unknown> = { ...g };
+    delete rest.startedAt;
+    delete rest.replay;
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 5 }));
+    expect(loadInProgress()).toEqual(g);
+  });
+
+  it("does not upgrade a v5 snapshot that already claims v6 fields", () => {
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game(), v: 5 }));
+    expect(loadInProgress()).toBeNull();
+  });
+
+  it("discards a snapshot whose session is over 24 hours old, or starts in the future", () => {
+    expect(isValidInProgress(game({ startedAt: Date.now() - IN_PROGRESS_MAX_AGE_MS - 1000 }))).toBe(false);
+    expect(isValidInProgress(game({ startedAt: Date.now() + 5 * 60_000 }))).toBe(false);
+    expect(isValidInProgress({ ...game(), startedAt: "yesterday" })).toBe(false);
+    expect(isValidInProgress({ ...game(), startedAt: undefined })).toBe(false);
+  });
+
+  it.each([
+    ["turn 1 of a game the user opened", { fromTurn: 1 }],
+    ["a strategy on a client game", { strategyId: "hardball" }],
+    ["fewer turns than the replay keeps", { fromTurn: 3 }],
+    ["an unknown strategy", { strategyId: "nope" }],
+    ["levels missing", { beforeLevels: [] }],
+  ])("refuses a replay with %s", (label, over) => {
+    // A game with 1 completed turn; the client case uses a custom client game
+    const base = label === "a strategy on a client game" ? { mode: "client" as const, isCustom: true } : {};
+    const g = game({ ...base, replay: origin(over as Partial<ReplayOrigin>) });
+    expect(isValidInProgress(g)).toBe(false);
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify(g));
+    expect(loadInProgress()).toBeNull();
+  });
+
+  it("refuses a replay without its strategy field, and a replay that is not an object", () => {
+    const partial: Record<string, unknown> = { ...origin() };
+    delete partial.strategyId;
+    expect(isValidInProgress({ ...game(), replay: partial })).toBe(false);
+    expect(isValidInProgress({ ...game(), replay: "yes" })).toBe(false);
+    expect(isValidInProgress({ ...game(), replay: undefined })).toBe(false);
   });
 });

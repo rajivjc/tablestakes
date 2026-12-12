@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { historyForMode, historyPatterns, historyStats, trendSeries } from "@/lib/history";
+import { groupReplays, historyForMode, historyPatterns, historyStats, trendSeries } from "@/lib/history";
 import { clientSkillProfile, skillProfile } from "@/lib/skills";
 import { compareSessions } from "@/lib/compare";
 import type { DrillResult, SessionResult } from "@/lib/storage";
@@ -102,12 +102,12 @@ describe("historyForMode", () => {
 describe("historyStats: the average counts scorecard sessions with a number only", () => {
   it("never averages Earlier scoring with scorecard numbers", () => {
     const sessions = [scored(60), scored(40), scored(null), legacy(90), legacy(10)];
-    expect(historyStats(sessions)).toEqual({ sessions: 5, scored: 2, earlier: 2, average: 50, best: 60 });
+    expect(historyStats(sessions)).toEqual({ sessions: 5, replays: 0, scored: 2, earlier: 2, average: 50, best: 60 });
   });
 
   it("has no average or best with legacy sessions only", () => {
-    expect(historyStats([legacy(70), legacy(60)])).toEqual({ sessions: 2, scored: 0, earlier: 2, average: null, best: null });
-    expect(historyStats([])).toEqual({ sessions: 0, scored: 0, earlier: 0, average: null, best: null });
+    expect(historyStats([legacy(70), legacy(60)])).toEqual({ sessions: 2, replays: 0, scored: 0, earlier: 2, average: null, best: null });
+    expect(historyStats([])).toEqual({ sessions: 0, replays: 0, scored: 0, earlier: 0, average: null, best: null });
   });
 });
 
@@ -168,5 +168,62 @@ describe("compareSessions across scoring methods", () => {
     const l1 = legacy(40, { timestamp: "2026-12-01T10:00:00.000Z" });
     const l2 = legacy(30, { timestamp: "2026-12-08T10:00:00.000Z" });
     expect(compareSessions(l1, l2)).toMatchObject({ methods: "same", score: { delta: -10 } });
+  });
+});
+
+describe("replays: practice, never progress", () => {
+  const replayOf = (of: string, score: number | null, turn = 4) =>
+    scored(score, { mode: "personal", schemaVersion: 3, replayOf: of, replayFromTurn: turn });
+
+  it("leaves replays out of the session count, average and best, and counts them apart", () => {
+    const g1 = scored(40, { mode: "personal" });
+    const g2 = scored(60, { mode: "personal" });
+    const sessions = [replayOf(g1.id, 100), g2, replayOf(g1.id, 90, 2), g1];
+    expect(historyStats(sessions)).toEqual({ sessions: 2, replays: 2, scored: 2, earlier: 0, average: 50, best: 60 });
+  });
+
+  it("leaves replays off the trend line and its average", () => {
+    const g1 = scored(40, { mode: "personal" });
+    const g2 = scored(60, { mode: "personal" });
+    const t = trendSeries([replayOf(g2.id, 100), g2, g1]);
+    expect(t.current.map((p) => p.score)).toEqual([40, 60]);
+    expect(t.total).toBe(2);
+    expect(t.average).toBe(50);
+  });
+
+  it("leaves replays out of pattern insights", () => {
+    const games = [scored(40, { mode: "personal" }), scored(42, { mode: "personal" }), scored(44, { mode: "personal" })];
+    // Three high-scoring replays would make a "strong streak" if they counted
+    const replays = [replayOf(games[0].id, 90), replayOf(games[0].id, 92), replayOf(games[0].id, 94)];
+    const messages = historyPatterns([...replays, ...games]).map((i) => i.message);
+    expect(messages).not.toContain("Strong streak — 3 sessions above 70 in a row.");
+    expect(historyPatterns(replays)).toEqual([]);
+  });
+
+  it("nests each replay under its original, in stored order; a lone replay stands where it falls", () => {
+    const g1 = scored(40, { mode: "personal" });
+    const g2 = scored(60, { mode: "personal" });
+    const r1 = replayOf(g1.id, 70);
+    const r2 = replayOf(g1.id, 50, 2);
+    const lone = replayOf("gone", 80);
+    const groups = groupReplays([r1, g2, lone, r2, g1]);
+    expect(groups.map((g) => g.session.id)).toEqual([g2.id, lone.id, g1.id]);
+    expect(groups[0].replays).toEqual([]);
+    expect(groups[1].replays).toEqual([]);
+    expect(groups[2].replays.map((r) => r.id)).toEqual([r1.id, r2.id]);
+  });
+
+  it("a replay with no original id (the original was not saved) stands alone", () => {
+    const g = scored(40, { mode: "personal" });
+    const r = scored(60, { mode: "personal", schemaVersion: 3, replayFromTurn: 3 });
+    expect(groupReplays([r, g]).map((x) => [x.session.id, x.replays.length])).toEqual([
+      [r.id, 0],
+      [g.id, 0],
+    ]);
+  });
+
+  it("groups games only as games when there are no replays", () => {
+    const sessions = [scored(40), legacy(50)];
+    expect(groupReplays(sessions)).toEqual(sessions.map((session) => ({ session, replays: [] })));
   });
 });

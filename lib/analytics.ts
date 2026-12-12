@@ -54,6 +54,9 @@ export interface EventProps {
   /** The paid-pass interest test on the debrief: card seen, button pressed. */
   pass_offer_viewed: Empty;
   pass_offer_clicked: Empty;
+  /** Replay from a turn of a finished game: started (from the review) and its review shown. */
+  replay_started: { mode: AnalyticsMode; from_turn: number };
+  replay_completed: { mode: AnalyticsMode; from_turn: number };
 }
 
 export type EventName = keyof EventProps;
@@ -103,6 +106,8 @@ const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   strategy_guessed: { correct: bool },
   pass_offer_viewed: {},
   pass_offer_clicked: {},
+  replay_started: { mode: oneOf(...MODES), from_turn: intIn(1, TOTAL_TURNS) },
+  replay_completed: { mode: oneOf(...MODES), from_turn: intIn(1, TOTAL_TURNS) },
 };
 
 /** True when props has exactly the schema's keys and every value passes its check. */

@@ -65,6 +65,11 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/It does not stop a retry/);
   });
 
+  it("says a replay is practice and does not count toward the averages", () => {
+    expect(text).toMatch(/you can replay from any of your turns and play on from there/);
+    expect(text).toMatch(/A replay is practice: it is saved under the original and does not count toward your averages, trend or patterns\./);
+  });
+
   it("says what the score is not", () => {
     expect(text).toContain("Practice feedback, not a performance rating.");
     expect(text).toContain("Not for hiring, promotion or performance decisions about anyone.");

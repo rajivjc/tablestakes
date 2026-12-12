@@ -5,6 +5,7 @@ import {
   getSessions,
   getDrillResults,
   clearSessions,
+  gameSessions,
   exportHistory,
   importHistory,
   MAX_IMPORT_BYTES,
@@ -15,7 +16,7 @@ import {
 } from "@/lib/storage";
 import { skillProfile, clientSkillProfile, hasSkillEvidence } from "@/lib/skills";
 import { MODES, MODE_LABELS, historyModeOf, readPrefs, updatePrefs, type Mode } from "@/lib/modes";
-import { historyForMode, historyPatterns } from "@/lib/history";
+import { groupReplays, historyForMode, historyPatterns } from "@/lib/history";
 import SkillRadar from "./SkillRadar";
 import CompareView, { ComparePicker } from "./CompareView";
 import ScoreTrend from "./ScoreTrend";
@@ -156,8 +157,12 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
     });
   };
 
-  // Scorecard sessions only: Earlier scoring is a different method
+  // Scorecard sessions only: Earlier scoring is a different method (replays are left out too)
   const patterns = historyPatterns(view.sessions);
+  // Replays are practice: the radar reads games only, and the list nests replays under their game
+  const games = gameSessions(view.sessions);
+  const replayCount = view.sessions.length - games.length;
+  const groups = groupReplays(view.sessions);
 
   return (
     <div className="screen-enter px-4 py-6 space-y-6 pb-24">
@@ -229,11 +234,11 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
 
       {/* Skill radar: both tabs, once the shown mode has enough history */}
       {compareMode === "off" &&
-        hasSkillEvidence(view.sessions.length, view.drills.length) &&
+        hasSkillEvidence(games.length, view.drills.length) &&
         (historyMode === "client" ? (
-          <SkillRadar mode="client" profile={clientSkillProfile(view.sessions, view.drills)} />
+          <SkillRadar mode="client" profile={clientSkillProfile(games, view.drills)} />
         ) : (
-          <SkillRadar profile={skillProfile(view.sessions, view.drills)} />
+          <SkillRadar profile={skillProfile(games, view.drills)} />
         ))}
 
       {/* Tab content */}
@@ -276,6 +281,11 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
               {/* Section A: Performance Overview */}
               <ScoreTrend sessions={view.sessions} />
               <StatsRow sessions={view.sessions} />
+              {replayCount > 0 && (
+                <p data-testid="history-replay-note" className="text-xs text-muted">
+                  Replays are practice: listed under their original, and left out of the trend, averages and patterns.
+                </p>
+              )}
               <PatternInsights insights={patterns} />
 
               {/* Section B: Session List */}
@@ -294,8 +304,22 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
                     </button>
                   )}
                 </div>
-                {view.sessions.map((session) => (
-                  <SessionCard key={session.id} session={session} />
+                {groups.map((group) => (
+                  <div key={group.session.id} className="space-y-2">
+                    <SessionCard session={group.session} />
+                    {group.replays.length > 0 && (
+                      <div
+                        data-testid="replay-group"
+                        role="group"
+                        aria-label="Replays of this session"
+                        className="ml-4 pl-3 border-l border-accent/30 space-y-2"
+                      >
+                        {group.replays.map((replay) => (
+                          <SessionCard key={replay.id} session={replay} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
 

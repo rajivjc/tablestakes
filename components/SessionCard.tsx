@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { sessionModeOf, type SessionResult } from "@/lib/storage";
+import { isReplay, sessionModeOf, type SessionResult } from "@/lib/storage";
 import { cleanStanceReason, formatDelta } from "@/lib/momentum";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import ScorecardView from "@/components/Scorecard";
@@ -87,6 +87,12 @@ export default function SessionCard({ session }: SessionCardProps) {
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-subtle/50 text-muted max-w-full truncate">
               {session.scenario.title}
             </span>
+            {isReplay(session) && (
+              // Practice from a turn of an earlier game: listed, never averaged
+              <span data-testid="replay-tag" className="text-[10px] font-mono px-1.5 py-0.5 rounded text-accent border border-accent/30">
+                Replay from turn {session.replayFromTurn}
+              </span>
+            )}
             {session.strategyGuess && (
               <span
                 data-testid="guess-tag"

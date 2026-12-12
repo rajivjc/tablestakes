@@ -29,6 +29,9 @@ import {
   scoringMethodOf,
   currentMethodSessions,
   earlierScoringSessions,
+  gameSessions,
+  isReplay,
+  SESSION_SCHEMA_VERSION,
   type DrillResult,
   type SessionResult,
 } from "@/lib/storage";
@@ -1115,5 +1118,104 @@ describe("clearing one mode", () => {
     saveSession(session("p1"));
     clearSessions();
     expect(getSessions()).toEqual([]);
+  });
+});
+
+describe("replays (schemaVersion 3)", () => {
+  function replaySession(id: string, overrides: Partial<SessionResult> = {}): SessionResult {
+    const verified = verifyScorecard(graderReply(), USER_TURNS)!.scorecard;
+    return {
+      ...session(id),
+      schemaVersion: 3,
+      score: 89,
+      turns: USER_TURNS.map((u, i) => ({ turnNumber: i + 1, userMessage: u, aiResponse: OPPONENT_TURNS[i], momentum: 50 })),
+      scorecard: verified,
+      debrief: { summary: "", annotations: [], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: "" },
+      replayFromTurn: 4,
+      replayOf: "orig-1",
+      ...overrides,
+    };
+  }
+
+  it("new sessions are saved as version 3", () => {
+    expect(SESSION_SCHEMA_VERSION).toBe(3);
+  });
+
+  it("keeps replayOf and replayFromTurn on a version 3 session, unchanged", () => {
+    const r = replaySession("r1");
+    expect(sanitizeSession(r)).toEqual(r);
+    expect(isReplay(r)).toBe(true);
+  });
+
+  it("a version 3 session without replay fields is a game", () => {
+    const g = replaySession("g3");
+    delete g.replayFromTurn;
+    delete g.replayOf;
+    const out = sanitizeSession(g)!;
+    expect(out).toEqual(g);
+    expect(isReplay(out)).toBe(false);
+  });
+
+  it("reads replay fields on a version 2 (or older) session as a game: old sessions are never replays", () => {
+    const v2 = sanitizeSession({ ...replaySession("old"), schemaVersion: 2 })!;
+    expect(v2.schemaVersion).toBe(2);
+    expect(v2).not.toHaveProperty("replayFromTurn");
+    expect(v2).not.toHaveProperty("replayOf");
+    expect(isReplay(v2)).toBe(false);
+    const legacy = sanitizeSession({ ...session("legacy"), replayFromTurn: 3, replayOf: "x" })!;
+    expect(legacy).not.toHaveProperty("replayFromTurn");
+    expect(isReplay(legacy)).toBe(false);
+  });
+
+  it("keeps a replay with no original id (the original was not saved)", () => {
+    const r = replaySession("r2");
+    delete r.replayOf;
+    expect(sanitizeSession(r)).toEqual(r);
+  });
+
+  it.each([
+    ["turn 0", { replayFromTurn: 0 }],
+    ["turn 7", { replayFromTurn: 7 }],
+    ["a fractional turn", { replayFromTurn: 2.5 }],
+    ["a string turn", { replayFromTurn: "4" }],
+  ])("drops the replay fields for %s (the session reads as a game)", (_label, over) => {
+    const out = sanitizeSession({ ...replaySession("bad"), ...over })!;
+    expect(out).not.toBeNull();
+    expect(out).not.toHaveProperty("replayFromTurn");
+    expect(out).not.toHaveProperty("replayOf");
+  });
+
+  it.each([
+    ["an empty id", ""],
+    ["its own id", "self"],
+    ["a non-string id", 42],
+    ["an overlong id", "x".repeat(201)],
+  ])("drops replayOf for %s but keeps the replay", (_label, of) => {
+    const out = sanitizeSession({ ...replaySession("self"), replayOf: of })!;
+    expect(out.replayFromTurn).toBe(4);
+    expect(out).not.toHaveProperty("replayOf");
+  });
+
+  it("gameSessions leaves replays out", () => {
+    const g = replaySession("g");
+    delete g.replayFromTurn;
+    const r = replaySession("r");
+    expect(gameSessions([r, g]).map((s) => s.id)).toEqual(["g"]);
+  });
+
+  it("saves, reads, exports and imports a replay with its original unchanged", () => {
+    const original = replaySession("orig-1");
+    delete original.replayFromTurn;
+    delete original.replayOf;
+    const r = replaySession("r-export", { timestamp: "2026-12-12T12:00:00.000Z" });
+    saveSession(original);
+    saveSession(r);
+    expect(getSessions()).toEqual([r, original]);
+    const file = JSON.stringify(buildHistoryExport());
+    clearSessions();
+    expect(importHistory(file)).toMatchObject({ ok: true, sessions: 2 });
+    const back = getSessions();
+    expect(back.find((s) => s.id === "r-export")).toEqual(r);
+    expect(back.find((s) => s.id === "orig-1")).toEqual(original);
   });
 });

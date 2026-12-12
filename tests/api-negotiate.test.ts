@@ -47,7 +47,7 @@ const ORIGIN = `https://${HOST}`;
 const GENERIC_ERROR = { error: "Something went wrong. Try again." };
 const SIGNING_KEY = "route-test-signing-key-0123456789abcdef0123";
 const SESSION_INVALID = { error: "This session could not be verified. Start a new session." };
-const SESSION_EXPIRED = { error: "This session has expired. Start a new session." };
+const SESSION_EXPIRED = { error: "This session has expired. Start a new session.", code: "session_expired" };
 const STRATEGY_WORDS = STRATEGIES.flatMap((s) => [s.id, s.label]);
 
 let POST: RouteModule["POST"];
@@ -1704,6 +1704,60 @@ describe("sealed sessions", () => {
     return { messages: [...messages], macs: [...macs], token, responses };
   }
 
+  it.each([2, 3, 4, 5, 6])("a replay from turn %i of a finished game keeps the session: earlier turns verify, the rest play to a debrief with no guess", async (k) => {
+    mockAll();
+    const game = await play(6);
+    // The original debrief (the guess is the original game's only)
+    const first = await POST(makeRequest({ type: "debrief", scenario: SCENARIOS[0].briefing, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs, guess: null }));
+    expect(first.status).toBe(200);
+    // Restore the game before turn k, as the page does, and play on from there
+    const messages = game.messages.slice(0, (k - 1) * 2);
+    const macs = game.macs.slice(0, k - 1);
+    for (let t = k; t <= 6; t++) {
+      messages.push({ role: "user", content: `Replay move ${t}` });
+      const res = await POST(makeRequest({ type: "turn", scenario: SCENARIOS[0].briefing, turnNumber: t, messages, sessionToken: game.token, replyMacs: macs }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json).not.toHaveProperty("sessionToken");
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    const debrief = await POST(makeRequest({ type: "debrief", scenario: SCENARIOS[0].briefing, isCustomScenario: false, messages, sessionToken: game.token, replyMacs: macs }));
+    expect(debrief.status).toBe(200);
+    const json = await debrief.json();
+    expect(json).not.toHaveProperty("guess");
+    expect(json.strategy).toBe((await (await POST(makeRequest({ type: "debrief", scenario: SCENARIOS[0].briefing, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs }))).json()).strategy);
+  });
+
+  it("a replay's turns count requests, never a new session (shared store)", async () => {
+    mockAll();
+    const game = await play(6);
+    vi.stubEnv("SUPABASE_URL", "https://example-ref.supabase.co");
+    vi.stubEnv("SUPABASE_SECRET_KEY", "sb_secret_test_only");
+    const storeFetch = vi.fn(async () => new Response(JSON.stringify("ok"), { status: 200 }));
+    vi.stubGlobal("fetch", storeFetch);
+    try {
+      const messages = [...game.messages.slice(0, 2), { role: "user" as const, content: "Replay move 2" }];
+      const res = await POST(makeRequest({ type: "turn", scenario: SCENARIOS[0].briefing, turnNumber: 2, messages, sessionToken: game.token, replyMacs: game.macs.slice(0, 1) }));
+      expect(res.status).toBe(200);
+      const sent = storeFetch.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string).p_new_session);
+      expect(sent).toEqual([false]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("an expired session's 400 carries the session_expired code (a replay says it is too old)", async () => {
+    mockAll();
+    const claims = { ...sessionClaims(), iat: Date.now() - 25 * 60 * 60 * 1000 };
+    const msgs = history(2);
+    const res = await POST(makeRequest({ type: "turn", scenario: SCENARIOS[0].briefing, turnNumber: 2, messages: msgs, sessionToken: sealSession(claims), replyMacs: macsFor(claims, msgs) }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "This session has expired. Start a new session.", code: "session_expired" });
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   it("Random: the server picks the strategy and the token opens to it", async () => {
     mockAll();
     const res = await POST(makeRequest(turnBody({ strategyId: "random" })));
@@ -1906,7 +1960,7 @@ describe("sealed sessions", () => {
     mockAll("Let's keep talking.");
     const game = await play(3);
     saveInProgress({
-      v: 5,
+      v: 6,
       savedAt: Date.now(),
       mode: "personal",
       packId: null,
@@ -1924,6 +1978,8 @@ describe("sealed sessions", () => {
       replyMacs: game.macs,
       curveballId: null,
       curveballTurn: null,
+      startedAt: Date.now(),
+      replay: null,
     });
     const restored = JSON.parse(JSON.stringify(loadInProgress()));
     expect(restored).not.toBeNull();
@@ -2511,6 +2567,23 @@ describe("the client opens a pack's conversation (open)", () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
+  it("a pack replay from turn 1 keeps the signed opening and the session, and plays to a debrief", async () => {
+    mockAll();
+    const game = await playOpened(6);
+    const messages: Msg[] = [game.messages[0]];
+    const macs = [game.macs[0]];
+    for (let t = 1; t <= 6; t++) {
+      messages.push({ role: "user", content: `Replay ask ${t}` });
+      const r = await POST(makeRequest({ type: "turn", packId: PACK, turnNumber: t, messages, sessionToken: game.token, replyMacs: macs }));
+      expect(r.status).toBe(200);
+      const json = await r.json();
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    const debrief = await POST(makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages, sessionToken: game.token, replyMacs: macs }));
+    expect(debrief.status).toBe(200);
+  });
+
   it("counts the opening as the new session, once: turn 1 of an opened session does not count again", async () => {
     mockAll();
     const ip = "198.51.100.121";
@@ -2551,7 +2624,7 @@ describe("the client opens a pack's conversation (open)", () => {
       for (const played of [0, 2]) {
         const game = await playOpened(played);
         saveInProgress({
-          v: 5,
+          v: 6,
           savedAt: Date.now(),
           mode: "client",
           packId: PACK,
@@ -2569,6 +2642,8 @@ describe("the client opens a pack's conversation (open)", () => {
           replyMacs: game.macs,
           curveballId: null,
           curveballTurn: null,
+          startedAt: Date.now(),
+          replay: null,
         });
         const restored = loadInProgress();
         if (!restored) throw new Error("snapshot did not load");

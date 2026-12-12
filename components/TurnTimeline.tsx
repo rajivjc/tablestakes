@@ -16,6 +16,15 @@ export interface TurnDetail {
   curveball?: boolean;
 }
 
+/** Replay from a turn (the live review only). */
+export interface TurnReplayActions {
+  /** The first turn that can be replayed (lib/replay.ts firstReplayTurn). */
+  from: number;
+  onReplay: (turn: number) => void;
+  /** Earlier turns (turn 1 of a game the user opened) offer this instead: a new session. */
+  onStartOver?: () => void;
+}
+
 interface TurnTimelineProps {
   annotations: string[];
   /** Per-turn detail, index 0 = turn 1. Rows without detail are not expandable. */
@@ -28,13 +37,15 @@ interface TurnTimelineProps {
    * "personal" (default): Them / Momentum, green or red.
    */
   mode?: Mode;
+  /** "Replay from here" on each row with detail ("Start over" before `from`). */
+  replay?: TurnReplayActions;
 }
 
 export function turnRowId(turn: number): string {
   return `turn-row-${turn}`;
 }
 
-export default function TurnTimeline({ annotations, details = [], expanded = [], onToggle, mode = "personal" }: TurnTimelineProps) {
+export default function TurnTimeline({ annotations, details = [], expanded = [], onToggle, mode = "personal", replay }: TurnTimelineProps) {
   const client = mode === "client";
   return (
     <div className="relative pl-6">
@@ -92,6 +103,31 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
                 </button>
               ) : (
                 <p className="py-2 text-sm text-gray-300 leading-relaxed">{text}</p>
+              )}
+
+              {detail && replay && (turn >= replay.from || replay.onStartOver) && (
+                <div className="flex justify-end -mt-1">
+                  {turn >= replay.from ? (
+                    <button
+                      type="button"
+                      data-testid={`replay-from-${turn}`}
+                      onClick={() => replay.onReplay(turn)}
+                      className="min-h-[44px] px-2 text-[11px] font-mono text-muted hover:text-accent tracking-wider uppercase transition-colors"
+                    >
+                      Replay from here
+                      <span className="sr-only"> (turn {turn})</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`start-over-${turn}`}
+                      onClick={() => replay.onStartOver?.()}
+                      className="min-h-[44px] px-2 text-[11px] font-mono text-muted hover:text-accent tracking-wider uppercase transition-colors"
+                    >
+                      Start over
+                    </button>
+                  )}
+                </div>
               )}
 
               {detail && isOpen && (

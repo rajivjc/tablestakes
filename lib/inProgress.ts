@@ -13,6 +13,11 @@
  * its MACs with the opening's (turn 0), exactly as sent to the server, and it is saved as soon
  * as the opening arrives (0 completed turns), so a reload before the first reply resumes it.
  *
+ * v6: when the browser received the session token (`startedAt`, so a replay can tell whether
+ * the session is still under 24 hours old), and the replay being played, if any (`replay`:
+ * where it came from, for its comparison, and the strategy already revealed). v2 to v5 read with
+ * no start time and no replay.
+ *
  * The snapshot holds the sealed session (the opaque token and one reply MAC per
  * completed turn) exactly as the server issued it. It never holds a Random game's
  * strategy or an unplayed curveball: the browser does not know them.
@@ -24,6 +29,7 @@ import { TOTAL_TURNS } from "./config";
 import { isMode, type Mode } from "./modes";
 import { getPackById } from "./packs";
 import { cleanStanceReason } from "./momentum";
+import { sanitizeReplayOrigin, type ReplayOrigin } from "./replay";
 
 export const IN_PROGRESS_KEY = "tablestakes-inprogress";
 
@@ -45,10 +51,10 @@ const TOKEN_PATTERN = /^s1\.[A-Za-z0-9_-]{40,1000}$/;
 const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 /** The snapshot version written now. */
-export const IN_PROGRESS_VERSION = 5;
+export const IN_PROGRESS_VERSION = 6;
 
 export interface InProgressGame {
-  v: 5;
+  v: 6;
   /** When the snapshot was written (ms since the epoch). */
   savedAt: number;
   mode: Mode;
@@ -83,12 +89,19 @@ export interface InProgressGame {
   /** A curveball that has already landed (Hard), else null. */
   curveballId: string | null;
   curveballTurn: number | null;
+  /**
+   * When the browser received the session token (ms since the epoch), or null when unknown (a
+   * snapshot from before v6). A snapshot whose session is over 24 hours old is discarded.
+   */
+  startedAt: number | null;
+  /** A replay in progress: where it came from (lib/replay.ts). Null for a game. */
+  replay: ReplayOrigin | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Validate a snapshot. Only v5 is a valid InProgressGame; loadInProgress also upgrades v2 to v4. */
+/** Validate a snapshot. Only v6 is a valid InProgressGame; loadInProgress also upgrades v2 to v5. */
 export function isValidInProgress(v: unknown, now = Date.now()): v is InProgressGame {
   if (!isObj(v) || v.v !== IN_PROGRESS_VERSION) return false;
   if (!isMode(v.mode)) return false;
@@ -122,12 +135,21 @@ export function upgradeInProgress(v: unknown): unknown {
   }
   if (game.v === 4) {
     if ("opened" in game || game.packId !== null) return v;
-    game = { ...game, v: IN_PROGRESS_VERSION, opened: false };
+    game = { ...game, v: 5, opened: false };
+  }
+  if (game.v === 5) {
+    if ("startedAt" in game || "replay" in game) return v;
+    game = { ...game, v: IN_PROGRESS_VERSION, startedAt: null, replay: null };
   }
   if (game.v !== IN_PROGRESS_VERSION) return game;
   const turns = typeof game.turnNumber === "number" && Number.isInteger(game.turnNumber) && game.turnNumber > 0 ? game.turnNumber : 0;
   const raw = Array.isArray(game.stanceReasons) && game.stanceReasons.length === turns ? game.stanceReasons : [];
-  return { ...game, stanceReasons: Array.from({ length: turns }, (_, i) => cleanStanceReason(raw[i])) };
+  // A replay is rebuilt from known fields only; anything malformed fails validation (false)
+  const replay =
+    game.replay === null || !isMode(game.mode) || typeof game.opened !== "boolean"
+      ? game.replay
+      : sanitizeReplayOrigin(game.replay, game.mode, game.opened) ?? false;
+  return { ...game, stanceReasons: Array.from({ length: turns }, (_, i) => cleanStanceReason(raw[i])), replay };
 }
 
 function isValidBody(v: Record<string, unknown>, now: number): boolean {
@@ -176,6 +198,20 @@ function isValidBody(v: Record<string, unknown>, now: number): boolean {
     const ct = v.curveballTurn;
     // Only a curveball that has already landed is known to the browser
     if (typeof ct !== "number" || !Number.isInteger(ct) || ct < 1 || ct > t) return false;
+  }
+
+  // The session's start, when known: not in the future, and under the server's 24 hours
+  if (v.startedAt !== null) {
+    const at = v.startedAt;
+    if (typeof at !== "number" || !Number.isFinite(at)) return false;
+    if (at > now + 60_000 || now - at > IN_PROGRESS_MAX_AGE_MS) return false;
+  }
+  // A replay has at least the turns before the one it replays
+  if (v.replay !== null) {
+    if (!isMode(v.mode) || typeof v.opened !== "boolean") return false;
+    const replay = sanitizeReplayOrigin(v.replay, v.mode, v.opened);
+    if (!replay || t < replay.fromTurn - 1) return false;
+    if (isObj(v.replay) && v.replay.strategyId === undefined) return false;
   }
   return true;
 }

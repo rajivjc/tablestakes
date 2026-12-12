@@ -56,6 +56,8 @@ const VALID: { [E in EventName]: EventProps[E] } = {
   strategy_guessed: { correct: false },
   pass_offer_viewed: {},
   pass_offer_clicked: {},
+  replay_started: { mode: "personal", from_turn: 4 },
+  replay_completed: { mode: "client", from_turn: 1 },
 };
 
 describe("scoreBucket", () => {
@@ -115,6 +117,15 @@ describe("isValidEvent", () => {
     expect(isValidEvent("drill_started", { type: "bluffing" })).toBe(false);
   });
 
+  it("accepts a replay from every turn 1-6, in either mode", () => {
+    for (let t = 1; t <= 6; t++) {
+      for (const mode of ["client", "personal"]) {
+        expect(isValidEvent("replay_started", { mode, from_turn: t })).toBe(true);
+        expect(isValidEvent("replay_completed", { mode, from_turn: t })).toBe(true);
+      }
+    }
+  });
+
   it("accepts a client pack as a scenario kind", () => {
     expect(isValidEvent("scenario_selected", { kind: "pack" })).toBe(true);
   });
@@ -142,6 +153,12 @@ describe("isValidEvent", () => {
     ["raw score instead of bucket", "drill_completed", { type: "anchoring", score_bucket: 73 }],
     ["string boolean", "strategy_guessed", { correct: "true" }],
     ["inherited key", "turn_sent", Object.create({ n: 1 })],
+    ["replay from turn 0", "replay_started", { mode: "personal", from_turn: 0 }],
+    ["replay from turn 7", "replay_completed", { mode: "client", from_turn: 7 }],
+    ["replay turn as string", "replay_started", { mode: "client", from_turn: "4" }],
+    ["replay without a mode", "replay_started", { from_turn: 4 }],
+    ["replay with an unknown mode", "replay_completed", { mode: "drill", from_turn: 4 }],
+    ["replay carrying a session id", "replay_started", { mode: "client", from_turn: 4, of: "orig-1" }],
   ])("rejects %s", (_label, event, props) => {
     expect(isValidEvent(event, props)).toBe(false);
   });

@@ -55,7 +55,7 @@ export function debriefRequestBody(system: string, conversationText: string, mod
   };
 }
 
-/** The user's messages in turn order (every even index of an alternating transcript). */
+/** The user's messages in turn order (by role, so an opened transcript's client line is never one). */
 export function userMessagesOf(messages: DebriefTranscriptMessage[]): string[] {
   return messages.filter((m) => m.role === "user").map((m) => m.content);
 }

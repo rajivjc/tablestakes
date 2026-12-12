@@ -325,6 +325,8 @@ export default function Home() {
   const [openFailed, setOpenFailed] = useState(false);
   const openSeqRef = useRef(0);
   const openPendingRef = useRef(false);
+  // A pack's game cannot take a reply until the client's opening is in (Send stays off)
+  const awaitingOpening = !!activePack && !opening;
 
   // Strategy guess (Random games): undefined = not answered yet, null = skipped, else the
   // guessed strategy id. The analysis waits for the answer (awaitingGuess holds the game).
@@ -571,6 +573,8 @@ export default function Home() {
   // Ask the server for a pack's opening (a new sealed session). A 429 shows the limit card; any
   // other failure shows the error with Retry. The stance meter stays at 50 with no reason.
   const openConversation = async (packId: string) => {
+    // One request at a time: a second Start or Retry while one is on its way is ignored
+    if (openPendingRef.current) return;
     const seq = ++openSeqRef.current;
     openPendingRef.current = true;
     setIsLoading(true);
@@ -979,6 +983,7 @@ export default function Home() {
     setOpening(split.opening);
     setOpenFailed(false);
     openSeqRef.current++;
+    openPendingRef.current = false;
     setReplyMacs(split.macs);
     setDifficulty(g.difficulty);
     setPrepPlan(g.prepPlan);
@@ -1905,7 +1910,9 @@ export default function Home() {
                     onChange={(e) => setUserInput(e.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder={
-                      turnNumber === 0 && !activePack
+                      awaitingOpening
+                        ? "The client speaks first..."
+                        : turnNumber === 0 && !activePack
                         ? isClient
                           ? "Open the conversation..."
                           : "Make your opening move..."
@@ -1918,7 +1925,7 @@ export default function Home() {
                   <button
                     data-testid="send-button"
                     onClick={() => sendTurn()}
-                    disabled={!userInput.trim() || isLoading}
+                    disabled={!userInput.trim() || isLoading || awaitingOpening}
                     className="btn-primary px-4 py-3 rounded-xl text-sm shrink-0 disabled:bg-none disabled:bg-subtle disabled:text-gray-300 disabled:!opacity-100"
                   >
                     {turnNumber === TOTAL_TURNS - 1 ? (isClient ? "Final reply" : "Final move") : "Send"}

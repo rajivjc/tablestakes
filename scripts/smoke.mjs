@@ -1638,6 +1638,32 @@ rec('── 9. Client conversation ──');
     `CL12. a custom client scenario sends its text with mode client and no strategy ${JSON.stringify({ keys, brief: customBrief.slice(0, 60) })}`);
   await check('client / custom scenario'); await shot('13d-client-custom');
   await reset();
+  // A pack's opening that fails (500): the error and Retry show, and Send stays off until the
+  // opening is in (typing and Enter send nothing). Retry brings the opening and Send turns on.
+  {
+    await page.getByRole('button', { name: /Renewal with a price rise/ }).click(); await page.waitForTimeout(150);
+    expectStubFailures = true; openStatuses = [500]; lastTurnBody = null;
+    const opensBefore = allApiBodies.filter(b => b.type === 'open').length;
+    await page.getByRole('button', { name: 'Start conversation', exact: true }).click(); await page.waitForTimeout(700);
+    const err = await page.getByRole('alert').filter({ hasText: 'Something went wrong.' }).isVisible().catch(() => false);
+    const retry = page.getByRole('button', { name: 'Retry', exact: true });
+    const retryShown = await retry.isVisible().catch(() => false);
+    await page.locator('textarea').last().fill('Thanks for the call. What matters most this year?');
+    const failed = { err, retryShown, sendDisabled: await page.getByTestId('send-button').isDisabled(),
+      placeholder: await page.locator('textarea').last().getAttribute('placeholder'), bubbles: await page.getByTestId('bubble-assistant').count() };
+    await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    const turnSent = lastTurnBody !== null;
+    await check('client / opening failed'); await shot('13e-client-opening-failed');
+    await retry.click(); await page.waitForTimeout(700);
+    const after = { line: ((await page.getByTestId('opening-line').textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim(),
+      sendEnabled: await page.getByTestId('send-button').isEnabled(), placeholder: await page.locator('textarea').last().getAttribute('placeholder'),
+      opens: allApiBodies.filter(b => b.type === 'open').length - opensBefore };
+    assert(failed.err && failed.retryShown && failed.sendDisabled && failed.placeholder === 'The client speaks first...' && failed.bubbles === 0 && !turnSent
+        && after.line.endsWith(PACK_OPENINGS['renewal-price-rise']) && after.sendEnabled && after.placeholder === 'Your response...' && after.opens === 2,
+      `CL14. a failed opening shows the error and Retry with Send off (Enter sends nothing); Retry brings the opening and turns Send on ${JSON.stringify({ failed, turnSent, after })}`);
+    expectStubFailures = false; openStatuses = [];
+    await reset();
+  }
 }
 
 // ── F8: a resumed game's next turn passes the real route's validation ──

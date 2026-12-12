@@ -2326,6 +2326,19 @@ describe("the client opens a pack's conversation (open)", () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
+  // The opening line comes back on every later request, so it must pass the same message
+  // validation as any other line (injection patterns, length cap) or the pack could not be played
+  it.each(CLIENT_PACKS.map((p) => p.id))("%s: the opening passes validation on all six turns and in the debrief", async (packId) => {
+    mockAll();
+    const game = await playOpened(6, { packId });
+    expect(game.messages[0].content).toBe(getServerPackById(packId)!.openingLine);
+    const res = await POST(
+      makeRequest({ type: "debrief", packId, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ mode: "client", packId, overallScore: DEBRIEF_OVERALL });
+  });
+
   it("open on Hard seals the curveball for turn 3 or 4; difficulty defaults to medium", async () => {
     const hard = await (await POST(makeRequest(openBody({ difficulty: "hard" })))).json();
     const claims = openSession(hard.sessionToken);

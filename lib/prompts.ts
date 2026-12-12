@@ -107,6 +107,7 @@ ${scenario}
 In the conversation history:
 - Messages with role "user" are from the professional PRACTICING the conversation
 - Messages with role "assistant" are from the AI client
+- A role "user" message in parentheses before the client's first line is a stage direction, not the professional's words
 Judge the client's stance toward what the user wants.
 </role_mapping>
 

@@ -161,7 +161,7 @@ async function setupOverlaps(p) {
     window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
     const box = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y + window.scrollY, width: r.width, height: r.height, name: (el.getAttribute('aria-label') || el.tagName + ':' + el.textContent.trim().slice(0, 24)) }; };
     const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-    const root = document.querySelector('.screen-enter');
+    const root = document.querySelector('[data-testid="setup-screen"]');
     const kids = [...root.children].map(box).filter(b => b.width > 0 && b.height > 0);
     const out = [];
     for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) if (hit(kids[i], kids[j])) out.push(kids[i].name + ' x ' + kids[j].name);
@@ -248,6 +248,12 @@ await page.goto(BASE, { waitUntil: 'networkidle' });
 // ── 0. First run (empty localStorage) ──
 rec('── 0. First run setup (SETUP-1) ──');
 assert(await page.evaluate(() => localStorage.length) === 0, 'first run: localStorage empty');
+{
+  // LCP fix (§5 #23): the first paint of setup has no fadeUp
+  const first = await page.evaluate(() => { const el = document.querySelector('[data-testid="setup-screen"]');
+    return { cls: el.classList.contains('screen-enter'), anims: el.getAnimations().length, opacity: getComputedStyle(el).opacity }; });
+  assert(!first.cls && first.anims === 0 && first.opacity === '1', `C8. setup's first render has no fadeUp ${JSON.stringify(first)}`);
+}
 await check('first run setup'); await shot('00-first-run');
 {
   rec('  — A11Y-1 —');
@@ -378,8 +384,12 @@ await check('first run setup'); await shot('00-first-run');
 {
   await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(600);
   const picker = await page.getByRole('button', { name: /Anchoring/ }).first().isVisible();
+  const pickerAnim = await page.evaluate(() => [...document.querySelectorAll('.screen-enter')].some(el => el.getAnimations().length > 0 || getComputedStyle(el).animationName === 'fadeUp'));
   assert(picker, '7. drills link opens the drill picker');
-  await reset();
+  await page.getByRole('button', { name: 'TableStakes' }).click();
+  const back = await page.evaluate(() => { const el = document.querySelector('[data-testid="setup-screen"]'); return { cls: el.classList.contains('screen-enter'), anim: getComputedStyle(el).animationName }; });
+  assert(pickerAnim && back.cls && back.anim === 'fadeUp', `C8b. screen transitions still animate (drill picker, and setup on return) ${JSON.stringify({ pickerAnim, back })}`);
+  await page.waitForTimeout(400);
 }
 {
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });

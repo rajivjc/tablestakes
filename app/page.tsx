@@ -156,6 +156,16 @@ export default function Home() {
 
   // Game state
   const [screen, setScreen] = useState<Screen>("setup");
+  // The setup screen skips its fade on the very first paint (it holds the LCP element);
+  // once any screen change has happened, setup animates in like every other screen.
+  const [animateSetup, setAnimateSetup] = useState(false);
+  const prevScreenRef = useRef<Screen>("setup");
+  useEffect(() => {
+    if (prevScreenRef.current !== screen) {
+      prevScreenRef.current = screen;
+      setAnimateSetup(true);
+    }
+  }, [screen]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [turnNumber, setTurnNumber] = useState(0);
   const [momentum, setMomentum] = useState(50);
@@ -958,7 +968,7 @@ export default function Home() {
       <div className="flex-1 max-w-lg mx-auto w-full">
         {/* ── SCREEN 1: SETUP ── */}
         {screen === "setup" && (
-          <div className="screen-enter px-4 py-6 space-y-8">
+          <div data-testid="setup-screen" className={`${animateSetup ? "screen-enter " : ""}px-4 py-6 space-y-8`}>
             {/* Resume a game interrupted by a reload */}
             {resumable && (
               <div

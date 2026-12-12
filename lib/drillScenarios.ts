@@ -15,11 +15,11 @@ export interface DrillScenario {
   gradingFocus: string[];
 }
 
-export const DRILL_TYPES: { type: DrillType; label: string; description: string; icon: string }[] = [
-  { type: "anchoring", label: "Anchoring", description: "Set the opening frame", icon: "🎯" },
-  { type: "countering", label: "Countering", description: "Push back on a tough offer", icon: "🛡️" },
-  { type: "walking-away", label: "Walking Away", description: "Know when to leave", icon: "🚪" },
-  { type: "reframing", label: "Reframing", description: "Shift the conversation", icon: "🔄" },
+export const DRILL_TYPES: { type: DrillType; label: string; description: string; code: string }[] = [
+  { type: "anchoring", label: "Anchoring", description: "Set the opening frame", code: "01" },
+  { type: "countering", label: "Countering", description: "Push back on a tough offer", code: "02" },
+  { type: "walking-away", label: "Walking Away", description: "Know when to leave", code: "03" },
+  { type: "reframing", label: "Reframing", description: "Shift the conversation", code: "04" },
 ];
 
 export const DRILL_SCENARIOS: DrillScenario[] = [

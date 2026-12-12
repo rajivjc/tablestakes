@@ -15,6 +15,7 @@ import {
 } from "@/lib/storage";
 import { skillProfile, hasSkillEvidence } from "@/lib/skills";
 import SkillRadar from "./SkillRadar";
+import CompareView, { ComparePicker } from "./CompareView";
 import { detectPatterns } from "@/lib/patterns";
 import ScoreTrend from "./ScoreTrend";
 import StatsRow from "./StatsRow";
@@ -46,6 +47,9 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
   // Bumped after an import so DrillHistory remounts and re-reads storage
   const [drillsVersion, setDrillsVersion] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Session comparison: off → picking two sessions → viewing them side by side
+  const [compareMode, setCompareMode] = useState<"off" | "select" | "view">("off");
+  const [compareIds, setCompareIds] = useState<string[]>([]);
 
   useEffect(() => {
     setSessions(getSessions());
@@ -60,8 +64,28 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
     track("history_opened", {});
   }, []);
 
+  const exitCompare = () => {
+    setCompareMode("off");
+    setCompareIds([]);
+  };
+
+  const toggleCompareId = (id: string) => {
+    setCompareIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : ids.length < 2 ? [...ids, id] : ids));
+  };
+
+  const showComparison = () => {
+    if (compareIds.length !== 2) return;
+    setCompareMode("view");
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  };
+
+  const comparePair = compareIds
+    .map((id) => sessions.find((s) => s.id === id))
+    .filter((s): s is SessionResult => Boolean(s));
+
   const handleClear = () => {
     clearSessions();
+    exitCompare();
     setSessions([]);
     setShowClearConfirm(false);
   };
@@ -151,7 +175,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
       </div>
 
       {/* Skill radar: both tabs, once there is enough history */}
-      {hasSkillEvidence(sessions.length, drills.length) && <SkillRadar profile={skillProfile(sessions, drills)} />}
+      {compareMode === "off" && hasSkillEvidence(sessions.length, drills.length) && <SkillRadar profile={skillProfile(sessions, drills)} />}
 
       {/* Tab content */}
       {activeTab === "negotiations" && (
@@ -171,6 +195,16 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
                 Start Practicing
               </button>
             </div>
+          ) : compareMode === "view" && comparePair.length === 2 ? (
+            <CompareView a={comparePair[0]} b={comparePair[1]} onBack={exitCompare} />
+          ) : compareMode === "select" ? (
+            <ComparePicker
+              sessions={sessions}
+              selectedIds={compareIds}
+              onToggle={toggleCompareId}
+              onCompare={showComparison}
+              onCancel={exitCompare}
+            />
           ) : (
             <>
               {/* Section A: Performance Overview */}
@@ -180,9 +214,20 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
 
               {/* Section B: Session List */}
               <div className="space-y-2">
-                <h3 className="text-xs font-mono text-muted tracking-wider uppercase">
-                  Past Sessions
-                </h3>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-xs font-mono text-muted tracking-wider uppercase">
+                    Past Sessions
+                  </h3>
+                  {sessions.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setCompareMode("select")}
+                      className="-mr-2 min-h-[44px] px-2 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
+                    >
+                      Compare
+                    </button>
+                  )}
+                </div>
                 {sessions.map((session) => (
                   <SessionCard key={session.id} session={session} />
                 ))}

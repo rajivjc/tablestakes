@@ -174,6 +174,26 @@ async function setupOverlaps(p) {
     return out;
   });
 }
+// SHARE-1: the shared PNG comes from /card; its query must describe the saved session exactly.
+const latestSession = () => page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0]);
+function cardMatchesSession(url, sess, presetId) {
+  const q = new URL(url).searchParams;
+  const want = { s: String(sess.score), st: sess.strategy.id, d: sess.difficulty, m: sess.momentum.slice(-6).map(n => Math.round(n)).join(','),
+    cb: sess.curveballLabel ? '1' : '0', sc: presetId };
+  const got = Object.fromEntries(['s', 'st', 'd', 'm', 'cb', 'sc'].map(k => [k, q.get(k)]));
+  const ok = Object.keys(want).every(k => want[k] === got[k]) && (sess.strategyGuess ? q.get('g') === (sess.strategyGuess.correct ? '1' : '0') : !q.has('g'));
+  return { ok, want, got, g: q.get('g') };
+}
+async function shareViaDownload() {
+  const reqP = page.waitForRequest(r => new URL(r.url()).pathname === '/card', { timeout: 10000 });
+  const dlP = page.waitForEvent('download', { timeout: 20000 });
+  await page.getByRole('button', { name: 'Share result', exact: true }).click();
+  const req = await reqP; const d = await dlP;
+  const f = `${OUT}/share-${Date.now()}.png`; await d.saveAs(f);
+  const buf = fs.readFileSync(f);
+  return { url: req.url(), filename: d.suggestedFilename(), png: buf.length > 8 && buf.slice(1, 4).toString() === 'PNG', bytes: buf.length };
+}
+
 async function reset() {
   await page.getByRole('button', { name: 'TableStakes' }).click(); await page.waitForTimeout(300);
   const dlg = page.getByRole('alertdialog');
@@ -532,12 +552,14 @@ await check('debrief (no prep)'); await shot('03-debrief');
   const stacked = await page.evaluate(() => { const w = document.querySelector('[data-testid="worked"]').getBoundingClientRect(), m = document.querySelector('[data-testid="missed"]').getBoundingClientRect(); return m.top >= w.bottom; });
   assert(cols.wTop === cols.mTop && cols.wRight <= cols.mLeft && stacked, `D7. Worked and Missed: two columns at 1280px, stacked at 375px ${JSON.stringify({ ...cols, stacked })}`);
 }
-const dl = page.getByRole('button', { name: /^(Download|Saving\.\.\.)$/ });
-rec('  download button: ' + await dl.isVisible());
-const dlP = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
-await dl.click();
-const d1 = await dlP;
-rec('  download event: ' + (d1 ? d1.suggestedFilename() : 'NONE'));
+{
+  // S2: without navigator.share (headless Chromium has none), Share result downloads the /card PNG
+  const r = await shareViaDownload();
+  const sess = await latestSession();
+  const m = cardMatchesSession(r.url, sess, 'salary');
+  rec('  card url: ' + new URL(r.url).pathname + new URL(r.url).search);
+  assert(r.filename === 'tablestakes-result.png' && r.png && m.ok, `S2. Share result downloads tablestakes-result.png (${r.bytes} bytes PNG) from a /card URL matching the session ${JSON.stringify(m)}`);
+}
 await page.waitForTimeout(400); await check('debrief after download');
 {
   const n = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
@@ -563,41 +585,16 @@ await page.getByRole('button', { name: 'Start Negotiation' }).click(); await pag
 rec('  reached negotiation: ' + await page.getByText('You speak first.', { exact: true }).isVisible());
 await play6('04-prep', { wait: 0 });
 {
-  // R6. A download taken mid-reveal must capture the final state: same PNG as one taken afterwards.
+  // R6 (SHARE-1): the image is rendered server-side from the session, so a share taken mid-reveal
+  // still describes the final result: the /card params match the saved session (score, strategy, momentum).
   await page.waitForSelector('[data-testid="debrief-dial"] svg text', { timeout: 6000 });
   const midText = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
-  // Compare only the staged region (dial → takeaway → strategy reveal), in capture pixels (scale 2). Below it,
-  // late-loading webfont weights can shift glyph anti-aliasing between captures without any state change.
-  const cutoff = await page.evaluate(() => {
-    const ref = document.querySelector('[data-testid="debrief-dial"]').parentElement.getBoundingClientRect();
-    const kt = document.querySelector('[data-testid="key-takeaway"]').getBoundingClientRect();
-    const sr = document.querySelector('[data-testid="strategy-reveal"]').getBoundingClientRect();
-    return Math.ceil((Math.max(kt.bottom, sr.bottom) - ref.top) * 2);
-  });
-  const grab = async () => {
-    const p = page.waitForEvent('download', { timeout: 20000 });
-    await page.getByRole('button', { name: 'Download', exact: true }).click();
-    const d = await p; const f = `${OUT}/capture-${Date.now()}.png`; await d.saveAs(f); return fs.readFileSync(f);
-  };
-  await page.evaluate(() => document.fonts.ready);
-  const mid = await grab();
+  const r = await shareViaDownload();
+  const sess = await latestSession();
+  const m = cardMatchesSession(r.url, sess, 'client');
+  assert(Number(midText) < 74 && r.png && m.ok && m.got.s === '74',
+    `R6. share during the count (dial read ${midText}) fetches a /card URL with the final values ${JSON.stringify(m)}`);
   await page.waitForTimeout(3000);
-  const fin = await grab();
-  // Pixel compare in a scratch page: allow only rasteriser noise (channel delta <= 8 on < 0.1% of pixels).
-  const scratch = await ctx.newPage();
-  const diff = await scratch.evaluate(async ([a, b, cutoff]) => {
-    const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; });
-    const [ia, ib] = await Promise.all([a, b].map(load));
-    if (ia.width !== ib.width || ia.height !== ib.height) return { sizeMismatch: true };
-    const px = i => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, i.width, i.height).data; };
-    const A = px(ia), B = px(ib); let n = 0, maxd = 0;
-    const end = Math.min(A.length, cutoff * ia.width * 4);
-    for (let k = 0; k < end; k += 4) { const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); if (d > 0) { n++; maxd = Math.max(maxd, d); } }
-    return { n, maxd, ratio: n / (end / 4), rows: cutoff };
-  }, [...[mid, fin].map(buf => 'data:image/png;base64,' + buf.toString('base64')), cutoff]);
-  await scratch.close();
-  assert(Number(midText) < 74 && !diff.sizeMismatch && diff.maxd <= 8 && diff.ratio < 0.001,
-    `R6. download mid-reveal (dial read ${midText}) matches the final capture ${JSON.stringify(diff)}`);
 }
 rec('  plan adherence visible: ' + await page.getByText(/drifted past your walk-away/).isVisible().catch(() => false));
 {
@@ -980,6 +977,72 @@ await setPlanFirst(false);
   assert(payloadOk, `C9. turn payloads unchanged: same keys as before, no counterpart role ${JSON.stringify(Object.keys(turnBodies[0] || {}))}`);
   assert(await page.locator('[data-testid="debrief-dial"]').count() === 1, 'C10. the game still reaches the debrief');
   momentumByTurn = {};
+  await reset();
+}
+
+// ── SHARE-1 client ──
+rec('── 11. Share result (SHARE-1) ──');
+{
+  // S4: html2canvas is gone from the manifest, the lockfile and the built client bundle
+  const walk = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]) : [];
+  const staticFiles = walk('.next/static');
+  const inStatic = staticFiles.filter(f => /\.(js|css)$/.test(f) && fs.readFileSync(f, 'utf8').includes('html2canvas'));
+  const inPkg = fs.readFileSync('package.json', 'utf8').includes('html2canvas');
+  const inLock = fs.readFileSync('package-lock.json', 'utf8').includes('html2canvas');
+  assert(staticFiles.length > 0 && !inPkg && !inLock && inStatic.length === 0,
+    `S4. html2canvas absent from package.json, package-lock.json and .next/static (${staticFiles.length} files scanned) ${JSON.stringify({ inPkg, inLock, inStatic })}`);
+}
+{
+  // Custom-scenario game, with analytics logging on, to cover S1, S3 and S5
+  const TOKEN = 'zqxcustomtoken';
+  const analyticsLines = [], requests = [];
+  const onConsole = m => { if (m.text().startsWith('[analytics] share_clicked')) analyticsLines.push(m.text()); };
+  const onRequest = r => requests.push({ url: r.url(), method: r.method(), body: r.postData() || '' });
+  page.on('console', onConsole); page.on('request', onRequest);
+  await page.goto(BASE + '/?debug_analytics=1', { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Write your own' }).click();
+  await page.locator('textarea').first().fill(`Custom ${TOKEN}: renegotiating a lease with my landlord.`);
+  await openStyles(); await page.getByRole('button', { name: 'Evasive' }).click(); await page.waitForTimeout(150);
+  await page.getByRole('button', { name: 'Medium', exact: true }).click();
+  await setPlanFirst(false);
+  turnIdx = 0;
+  await startBtn().click(); await page.waitForTimeout(700);
+  await play6('11-share-custom', { wait: 3600 });
+  // S5: card says sc=custom; the scenario text only ever travels to /api/negotiate
+  const r = await shareViaDownload();
+  const q = new URL(r.url).searchParams;
+  const leaks = requests.filter(x => (x.url.includes(TOKEN) || x.body.includes(TOKEN)) && !(x.method === 'POST' && new URL(x.url).pathname === '/api/negotiate'));
+  assert(q.get('sc') === 'custom' && !r.url.includes(TOKEN) && leaks.length === 0,
+    `S5. custom game: card URL has sc=custom and no request outside /api/negotiate carries the scenario text ${JSON.stringify({ sc: q.get('sc'), leaks: leaks.map(x => x.url) })}`);
+  // S1: navigator.share accepting files is called with one PNG File named tablestakes-result.png
+  await page.evaluate(() => {
+    window.__shared = [];
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d) => !!(d && d.files && d.files.length) });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => { window.__shared.push({ files: d.files.map(f => ({ name: f.name, type: f.type, size: f.size, isFile: f instanceof File })), text: d.text }); } });
+  });
+  await page.getByRole('button', { name: 'Share result', exact: true }).click(); await page.waitForTimeout(1500);
+  const shared = await page.evaluate(() => window.__shared);
+  const f0 = shared[0] && shared[0].files;
+  assert(shared.length === 1 && f0.length === 1 && f0[0].isFile && f0[0].type === 'image/png' && f0[0].name === 'tablestakes-result.png' && f0[0].size > 0 && /Scored 74\/100/.test(shared[0].text),
+    `S1. navigator.share gets one image/png File named tablestakes-result.png, plus the share text ${JSON.stringify(shared)}`);
+  // Cancelling the share sheet (AbortError) is not an error
+  await page.evaluate(() => { Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { throw new DOMException('cancelled', 'AbortError'); } }); });
+  await page.getByRole('button', { name: 'Share result', exact: true }).click(); await page.waitForTimeout(1200);
+  const abortErr = await page.getByTestId('share-error').count();
+  assert(abortErr === 0, 'S1b. a cancelled share sheet (AbortError) shows no error');
+  // S3: /card returns 500 → the error line shows
+  await page.evaluate(() => { delete navigator.share; delete navigator.canShare; });
+  expectStubFailures = true;
+  await page.route('**/card?**', route => route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }));
+  await page.getByRole('button', { name: 'Share result', exact: true }).click(); await page.waitForTimeout(1200);
+  const errText = (await page.getByTestId('share-error').textContent().catch(() => '')) || '';
+  await check('debrief share error'); await shot('11-share-error');
+  await page.unroute('**/card?**');
+  expectStubFailures = false;
+  assert(errText === "Couldn't make the image. Try again.", `S3. /card 500 shows "${errText}"`);
+  const plats = analyticsLines.map(l => JSON.parse(l.replace('[analytics] share_clicked ', '')).platform);
+  assert(plats.join(',') === 'download,native,native', `S6. share_clicked platforms: download for the fallback, native for the share sheet (${plats.join(',')})`);
+  page.off('console', onConsole); page.off('request', onRequest);
   await reset();
 }
 

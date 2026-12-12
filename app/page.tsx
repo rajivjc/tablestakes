@@ -15,6 +15,7 @@ import {
   type Annotation,
 } from "@/lib/storage";
 import { type DrillType } from "@/lib/drillScenarios";
+import { buildCardUrl } from "@/lib/shareCard";
 import { CURVEBALLS, getRandomCurveball, getCurveballTurn, type Curveball } from "@/lib/curveballs";
 import { clearInProgress, loadInProgress, saveInProgress, type InProgressGame } from "@/lib/inProgress";
 import MomentumMeter from "@/components/MomentumMeter";
@@ -237,7 +238,6 @@ export default function Home() {
   // Refs
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const debriefRef = useRef<HTMLDivElement>(null);
   const scenarioInputRef = useRef<HTMLTextAreaElement>(null);
 
   // Check localStorage availability on mount
@@ -617,6 +617,7 @@ export default function Home() {
   // Reveal the debrief and save the session (exactly once per game)
   const showDebrief = (data: DebriefData, finalMessages: Message[], guess: StrategyGuess | null) => {
     clearRevealTimers();
+    setShareError(false);
     setExpandedTurns([]);
     setShowToast(false);
     setRevealStage(0);
@@ -776,7 +777,8 @@ export default function Home() {
 
   // Share
   const [copied, setCopied] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [shareError, setShareError] = useState(false);
 
   const shareText = debrief
     ? `I negotiated against an AI playing ${debrief.strategyLabel}. Scored ${debrief.overallScore}/100. Think you can do better?\ntablestakes-sage.vercel.app`
@@ -798,48 +800,54 @@ export default function Home() {
     window.open(url, "_blank");
   };
 
-  const handleDownload = async () => {
-    if (!debriefRef.current || isSaving) return;
-    track("share_clicked", { platform: "download" });
-    setIsSaving(true);
+  // Share result: the image comes from the server-rendered /card route (ids and numbers only,
+  // never scenario or message text). Native share sheet with the PNG when the browser can share
+  // files, otherwise download it.
+  const handleShareCard = async () => {
+    if (!debrief || isSharing) return;
+    setShareError(false);
+    const preset = SCENARIOS.find((sc) => sc.briefing === scenario);
+    const cardUrl = buildCardUrl({
+      score: debrief.overallScore,
+      strategy: activeStrategy ? { id: activeStrategy.id } : null,
+      difficulty,
+      scenario: { title: preset ? preset.label : "Custom Scenario", isCustom: isCustomScenario || !preset },
+      momentum: momentumHistory.slice(1),
+      curveballLabel: curveball?.label,
+      strategyGuess,
+    });
+    if (!cardUrl) {
+      setShareError(true);
+      return;
+    }
+    setIsSharing(true);
     try {
-      const html2canvas = (await import("html2canvas")).default;
-      const canvas = await html2canvas(debriefRef.current, {
-        backgroundColor: "#0a0a0c",
-        useCORS: true,
-        allowTaint: true,
-        scale: 2,
-        // Always capture the final state, even mid-reveal: final dial number,
-        // no arc animation, every staged block fully visible.
-        onclone: (doc) => {
-          doc.querySelectorAll<SVGTextElement>("[data-final-score]").forEach((el) => {
-            el.textContent = el.getAttribute("data-final-score");
-          });
-          // html2canvas copies live computed styles onto the clone, so restore the arc's final offset too
-          doc.querySelectorAll<SVGPathElement>(".dial-animate").forEach((el) => {
-            el.style.animation = "none";
-            const finalOffset = el.getAttribute("stroke-dashoffset");
-            if (finalOffset) el.style.strokeDashoffset = finalOffset;
-          });
-          doc.querySelectorAll<HTMLElement>("[data-reveal]").forEach((el) => {
-            el.style.transition = "none";
-            el.style.opacity = "1";
-          });
-        },
-      });
-      canvas.toBlob((blob) => {
-        if (!blob) return;
-        const url = URL.createObjectURL(blob);
+      const res = await fetch(cardUrl);
+      if (!res.ok) throw new Error(`card ${res.status}`);
+      const blob = await res.blob();
+      const file = new File([blob], "tablestakes-result.png", { type: "image/png" });
+      if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+        track("share_clicked", { platform: "native" });
+        try {
+          await navigator.share({ files: [file], text: shareText });
+        } catch (err) {
+          // The user closing the share sheet is not an error
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          throw err;
+        }
+      } else {
+        track("share_clicked", { platform: "download" });
+        const url = URL.createObjectURL(file);
         const a = document.createElement("a");
         a.href = url;
         a.download = "tablestakes-result.png";
         a.click();
-        URL.revokeObjectURL(url);
-      }, "image/png");
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
     } catch {
-      // Silently fail — download is best-effort
+      setShareError(true);
     } finally {
-      setIsSaving(false);
+      setIsSharing(false);
     }
   };
 
@@ -1544,7 +1552,7 @@ export default function Home() {
         {screen === "debrief" && debrief && (
           <div className="screen-enter px-4 py-6 space-y-8 pb-24">
             {/* Capturable area */}
-            <div ref={debriefRef} className="space-y-8">
+            <div className="space-y-8">
               {/* Score dial, with the plan score beside it in prep-mode games */}
               <div className="relative pt-4" data-testid="debrief-dial">
                 <ScoreDial score={debrief.overallScore} countUp onCountEnd={handleCountEnd} />
@@ -1570,7 +1578,6 @@ export default function Home() {
               {/* Key takeaway (fades in first after the count) */}
               <section
                 data-testid="key-takeaway"
-                data-reveal
                 className={`bg-surface-raised border border-accent/20 rounded-lg p-4 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}
               >
                 <p className="text-xs font-mono text-accent tracking-wider uppercase mb-2">
@@ -1584,7 +1591,6 @@ export default function Home() {
               {/* Strategy reveal, with the guess line (fades in after the takeaway) */}
               <div
                 data-testid="strategy-reveal"
-                data-reveal
                 className={`text-center space-y-1 motion-safe:transition-opacity motion-safe:duration-300 ${revealStage >= 2 ? "opacity-100" : "opacity-0"}`}
               >
                 {strategyChoice === "random" ? (
@@ -1782,31 +1788,38 @@ export default function Home() {
               <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
                 Share your result
               </h2>
-              <div className="grid grid-cols-4 gap-2">
-                <button
-                  onClick={() => handleShare("linkedin")}
-                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
-                >
-                  LinkedIn
-                </button>
+              <button
+                onClick={handleShareCard}
+                disabled={isSharing}
+                className="w-full min-h-[44px] rounded-lg border border-accent/50 text-sm text-accent hover:bg-accent/10 transition-colors disabled:opacity-60"
+              >
+                {isSharing ? "Making the image..." : "Share result"}
+              </button>
+              {shareError && (
+                <p role="alert" data-testid="share-error" className="text-xs text-red-400">
+                  Couldn&apos;t make the image. Try again.
+                </p>
+              )}
+              {/* Secondary text links from sm up; on phones the share sheet covers these */}
+              <div className="hidden sm:flex items-center gap-1 text-xs font-mono text-muted">
+                <span className="mr-1">Or post:</span>
                 <button
                   onClick={() => handleShare("x")}
-                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
+                  className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
                 >
                   X
                 </button>
                 <button
-                  onClick={() => handleShare("copy")}
-                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center"
+                  onClick={() => handleShare("linkedin")}
+                  className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
                 >
-                  {copied ? "Copied" : "Copy"}
+                  LinkedIn
                 </button>
                 <button
-                  onClick={handleDownload}
-                  disabled={isSaving}
-                  className="chip min-h-[44px] border border-subtle rounded-lg py-2.5 text-sm text-gray-300 hover:border-muted text-center disabled:opacity-50"
+                  onClick={() => handleShare("copy")}
+                  className="min-h-[44px] min-w-[44px] px-2 hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
                 >
-                  {isSaving ? "Saving..." : "Download"}
+                  {copied ? "Copied" : "Copy text"}
                 </button>
               </div>
               {showToast && (

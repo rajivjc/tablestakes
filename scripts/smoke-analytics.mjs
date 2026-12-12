@@ -54,11 +54,15 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
         return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: 'Daily limit reached.' }) });
       }
       turn++;
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: `Reply ${turn}`, momentum: 50 + turn }) });
+      // Sealed session, as the real route: an opaque token on turn 1 and a MAC with every reply
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: `Reply ${turn}`, momentum: 50 + turn,
+        replyMac: `stubmac${b.turnNumber}`.padEnd(43, 'A'), ...(b.turnNumber === 1 ? { sessionToken: 's1.'.padEnd(64, 'S') } : {}) }) });
     }
+    // The debrief reveals the sealed strategy (Hardball in this stub) and scores the guess
     if (b.type === 'debrief') return debriefFail
       ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong. Try again.' }) })
-      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(debriefPayload) });
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...debriefPayload, strategy: 'hardball', strategyLabel: 'Hardball',
+        ...(typeof b.guess === 'string' ? { guess: { guessedId: b.guess, correct: b.guess === 'hardball' } } : {}) }) });
     if (b.type === 'drill') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(drillPayload) });
     return route.fulfill({ status: 400, body: '{}' });
   });
@@ -174,8 +178,9 @@ expectTrue('Plan first on: turns and debrief still logged', pf.analytics.filter(
 
 const g = await runFlow('?debug_analytics=1', { guessPick: 'Evasive' });
 const guessLogs = g.analytics.filter((l) => l.includes('strategy_guessed'));
-expectTrue('GUESS-1: a pick logs strategy_guessed once with a boolean "correct", before debrief_viewed',
-  guessLogs.length === 1 && /^\[analytics\] strategy_guessed \{"correct":(true|false)\}$/.test(guessLogs[0]) &&
+// The stub's sealed strategy is Hardball, so the server scores the "Evasive" pick as a miss
+expectTrue('GUESS-1: a pick logs strategy_guessed once with the server-scored "correct", before debrief_viewed',
+  guessLogs.length === 1 && guessLogs[0] === '[analytics] strategy_guessed {"correct":false}' &&
   g.analytics.findIndex((l) => l.includes('strategy_guessed')) < g.analytics.findIndex((l) => l.includes('debrief_viewed')), guessLogs.join(' | '));
 expectTrue('GUESS-1: Skip sends nothing', !a.analytics.some((l) => l.includes('strategy_guessed')));
 expectTrue('PASS-1: pass_offer_viewed then pass_offer_clicked, once each, after debrief_viewed',

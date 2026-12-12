@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   IN_PROGRESS_KEY,
+  IN_PROGRESS_MAX_AGE_MS,
   clearInProgress,
   isValidInProgress,
   loadInProgress,
@@ -21,12 +22,16 @@ class MemoryStorage {
   }
 }
 
+// Shaped like the server's token and MACs; the browser never reads inside them
+const TOKEN = "s1." + "A".repeat(300);
+const MAC = "B".repeat(43);
+
 const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
-  v: 1,
+  v: 2,
+  savedAt: Date.now(),
   scenario: "You're asking for a raise.",
   isCustom: false,
   strategyChoice: "random",
-  strategyId: "hardball",
   difficulty: "medium",
   prepPlan: null,
   messages: [
@@ -35,6 +40,8 @@ const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
   ],
   momentumHistory: [50, 46],
   turnNumber: 1,
+  sessionToken: TOKEN,
+  replyMacs: [MAC],
   curveballId: null,
   curveballTurn: null,
   ...over,
@@ -53,7 +60,13 @@ beforeEach(() => {
 describe("isValidInProgress", () => {
   it("accepts a well-formed game", () => {
     expect(isValidInProgress(game())).toBe(true);
-    expect(isValidInProgress(game({ curveballId: "budget-cut", curveballTurn: 3, difficulty: "hard" }))).toBe(true);
+    const threeTurns = {
+      turnNumber: 3,
+      messages: Array.from({ length: 6 }, (_, i) => ({ role: i % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `m${i}` })),
+      momentumHistory: [50, 52, 48, 55],
+      replyMacs: [MAC, MAC, MAC],
+    };
+    expect(isValidInProgress(game({ ...threeTurns, curveballId: "budget-cut", curveballTurn: 3, difficulty: "hard" }))).toBe(true);
     expect(isValidInProgress(game({ prepPlan: { batna: "a", walkAway: "b", openingStrategy: "" } }))).toBe(true);
     expect(isValidInProgress(game({ strategyChoice: "hardball" }))).toBe(true);
   });
@@ -61,10 +74,19 @@ describe("isValidInProgress", () => {
   it.each<[string, unknown]>([
     ["null", null],
     ["an array", []],
-    ["a wrong version", { ...game(), v: 2 }],
+    ["a v1 snapshot (from before sealed sessions)", { ...game(), v: 1, strategyId: "hardball" }],
     ["an empty scenario", game({ scenario: "  " })],
-    ["an unknown strategy", game({ strategyId: "nope" })],
-    ["a choice that disagrees with the strategy", game({ strategyChoice: "evasive" })],
+    ["an unknown strategy choice", game({ strategyChoice: "nope" })],
+    ["a Random game that names its strategy", { ...game(), strategyChoice: "random", strategyId: "hardball", v: 1 }],
+    ["no session token", { ...game(), sessionToken: undefined }],
+    ["a token in the wrong format", game({ sessionToken: "eyJzdHJhdGVneUlkIjoiaGFyZGJhbGwifQ" })],
+    ["a missing reply MAC", game({ replyMacs: [] })],
+    ["one MAC too many", game({ replyMacs: [MAC, MAC] })],
+    ["a malformed MAC", game({ replyMacs: ["not-a-mac"] })],
+    ["no saved time", { ...game(), savedAt: undefined }],
+    ["a snapshot older than the session window", game({ savedAt: Date.now() - IN_PROGRESS_MAX_AGE_MS - 1000 })],
+    ["a snapshot from the future", game({ savedAt: Date.now() + 10 * 60_000 })],
+    ["a curveball on a turn not yet played", game({ curveballId: "budget-cut", curveballTurn: 3, difficulty: "hard" })],
     ["an unknown difficulty", { ...game(), difficulty: "insane" }],
     ["turn 0", game({ turnNumber: 0, messages: [], momentumHistory: [50] })],
     ["turn 7", game({ turnNumber: 7 })],
@@ -82,11 +104,27 @@ describe("isValidInProgress", () => {
 });
 
 describe("save / load / clear", () => {
-  it("round-trips through sessionStorage only", () => {
-    saveInProgress(game());
+  it("round-trips through sessionStorage only, keeping the token and MACs exactly", () => {
+    const g = game();
+    saveInProgress(g);
     expect(session.getItem(IN_PROGRESS_KEY)).not.toBeNull();
     expect(local.store.size).toBe(0);
-    expect(loadInProgress()).toEqual(game());
+    const loaded = loadInProgress();
+    expect(loaded).toEqual(g);
+    expect(loaded?.sessionToken).toBe(TOKEN);
+    expect(loaded?.replyMacs).toEqual([MAC]);
+  });
+
+  it("drops an expired snapshot on read", () => {
+    saveInProgress(game({ savedAt: Date.now() - IN_PROGRESS_MAX_AGE_MS - 1 }));
+    expect(loadInProgress()).toBeNull();
+    expect(session.getItem(IN_PROGRESS_KEY)).toBeNull();
+  });
+
+  it("never stores a strategy for a Random game", () => {
+    saveInProgress(game());
+    const raw = session.getItem(IN_PROGRESS_KEY) as string;
+    expect(raw).not.toMatch(/hardball|collaborative|evasive|emotional/);
   });
 
   it("returns null and removes an invalid entry", () => {

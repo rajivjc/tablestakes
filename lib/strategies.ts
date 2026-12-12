@@ -31,11 +31,6 @@ export const STRATEGIES: Strategy[] = [
   },
 ];
 
-export function getRandomStrategy(): Strategy {
-  const index = Math.floor(Math.random() * STRATEGIES.length);
-  return STRATEGIES[index];
-}
-
 export function getStrategyById(id: string): Strategy | undefined {
   return STRATEGIES.find((s) => s.id === id);
 }

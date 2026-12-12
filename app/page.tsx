@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { SCENARIOS, CUSTOM_COUNTERPART_ROLE } from "@/lib/scenarios";
-import { STRATEGIES, getRandomStrategy } from "@/lib/strategies";
+import { STRATEGIES } from "@/lib/strategies";
 import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
 import {
   saveSession,
@@ -17,7 +17,7 @@ import {
 } from "@/lib/storage";
 import { type DrillType } from "@/lib/drillScenarios";
 import { buildCardUrl } from "@/lib/shareCard";
-import { CURVEBALLS, getRandomCurveball, getCurveballTurn, type Curveball } from "@/lib/curveballs";
+import { CURVEBALLS, type Curveball } from "@/lib/curveballs";
 import { clearInProgress, loadInProgress, saveInProgress, type InProgressGame } from "@/lib/inProgress";
 import MomentumMeter from "@/components/MomentumMeter";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
@@ -52,10 +52,11 @@ interface GuessQuestion {
   onSkip: () => void;
 }
 
-// Full-column overlay while the debrief is requested. Only the main line is announced;
-// the rotating line is decorative and hidden from assistive tech. In Random games it also
-// asks the player to name the opponent's strategy before the reveal.
-function AnalyzingOverlay({ question, ready }: { question: GuessQuestion | null; ready: boolean }) {
+// Full-column overlay after the sixth move. Only the main line is announced; the rotating
+// line is decorative and hidden from assistive tech. In Random games it first asks the player
+// to name the opponent's strategy: the analysis is requested only once they answer or skip,
+// because the debrief response is what reveals the strategy.
+function AnalyzingOverlay({ question, analyzing }: { question: GuessQuestion | null; analyzing: boolean }) {
   const [line, setLine] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -73,13 +74,13 @@ function AnalyzingOverlay({ question, ready }: { question: GuessQuestion | null;
       className="fixed inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-40 bg-surface/95 flex items-center justify-center px-6"
     >
       <div className="w-full text-center space-y-3">
-        {!ready && (
+        {analyzing && (
           <div className="w-8 h-8 mx-auto border-2 border-accent/30 border-t-accent rounded-full motion-safe:animate-spin" aria-hidden="true" />
         )}
         <p role="status" aria-live="polite" className="text-sm text-gray-200">
-          {ready ? "Analysis ready." : "Analyzing your negotiation."}
+          {analyzing ? "Analyzing your negotiation." : "Six moves played."}
         </p>
-        {!ready && (
+        {analyzing && (
           <p data-testid="analyzing-line" aria-hidden="true" className="text-xs font-mono text-muted">
             {ANALYZING_LINES[line]}
           </p>
@@ -147,6 +148,10 @@ interface DebriefData {
   missedOpportunities: string[];
   languageFlags: LanguageFlag[];
   planAdherence?: PlanAdherenceData;
+  /** The sealed curveball, revealed with the debrief (Hard games). */
+  curveball?: { id: string; turn: number };
+  /** Random games: the guess as the server scored it against the sealed strategy. */
+  guess?: StrategyGuess;
 }
 
 type Screen = "setup" | "prep" | "negotiation" | "debrief" | "history" | "drill-picker" | "drill-active";
@@ -182,13 +187,6 @@ export default function Home() {
   const [userInput, setUserInput] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  // Resolved strategy (set when game starts)
-  const [activeStrategy, setActiveStrategy] = useState<{
-    id: string;
-    label: string;
-    description: string;
-  } | null>(null);
-
   // Debrief state
   const [debrief, setDebrief] = useState<DebriefData | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -216,12 +214,17 @@ export default function Home() {
   // once-per-game guard so a session is saved exactly once, on debrief success.
   const momentumHistoryRef = useRef<number[]>([50]);
 
-  // Strategy guess (Random games): undefined = not answered yet, null = skipped.
-  // A debrief that arrives before the answer is held until the player answers or skips.
-  const guessRef = useRef<StrategyGuess | null | undefined>(undefined);
+  // Sealed session: the opaque token from turn 1 and one reply MAC per completed turn,
+  // sent back on every later request so the server can verify the transcript.
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [replyMacs, setReplyMacs] = useState<string[]>([]);
+
+  // Strategy guess (Random games): undefined = not answered yet, null = skipped, else the
+  // guessed strategy id. The analysis waits for the answer (awaitingGuess holds the game).
+  const guessRef = useRef<string | null | undefined>(undefined);
   const [guessAnswered, setGuessAnswered] = useState(false);
   const [strategyGuess, setStrategyGuess] = useState<StrategyGuess | null>(null);
-  const [heldDebrief, setHeldDebrief] = useState<{ data: DebriefData; finalMessages: Message[] } | null>(null);
+  const [awaitingGuess, setAwaitingGuess] = useState<{ finalMessages: Message[]; macs: string[] } | null>(null);
   const sessionSavedRef = useRef(false);
 
   // Drill state
@@ -305,24 +308,26 @@ export default function Home() {
 
   // Mirror the game to sessionStorage after each completed turn (never mid-request)
   useEffect(() => {
-    if (screen !== "negotiation" || isLoading || isAnalyzing || !activeStrategy) return;
+    if (screen !== "negotiation" || isLoading || isAnalyzing || !sessionToken) return;
     if (turnNumber < 1 || messages.length !== turnNumber * 2) return;
-    if (momentumHistory.length !== turnNumber + 1) return;
+    if (momentumHistory.length !== turnNumber + 1 || replyMacs.length !== turnNumber) return;
     saveInProgress({
-      v: 1,
+      v: 2,
+      savedAt: Date.now(),
       scenario,
       isCustom: isCustomScenario,
       strategyChoice,
-      strategyId: activeStrategy.id,
       difficulty,
       prepPlan,
       messages,
       momentumHistory,
       turnNumber,
+      sessionToken,
+      replyMacs,
       curveballId: curveball?.id ?? null,
       curveballTurn: curveball ? curveballTurn : null,
     });
-  }, [screen, isLoading, isAnalyzing, activeStrategy, turnNumber, messages, momentumHistory, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn]);
+  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn]);
 
   // Bring the debrief failure card into view
   useEffect(() => {
@@ -380,15 +385,11 @@ export default function Home() {
   const startNegotiation = () => {
     if (!scenario.trim()) return;
 
-    let strategy;
-    if (strategyChoice === "random") {
-      strategy = getRandomStrategy();
-    } else {
-      strategy = STRATEGIES.find((s) => s.id === strategyChoice);
-    }
-    if (!strategy) return;
+    // "random" or a named strategy; a Random one is picked and sealed by the server on turn 1
+    if (strategyChoice !== "random" && !STRATEGIES.some((s) => s.id === strategyChoice)) return;
 
-    setActiveStrategy(strategy);
+    setSessionToken(null);
+    setReplyMacs([]);
     setScreen("negotiation");
     setMessages([]);
     setTurnNumber(0);
@@ -404,20 +405,20 @@ export default function Home() {
     resetGuess();
     setBriefOpen(true);
     setMeterPulse(false);
-
-    if (difficulty === "hard") {
-      setCurveball(getRandomCurveball());
-      setCurveballTurn(getCurveballTurn());
-    } else {
-      setCurveball(null);
-      setCurveballTurn(null);
-    }
+    // On Hard the server picks the curveball and its turn; the client learns it when it lands
+    setCurveball(null);
+    setCurveballTurn(null);
   };
 
   // Save session to localStorage
   const saveCurrentSession = useCallback(
-    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[], guess: StrategyGuess | null) => {
-      if (!storageAvailable || !activeStrategy) return;
+    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[]) => {
+      if (!storageAvailable) return;
+      const played = STRATEGIES.find((s) => s.id === debriefData.strategy);
+      if (!played) return;
+      const playedCurveball = debriefData.curveball
+        ? CURVEBALLS.find((c) => c.id === debriefData.curveball?.id)
+        : undefined;
 
       const presetMatch = SCENARIOS.find((s) => s.briefing === scenario);
       const scenarioTitle = presetMatch
@@ -467,14 +468,16 @@ export default function Home() {
           isCustom: isCustomScenario,
         },
         strategy: {
-          id: activeStrategy.id,
-          name: activeStrategy.label,
+          id: played.id,
+          name: played.label,
         },
         difficulty,
         ...(hasPrepContent ? { prepPlan } : {}),
         ...(debriefData.planAdherence ? { planAdherence: debriefData.planAdherence } : {}),
-        ...(curveball ? { curveballLabel: curveball.label, curveballTurn: curveballTurn ?? undefined } : {}),
-        ...(guess ? { strategyGuess: guess } : {}),
+        ...(playedCurveball && debriefData.curveball
+          ? { curveballLabel: playedCurveball.label, curveballTurn: debriefData.curveball.turn }
+          : {}),
+        ...(debriefData.guess ? { strategyGuess: debriefData.guess } : {}),
         score: debriefData.overallScore,
         momentum: momentumValues,
         turns,
@@ -492,17 +495,19 @@ export default function Home() {
       setSessionCount((prev) => prev + 1);
       setShowToast(true);
     },
-    [storageAvailable, activeStrategy, scenario, isCustomScenario, difficulty, prepPlan, curveball, curveballTurn]
+    [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan]
   );
 
   // Send turn. `retryText` resends a move that failed (its bubble was removed on failure,
   // so the retry adds it back exactly once).
   const sendTurn = async (retryText?: string) => {
     const text = (retryText ?? userInput).trim();
-    if (!text || isLoading || !activeStrategy || limitMessage) return;
+    if (!text || isLoading || limitMessage) return;
     if (turnNumber >= TOTAL_TURNS) return;
 
     const currentTurn = turnNumber + 1;
+    // Turn 1 opens a sealed session; every later turn must carry it
+    if (currentTurn > 1 && !sessionToken) return;
     const newMessages: Message[] = [
       ...messages,
       { role: "user", content: text },
@@ -522,15 +527,11 @@ export default function Home() {
       const res = await fetch("/api/negotiate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "turn",
-          scenario,
-          strategyId: activeStrategy.id,
-          difficulty,
-          turnNumber: currentTurn,
-          messages: newMessages,
-          ...(curveball && curveballTurn === currentTurn ? { curveballId: curveball.id } : {}),
-        }),
+        body: JSON.stringify(
+          currentTurn === 1
+            ? { type: "turn", scenario, strategyId: strategyChoice, difficulty, turnNumber: 1, messages: newMessages }
+            : { type: "turn", scenario, turnNumber: currentTurn, messages: newMessages, sessionToken, replyMacs }
+        ),
       });
 
       if (!res.ok) {
@@ -549,6 +550,10 @@ export default function Home() {
       }
 
       const data = await res.json();
+      const token: unknown = currentTurn === 1 ? data.sessionToken : sessionToken;
+      if (typeof data.message !== "string" || typeof data.replyMac !== "string" || typeof token !== "string") {
+        throw new Error("Something went wrong. Try again.");
+      }
       // Let "Considering your offer." breathe: the reply never lands sooner than REPLY_MIN_MS after Send
       const wait = REPLY_MIN_MS - (Date.now() - sentAt);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -557,8 +562,15 @@ export default function Home() {
         ...newMessages,
         { role: "assistant", content: data.message },
       ];
+      const updatedMacs = [...(currentTurn === 1 ? [] : replyMacs), data.replyMac];
+      setSessionToken(token);
+      setReplyMacs(updatedMacs);
       setMessages(updatedMessages);
-      if (curveball && curveballTurn === currentTurn) {
+      // The server names the curveball only on the turn it lands
+      const landed = typeof data.curveball === "string" ? CURVEBALLS.find((c) => c.id === data.curveball) : undefined;
+      if (landed) {
+        setCurveball(landed);
+        setCurveballTurn(currentTurn);
         setMeterPulse(true);
         setTimeout(() => setMeterPulse(false), METER_PULSE_MS);
       }
@@ -567,7 +579,7 @@ export default function Home() {
 
       // Check if negotiation is complete
       if (currentTurn >= TOTAL_TURNS) {
-        requestDebrief(updatedMessages);
+        finishGame(updatedMessages, updatedMacs, token);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -580,9 +592,19 @@ export default function Home() {
     }
   };
 
+  // After the sixth move: a Random game asks for the guess first (the debrief response reveals
+  // the strategy, so it is requested only once the player has answered or skipped).
+  const finishGame = (finalMessages: Message[], macs: string[], token: string) => {
+    if (strategyChoice === "random" && guessRef.current === undefined) {
+      setAwaitingGuess({ finalMessages, macs });
+      return;
+    }
+    requestDebrief(finalMessages, macs, token);
+  };
+
   // Request debrief
-  const requestDebrief = async (finalMessages: Message[]) => {
-    if (!activeStrategy) return;
+  const requestDebrief = async (finalMessages: Message[], macs: string[], token: string | null = sessionToken) => {
+    if (!token) return;
     setIsAnalyzing(true);
     setDebriefFailed(false);
     const analyzingSince = Date.now();
@@ -597,12 +619,12 @@ export default function Home() {
         body: JSON.stringify({
           type: "debrief",
           scenario,
-          strategyId: activeStrategy.id,
           isCustomScenario,
-          difficulty,
           messages: finalMessages,
+          sessionToken: token,
+          replyMacs: macs,
+          ...(strategyChoice === "random" ? { guess: guessRef.current ?? null } : {}),
           ...(prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim()) ? { prepPlan } : {}),
-          ...(curveball ? { curveballLabel: curveball.label } : {}),
         }),
       });
 
@@ -610,13 +632,9 @@ export default function Home() {
       if (!res.ok) throw new Error("Analysis failed");
 
       const data: DebriefData = await res.json();
+      if (!STRATEGIES.some((s) => s.id === data.strategy)) throw new Error("Analysis failed");
       await holdOverlay();
-      // Random game and no answer yet: hold the reveal (no timeout) until the player answers or skips
-      if (strategyChoice === "random" && guessRef.current === undefined) {
-        setHeldDebrief({ data, finalMessages });
-        return;
-      }
-      showDebrief(data, finalMessages, guessRef.current ?? null);
+      showDebrief(data, finalMessages);
     } catch {
       track("debrief_failed", {});
       await holdOverlay();
@@ -627,7 +645,15 @@ export default function Home() {
   };
 
   // Reveal the debrief and save the session (exactly once per game)
-  const showDebrief = (data: DebriefData, finalMessages: Message[], guess: StrategyGuess | null) => {
+  const showDebrief = (data: DebriefData, finalMessages: Message[]) => {
+    const guess = data.guess && STRATEGIES.some((s) => s.id === data.guess?.guessedId) ? data.guess : null;
+    setStrategyGuess(guess);
+    if (guess) track("strategy_guessed", { correct: guess.correct });
+    const landed = data.curveball ? CURVEBALLS.find((c) => c.id === data.curveball?.id) : undefined;
+    if (landed && data.curveball) {
+      setCurveball(landed);
+      setCurveballTurn(data.curveball.turn);
+    }
     clearRevealTimers();
     setShareError(false);
     setExpandedTurns([]);
@@ -640,24 +666,20 @@ export default function Home() {
     setResumable(null);
     if (!sessionSavedRef.current) {
       sessionSavedRef.current = true;
-      saveCurrentSession(data, finalMessages, momentumHistoryRef.current, guess);
+      saveCurrentSession(data, finalMessages, momentumHistoryRef.current);
     }
   };
 
-  // Answer (or skip, with null) the "What were they playing?" question
+  // Answer (or skip, with null) the "What were they playing?" question, then request the
+  // analysis. The server scores the guess against the sealed strategy.
   const answerGuess = (guessedId: string | null) => {
-    if (guessRef.current !== undefined || !activeStrategy) return;
-    const guess: StrategyGuess | null = guessedId
-      ? { guessedId, correct: guessedId === activeStrategy.id }
-      : null;
-    guessRef.current = guess;
+    if (guessRef.current !== undefined) return;
+    guessRef.current = guessedId;
     setGuessAnswered(true);
-    setStrategyGuess(guess);
-    if (guess) track("strategy_guessed", { correct: guess.correct });
-    if (heldDebrief) {
-      const held = heldDebrief;
-      setHeldDebrief(null);
-      showDebrief(held.data, held.finalMessages, guess);
+    if (awaitingGuess) {
+      const pending = awaitingGuess;
+      setAwaitingGuess(null);
+      requestDebrief(pending.finalMessages, pending.macs);
     }
   };
 
@@ -665,7 +687,7 @@ export default function Home() {
     guessRef.current = undefined;
     setGuessAnswered(false);
     setStrategyGuess(null);
-    setHeldDebrief(null);
+    setAwaitingGuess(null);
   };
 
   const toneProfileForDebrief = useMemo(() => toneForSession(messages), [messages]);
@@ -718,17 +740,13 @@ export default function Home() {
   const resumeGame = () => {
     const g = resumable;
     if (!g) return;
-    const strategy = STRATEGIES.find((st) => st.id === g.strategyId);
-    if (!strategy) {
-      discardResume();
-      return;
-    }
     const preset = SCENARIOS.find((sc) => sc.briefing === g.scenario);
     setScenario(g.scenario);
     setSelectedPreset(preset ? preset.id : null);
     setIsCustomScenario(g.isCustom);
     setStrategyChoice(g.strategyChoice);
-    setActiveStrategy(strategy);
+    setSessionToken(g.sessionToken);
+    setReplyMacs(g.replyMacs);
     setDifficulty(g.difficulty);
     setPrepPlan(g.prepPlan);
     setMessages(g.messages);
@@ -760,11 +778,11 @@ export default function Home() {
 
   // Runs after the resumed state has rendered, so requestDebrief sees it
   useEffect(() => {
-    if (!pendingDebrief || !activeStrategy) return;
+    if (!pendingDebrief || !sessionToken) return;
     setPendingDebrief(false);
-    requestDebrief(messages);
+    finishGame(messages, replyMacs, sessionToken);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per resume, with that render's state
-  }, [pendingDebrief, activeStrategy]);
+  }, [pendingDebrief, sessionToken]);
 
   const clearRevealTimers = () => {
     revealTimers.current.forEach(clearTimeout);
@@ -823,7 +841,7 @@ export default function Home() {
     const preset = SCENARIOS.find((sc) => sc.briefing === scenario);
     const cardUrl = buildCardUrl({
       score: debrief.overallScore,
-      strategy: activeStrategy ? { id: activeStrategy.id } : null,
+      strategy: { id: debrief.strategy },
       difficulty,
       scenario: { title: preset ? preset.label : "Custom Scenario", isCustom: isCustomScenario || !preset },
       momentum: momentumHistory.slice(1),
@@ -890,7 +908,8 @@ export default function Home() {
     setMomentum(50);
     setMomentumHistory([50]);
     setDebrief(null);
-    setActiveStrategy(null);
+    setSessionToken(null);
+    setReplyMacs([]);
     // Setup choices (scenario, strategy, difficulty, Plan first) are kept: only game state resets
     setActiveDrillType(null);
     setPrepPlan(null);
@@ -1005,11 +1024,11 @@ export default function Home() {
       </header>
 
       {/* Outside the screen containers: .screen-enter keeps a transform, which would trap position:fixed */}
-      {(isAnalyzing || heldDebrief) && (
+      {(isAnalyzing || awaitingGuess) && (
         <AnalyzingOverlay
-          ready={heldDebrief !== null}
+          analyzing={isAnalyzing}
           question={
-            strategyChoice === "random" && !guessAnswered
+            awaitingGuess && !guessAnswered
               ? { onPick: (id) => answerGuess(id), onSkip: () => answerGuess(null) }
               : null
           }
@@ -1507,7 +1526,7 @@ export default function Home() {
                   </p>
                   <div className="flex gap-2">
                     <button
-                      onClick={() => requestDebrief(messages)}
+                      onClick={() => requestDebrief(messages, replyMacs)}
                       disabled={isAnalyzing}
                       className="btn-primary flex-1 min-h-[44px] rounded-lg text-sm"
                     >

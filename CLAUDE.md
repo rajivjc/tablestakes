@@ -17,17 +17,17 @@ Multi-turn negotiation simulator + targeted drill trainer. The user negotiates a
 - Playwright smoke scripts in `scripts/` (global Playwright, not a project dependency)
 - GitHub Actions CI (`.github/workflows/ci.yml`, actions pinned to commit SHAs): on every PR and on push to main, Node 22, `npm ci`, lint, `tsc --noEmit`, `npm test`, the mock debrief eval, build
 - Vercel deployment at tablestakes-sage.vercel.app
-- No accounts, no auth, no cookies, no database of games. Server-side state is only the daily rate-limit counters in Supabase (hashed IPs, ≤2 days) and anonymous daily event totals (`analytics.daily_events`, ≤13 months). localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game)
+- No accounts, no auth, no cookies, no database of games. Server-side state is only the daily rate-limit counters in Supabase (hashed IPs, ≤2 days) and anonymous daily event totals (`analytics.daily_events`, ≤13 months). localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game, including the opaque session token and reply MACs)
 
 ## Architecture
 `app/page.tsx` is a single-page app with state-driven screens: Setup → Prep (optional, "Plan first") → Negotiation → Debrief, plus History (Negotiations / Drills tabs) and Drill Picker → Drill. Static `/about`, `/privacy` and `/terms` pages.
 
 One AI route, `POST /api/negotiate`, dispatches on `type`:
-- `"turn"` — 2 parallel calls: negotiator (opponent in character) + momentum evaluator (0–100). On Hard a curveball (one of 6) is injected on turn 3 or 4.
-- `"debrief"` — 1 call after turn 6: score 0–100, 6 annotations, key takeaway, tactics, missed opportunities, language flags, plan adherence when prep was used.
+- `"turn"` — 2 parallel calls: negotiator (opponent in character) + momentum evaluator (0–100). On Hard a curveball (one of 6) is injected on turn 3 or 4. Turn 1 starts a sealed session (strategy `"random"` or an id, plus difficulty) and returns a `sessionToken`; every reply comes with a `replyMac`; later turns send the token and one MAC per completed turn.
+- `"debrief"` — 1 call after turn 6: score 0–100, 6 annotations, key takeaway, tactics, missed opportunities, language flags, plan adherence when prep was used. Verified like a later turn; the only response that names a Random strategy, and it scores the player's guess.
 - `"drill"` — 1 call: score, verdict, what worked, what to improve.
 
-Strategies, difficulties, curveballs and drill scenarios are sent as ids and resolved server-side from `lib/server/*`; no prompt material reaches the client bundle. Difficulty modifies behaviour independently of strategy.
+Strategies, difficulties, curveballs and drill scenarios are sent as ids and resolved server-side from `lib/server/*`; no prompt material reaches the client bundle. A Random strategy and the Hard curveball are picked by the server and sealed in the session token, so the browser never sees or chooses them. Difficulty modifies behaviour independently of strategy.
 
 Other routes: `GET /api/keepalive` (daily Vercel cron in `vercel.json`, pings Supabase `public.keepalive()` so the free project does not pause; `CRON_SECRET` locks it to the cron); `POST /api/events` (anonymous daily event totals via Supabase `public.record_event`; 204, own per-IP cap); `GET /card` (1080×1350 share PNG from ids and numbers only, dynamic, own rate bucket); `/opengraph-image`, `/twitter-image`, `/icon`, `/apple-icon`, `/icons/{192,512,maskable-512}` (static `next/og` images); `/manifest.webmanifest`; `/sitemap.xml`. No service worker.
 
@@ -46,11 +46,12 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `model` (the one place for the model id, every `max_tokens` ceiling, per-call timeouts, retries and the 55s overall deadline; shared with the eval), `debrief` (transcript and message shaping, shared with the eval), `modelText` (`readModelText`: first text block; `max_tokens`, context-window and refusal stops marked incomplete and never parsed). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
 - `lib/strategies.ts`, `lib/difficulty.ts`, `lib/scenarios.ts`, `lib/curveballs.ts`, `lib/drillScenarios.ts` — client-safe ids, labels and display text (4 strategies, 3 tiers, 3 presets with stake and counterpart role, 6 curveballs, 16 drills)
 - `lib/security.ts` — injection detection, PII redaction, input validation
+- `lib/server/sessionSeal.ts` — sealed sessions: `newSessionClaims` (server picks Random strategy and Hard curveball), `sealSession`/`openSession` (AES-256-GCM token, 24h lifetime), `replyMac`/`verifyReplyMacs` (HMAC per turn over session id, turn, user message, reply). Key: `SESSION_SIGNING_KEY` (32+ chars), else derived from `SUPABASE_SECRET_KEY`, else dev-only random; production with neither → 503
 - `lib/rateLimit.ts` — limits and the in-memory fallback: sessions IP 15/day + global 500/day; requests IP 100/day + global 3,500/day, counted only after validation; separate `/card` bucket: 60 renders/hour per IP
 - `lib/server/sharedRateLimit.ts` — `takeUsage(ip, newSession)`: with `SUPABASE_URL` + `SUPABASE_SECRET_KEY` set, one call per valid request to the Supabase function `public.take_tokens` (atomic, UTC days, HMAC'd IP, rows kept ≤2 days, service role only); fails closed (429) if the store is unreachable; without the variables it uses the in-memory counters
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/storage.ts` — localStorage history; every read and import goes through `sanitizeSession`/`sanitizeDrill`; export/import; `readAccuracy`
-- `lib/inProgress.ts` — refresh-safe game snapshot in sessionStorage, validated on read
+- `lib/inProgress.ts` — refresh-safe game snapshot in sessionStorage (v2: token, MACs, `savedAt`), validated on read; v1 and over-24-hour snapshots are discarded
 - `lib/momentum.ts` — momentum bands, labels, signed delta format, monograms
 - `lib/patterns.ts` — 8 pattern checks; `recommendDrill` (ordered rules, ≤12-word reason); `SKILL_KEYWORDS`
 - `lib/skills.ts` — `skillProfile` for the skill radar; `lib/compare.ts` — `compareSessions` for the comparison view
@@ -81,13 +82,14 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - Model replies read defensively: first text block only; a truncated or refused reply is never parsed or shown (each handler's normal failure path); per-attempt timeouts with one retry; `maxDuration = 60` on `/api/negotiate`
 - CSP and security headers in `next.config.ts` (self-hosted fonts, no third-party hosts)
 - Strategies, difficulties, curveballs and drill scenarios resolved server-side by id; prompt material only in `lib/server/*`, guarded by `server-only`
+- Sealed sessions: the server picks and encrypts the Random strategy and curveball; every reply is MAC'd; a forged, edited or swapped turn, another session's token or MACs, a changed scenario or a token over 24h old is a 400 before any model call
 - Stored history sanitised on every read and import; in-progress game validated on read
 - Share image renders ids, integers and flags only; no per-result pages
 - Analytics: enum-only events re-validated server-side, stored as anonymous daily totals (no IP, id or text); GPC/DNT send nothing; no cookies
 
 ## Commands
 ```bash
-npm run dev    # local development (needs ANTHROPIC_API_KEY in .env.local for real AI calls; SUPABASE_* optional, see .env.example)
+npm run dev    # local development (needs ANTHROPIC_API_KEY in .env.local for real AI calls; SUPABASE_* and SESSION_SIGNING_KEY optional, see .env.example)
 npm run build  # production build
 npm start      # serve the production build (next start)
 npm run lint   # eslint (flat config) over app, components, lib, tests, vitest.config.ts
@@ -96,7 +98,7 @@ npm audit      # dependency advisories; currently clean
 
 # Smoke scripts: start the app first (npx next dev -p 3100, or next start -p 3100). All take
 # SMOKE_BASE (default http://127.0.0.1:3100) and optional SMOKE_OUT (screenshot dir); exit 1 on failure.
-SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs                   # full 375px walk; SMOKE_REAL_BASE=<next start URL, no key> adds a real-route resume check
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs                   # full 375px walk; SMOKE_REAL_BASE=<next start URL, no API key> plus SMOKE_SIGNING_KEY=<that server's SESSION_SIGNING_KEY> adds a real-route resume and forgery check
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-analytics.mjs         # analytics events with ?debug_analytics=1; SMOKE_REQUESTS_OUT=<file> writes the request list
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-history-transfer.mjs  # history export/import
 SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-radar.mjs             # skill radar at 375 and 1280

@@ -26,6 +26,7 @@ import { readModelText } from "@/lib/server/modelText";
 import {
   newSessionClaims,
   openSession,
+  openingMac,
   packScenarioRef,
   replyMac,
   scenarioRef,
@@ -67,10 +68,11 @@ interface Message {
  * Turn 1 starts a session: `mode` ("client" or "personal"; absent reads as personal) and
  * `difficulty`, plus per mode:
  * - personal: `scenario` text and `strategyId` ("random" or a strategy id);
- * - client: `packId` (the server owns the pack's text) or a custom `scenario`; no strategy.
- * Every later turn sends the same `packId` or `scenario`, the `sessionToken` from turn 1 and
- * one `replyMacs` entry per completed turn; mode, strategy or pack, difficulty and curveball
- * then come from the token only.
+ * - client: a custom `scenario`; no strategy.
+ * A client pack starts with the "open" request instead (the client speaks first), so its turn 1
+ * is already a later request. Every later turn sends the same `packId` or `scenario`, the
+ * `sessionToken` and one `replyMacs` entry per completed turn (a pack's opening first); mode,
+ * strategy or pack, difficulty and curveball then come from the token only.
  */
 interface TurnRequest {
   type: "turn";
@@ -103,13 +105,25 @@ interface DebriefRequest {
   };
 }
 
+/**
+ * A client pack's conversation starts here: the server seals the session and returns the pack's
+ * fixed opening line as the client's first message, MAC'd as turn 0. No model call.
+ */
+interface OpenRequest {
+  type: "open";
+  mode?: unknown;
+  packId?: unknown;
+  scenario?: unknown;
+  difficulty?: unknown;
+}
+
 interface DrillRequest {
   type: "drill";
   scenarioId: string;
   userResponse: string;
 }
 
-type NegotiateRequest = TurnRequest | DebriefRequest | DrillRequest;
+type NegotiateRequest = TurnRequest | DebriefRequest | DrillRequest | OpenRequest;
 
 // Validate origin
 function isValidOrigin(request: NextRequest): boolean {
@@ -165,17 +179,26 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Validate a conversation: an array of exactly `expectedLength` messages, roles alternating
- * user/assistant starting with user, every content a string that passes validateInput.
- * Returns an error response, or null if valid.
+ * True when a conversation starts with the other side's message: a client pack's opening line.
+ * Only the shape is read here; verifySession checks it against the sealed session.
  */
-function validateConversation(messages: unknown, expectedLength: number): NextResponse | null {
+function startsWithOpening(messages: unknown): boolean {
+  return Array.isArray(messages) && isPlainObject(messages[0]) && messages[0].role === "assistant";
+}
+
+/**
+ * Validate a conversation: an array of exactly `expectedLength` messages, roles alternating
+ * user/assistant starting with user (or, when `opened`, with the client's opening and then the
+ * user), every content a string that passes validateInput. Returns an error response, or null
+ * if valid.
+ */
+function validateConversation(messages: unknown, expectedLength: number, opened = false): NextResponse | null {
   if (!Array.isArray(messages) || messages.length !== expectedLength) {
     return NextResponse.json({ error: "Invalid conversation history" }, { status: 400 });
   }
   for (let i = 0; i < messages.length; i++) {
     const m: unknown = messages[i];
-    const expectedRole = i % 2 === 0 ? "user" : "assistant";
+    const expectedRole = (i + (opened ? 1 : 0)) % 2 === 0 ? "user" : "assistant";
     if (!isPlainObject(m) || m.role !== expectedRole || typeof m.content !== "string") {
       return NextResponse.json({ error: "Invalid conversation history" }, { status: 400 });
     }
@@ -219,6 +242,13 @@ function redactArray<T>(values: T[]): T[] {
 const SESSION_INVALID = "This session could not be verified. Start a new session.";
 const SESSION_EXPIRED = "This session has expired. Start a new session.";
 const SESSIONS_UNAVAILABLE = "Sessions are unavailable right now. Try again later.";
+/** A pack's turn 1 without the opening: only an out-of-date page sends this. */
+const PACK_NOT_OPENED = "This conversation starts with the client's opening. Reload the page and start again.";
+/**
+ * The model APIs expect the user to speak first, so an opened conversation is sent to the
+ * models after this fixed cue (never shown, never stored, not part of the MAC'd transcript).
+ */
+const OPENING_CUE = "(The conversation starts. The client speaks first.)";
 
 function sessionsUnavailable(): NextResponse {
   console.error("API error: no session signing key configured");
@@ -240,7 +270,8 @@ function scenarioOf(body: { scenario?: unknown; packId?: unknown }): { text: str
 
 /**
  * Open the request's session token and check it against this request: same scenario (or the
- * same pack), and one valid reply MAC per completed turn of `messages` (already shape-checked).
+ * same pack), an opening exactly when the session was opened (a pack's, word for word), and one
+ * valid reply MAC per completed turn of `messages` (already shape-checked), the opening's first.
  * Returns the token's claims, or the error response (400 on anything forged, swapped, missing
  * or expired).
  */
@@ -248,17 +279,21 @@ function verifySession(
   body: { scenario?: unknown; packId?: unknown; sessionToken?: unknown; replyMacs?: unknown },
   messages: Message[]
 ): { claims: SessionClaims } | { error: NextResponse } {
-  const opened = openSession(body.sessionToken);
-  if (!opened.ok) {
-    if (opened.reason === "unavailable") return { error: sessionsUnavailable() };
-    const message = opened.reason === "expired" ? SESSION_EXPIRED : SESSION_INVALID;
+  const token = openSession(body.sessionToken);
+  if (!token.ok) {
+    if (token.reason === "unavailable") return { error: sessionsUnavailable() };
+    const message = token.reason === "expired" ? SESSION_EXPIRED : SESSION_INVALID;
     return { error: NextResponse.json({ error: message }, { status: 400 }) };
   }
-  const { claims } = opened;
+  const { claims } = token;
   const sameScenario = claims.packId
     ? body.packId === claims.packId && claims.scenarioRef === packScenarioRef(claims.packId)
     : body.packId === undefined && claims.scenarioRef === scenarioRef(String(body.scenario));
-  if (!sameScenario || !verifyReplyMacs(claims, messages, body.replyMacs)) {
+  const opened = claims.opened === true;
+  const sameOpening =
+    opened === startsWithOpening(messages) &&
+    (!opened || messages[0].content === getServerPackById(claims.packId)?.openingLine);
+  if (!sameScenario || !sameOpening || !verifyReplyMacs(claims, messages, body.replyMacs)) {
     return { error: NextResponse.json({ error: SESSION_INVALID }, { status: 400 }) };
   }
   return { claims };
@@ -347,7 +382,9 @@ export async function POST(request: NextRequest) {
     }
 
     // `return await` so a failed model call is caught below and gets the generic 500
-    if (body.type === "turn") {
+    if (body.type === "open") {
+      return await handleOpen(body, ip);
+    } else if (body.type === "turn") {
       return await handleTurn(body, ip);
     } else if (body.type === "debrief") {
       return await handleDebrief(body, ip);
@@ -363,6 +400,47 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+/**
+ * A client pack's opening: validate the pack, seal a new session (mode client, the pack, the
+ * difficulty and, on Hard, the curveball) and return the pack's opening line as the client's
+ * first message with its turn-0 MAC. Counts as a new session, as turn 1 does for every other
+ * game; that session's turn 1 does not count again. No model call: the line is fixed per pack.
+ */
+async function handleOpen(body: OpenRequest, ip: string) {
+  const requestRateCheck = checkRequestRateLimit(ip);
+  if (!requestRateCheck.allowed) {
+    return NextResponse.json({ error: requestRateCheck.reason }, { status: 429 });
+  }
+  if (body.mode !== undefined && body.mode !== "client") {
+    return NextResponse.json({ error: "Invalid mode" }, { status: 400 });
+  }
+  // Packs only: a custom scenario (or any scenario text) has the user speak first
+  const pack = body.scenario === undefined ? getServerPackById(body.packId) : undefined;
+  if (!pack) {
+    return NextResponse.json({ error: "Invalid scenario" }, { status: 400 });
+  }
+  const rateCheck = checkRateLimit(ip);
+  if (!rateCheck.allowed) {
+    return NextResponse.json({ error: rateCheck.reason }, { status: 429 });
+  }
+  const difficultyId = getServerDifficultyById(body.difficulty)?.id ?? "medium";
+  const claims = newSessionClaims({ mode: "client", packId: pack.id }, difficultyId, "");
+  if (!claims) {
+    return NextResponse.json({ error: "Invalid scenario" }, { status: 400 });
+  }
+  if (!sessionsAvailable()) return sessionsUnavailable();
+
+  // Count the request and the new session only after all validation passes
+  const usage = await takeUsage(ip, true);
+  if (!usage.allowed) {
+    return NextResponse.json({ error: usage.reason }, { status: 429 });
+  }
+  const sessionToken = sealSession(claims);
+  const mac = openingMac(claims.sid, pack.openingLine);
+  if (!sessionToken || !mac) return sessionsUnavailable();
+  return NextResponse.json({ message: pack.openingLine, replyMac: mac, sessionToken });
 }
 
 async function handleTurn(body: TurnRequest, ip: string) {
@@ -389,8 +467,12 @@ async function handleTurn(body: TurnRequest, ip: string) {
     );
   }
 
-  // Session rate limit on first turn only (counted once validation passes)
-  const isNewSession = turnNumber === 1;
+  // Turn 1 starts a session, unless the client already opened it (a pack): then the
+  // conversation starts with the opening and turn 1 is verified like any later turn.
+  const opened = startsWithOpening(body.messages);
+  const isNewSession = turnNumber === 1 && !opened;
+
+  // Session rate limit on a new session only (counted once validation passes)
   if (isNewSession) {
     const rateCheck = checkRateLimit(ip);
     if (!rateCheck.allowed) {
@@ -402,7 +484,7 @@ async function handleTurn(body: TurnRequest, ip: string) {
   }
 
   // Validate the whole conversation: length, role alternation, and every message's content
-  const historyError = validateConversation(body.messages, (turnNumber - 1) * 2 + 1);
+  const historyError = validateConversation(body.messages, (turnNumber - 1) * 2 + 1 + (opened ? 1 : 0), opened);
   if (historyError) return historyError;
 
   const scenario = scenarioOf(body);
@@ -416,6 +498,10 @@ async function handleTurn(body: TurnRequest, ip: string) {
     const mode: Mode | null = body.mode === undefined ? "personal" : isMode(body.mode) ? body.mode : null;
     if (!mode) {
       return NextResponse.json({ error: "Invalid mode" }, { status: 400 });
+    }
+    // A pack's client speaks first: its session starts with the "open" request
+    if (mode === "client" && body.packId !== undefined) {
+      return NextResponse.json({ error: PACK_NOT_OPENED }, { status: 400 });
     }
     const difficultyId = getServerDifficultyById(body.difficulty)?.id ?? "medium";
     const fresh = newSessionClaims(
@@ -460,14 +546,17 @@ async function handleTurn(body: TurnRequest, ip: string) {
     if (!sessionToken) return sessionsUnavailable();
   }
 
-  // Build conversation history with input wrapping
-  const wrappedMessages = body.messages.map((m) => ({
-    role: m.role as "user" | "assistant",
-    content:
-      m.role === "user"
-        ? `<user_message>${m.content}</user_message>`
-        : m.content,
-  }));
+  // Build conversation history with input wrapping (an opened conversation after the cue)
+  const wrappedMessages = [
+    ...(opened ? [{ role: "user" as const, content: OPENING_CUE }] : []),
+    ...body.messages.map((m) => ({
+      role: m.role as "user" | "assistant",
+      content:
+        m.role === "user"
+          ? `<user_message>${m.content}</user_message>`
+          : m.content,
+    })),
+  ];
 
   // Call negotiator and momentum in parallel
   const requestOptions = {
@@ -551,8 +640,10 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     );
   }
 
-  // Validate the whole transcript: exactly 6 exchanges, alternating, every message checked
-  const transcriptError = validateConversation(body.messages, TOTAL_TURNS * 2);
+  // Validate the whole transcript: exactly 6 exchanges (after a pack's opening), alternating,
+  // every message checked
+  const opened = startsWithOpening(body.messages);
+  const transcriptError = validateConversation(body.messages, TOTAL_TURNS * 2 + (opened ? 1 : 0), opened);
   if (transcriptError) return transcriptError;
 
   // Every reply must carry its MAC; mode, strategy or pack, difficulty and curveball come from the token

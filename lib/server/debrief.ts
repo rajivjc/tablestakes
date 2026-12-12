@@ -16,14 +16,21 @@ export interface DebriefTranscriptMessage {
 /**
  * Render the transcript as "User (Turn n): ..." / "Opponent (Turn n): ..." blocks. In Client
  * conversations the other side's lines read "Client (Turn n): ...", so the grader's own wording
- * follows the transcript's. After it, <user_lines> repeats only the user's messages, one per turn,
+ * follows the transcript's. A client pack's conversation starts with the client's opening line,
+ * before the user's first turn: it reads "Client (Opening): ...", and turns are still numbered
+ * by the user's messages. After it, <user_lines> repeats only the user's messages, one per turn,
  * as the one place the grader copies quotes from: the first live rubric v2 runs found it quoting
  * the other side's line of the same turn as the user's.
  */
 export function formatDebriefTranscript(messages: DebriefTranscriptMessage[], mode: Mode = "personal"): string {
   const other = mode === "client" ? "Client" : "Opponent";
+  let turn = 0;
   const dialogue = messages
-    .map((m, i) => `${m.role === "user" ? "User" : other} (Turn ${Math.floor(i / 2) + 1}): ${m.content}`)
+    .map((m) => {
+      if (m.role === "user") turn++;
+      const when = turn === 0 ? "Opening" : `Turn ${turn}`;
+      return `${m.role === "user" ? "User" : other} (${when}): ${m.content}`;
+    })
     .join("\n\n");
   const userLines = userMessagesOf(messages)
     .map((text, i) => `Turn ${i + 1}: ${text}`)

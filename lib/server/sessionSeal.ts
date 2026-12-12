@@ -2,12 +2,14 @@
  * Server-only: sealed negotiation sessions. The server, not the browser, owns what is scored.
  *
  * Turn 1 picks the strategy (when the player chose Random, or wrote a custom client scenario),
- * or binds the client pack, and on Hard the curveball and its turn, then hands the browser an
- * opaque session token: the session's claims encrypted
+ * or, for a client pack, the "open" request binds the pack, and on Hard the curveball and its
+ * turn, then hands the browser an opaque session token: the session's claims encrypted
  * with AES-256-GCM, so the browser can neither read the hidden strategy or curveball nor
  * change them (any edit fails the GCM tag). Every opponent reply is returned with a reply
  * MAC, an HMAC over the session id, the turn number, that turn's user message and the reply.
- * Every later request sends the token and one MAC per completed turn; a forged, swapped or
+ * A pack session is opened by the client: its fixed opening line is MAC'd as turn 0 (with an
+ * empty user message), and the token records that the session was opened. Every later request
+ * sends the token and one MAC per completed turn (and the opening); a forged, swapped or
  * edited turn, a MAC from another session, a changed scenario or a token older than 24 hours
  * is rejected before any model call.
  *
@@ -38,7 +40,7 @@ import { getPackById } from "@/lib/packs";
 export const SESSION_KEY_LABEL = "tablestakes-session-v1";
 /** Shortest SESSION_SIGNING_KEY accepted. A shorter one is a misconfiguration: fail closed. */
 export const MIN_SIGNING_KEY_LENGTH = 32;
-/** A session token is accepted for this long after turn 1. */
+/** A session token is accepted for this long after it is issued (turn 1, or a pack's opening). */
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 /** Clock skew tolerated on a token's issue time (multiple instances). */
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -71,6 +73,12 @@ export interface SessionClaims {
   strategyId?: string;
   /** Client conversations: the pack whose client brief plays the other side. */
   packId?: string;
+  /**
+   * True on every pack session: the client spoke first, with the pack's opening line, MAC'd as
+   * turn 0. Absent on every other session. A pack token without it (issued before openings)
+   * no longer opens.
+   */
+  opened?: true;
   /**
    * True when the server picked who the other side is (Random strategy, a custom client
    * scenario, or a pack's hidden profile): it is revealed only in the debrief.
@@ -153,7 +161,8 @@ export function packScenarioRef(packId: string): string {
  * Claims for a new session; null when the start is not valid for its mode.
  *
  * - Personal: `strategyChoice` is "random" (the server picks, hidden) or a strategy id (visible).
- * - Client, with a pack: the pack's hidden client plays the other side (revealed in the debrief).
+ * - Client, with a pack: the pack's hidden client plays the other side (revealed in the debrief),
+ *   and the session is opened (the client's opening line is turn 0).
  * - Client, custom scenario: the server picks a strategy, hidden, revealed as a client profile.
  *
  * Hard picks a curveball and its turn here, in every mode. `scenario` is the scenario text for
@@ -197,7 +206,7 @@ export function newSessionClaims(
     sid: randomBytes(16).toString("base64url"),
     mode: start.mode,
     ...(strategyId ? { strategyId } : {}),
-    ...(packId ? { packId } : {}),
+    ...(packId ? { packId, opened: true as const } : {}),
     hidden,
     difficulty,
     scenarioRef: packId ? packScenarioRef(packId) : scenarioRef(scenario),
@@ -236,8 +245,11 @@ function isClaims(v: unknown): v is SessionClaims {
   if (v.packId !== undefined) {
     // A pack session: client mode, the pack's client, no strategy
     if (v.mode !== "client" || typeof v.packId !== "string" || !getPackById(v.packId)) return false;
-    if (v.strategyId !== undefined || v.hidden !== true) return false;
+    if (v.strategyId !== undefined || v.hidden !== true || v.opened !== true) return false;
   } else if (typeof v.strategyId !== "string" || !STRATEGIES.some((s) => s.id === v.strategyId)) {
+    return false;
+  } else if (v.opened !== undefined) {
+    // Only a pack's client opens the conversation
     return false;
   }
   if (typeof v.hidden !== "boolean") return false;
@@ -292,10 +304,17 @@ export function replyMac(sid: string, turn: number, userMessage: string, reply: 
   return macBytes(keys, sid, turn, userMessage, reply).toString("base64url");
 }
 
+/** The MAC of a pack's opening line: turn 0, with no user message. Null when no key is configured. */
+export function openingMac(sid: string, openingLine: string): string | null {
+  return replyMac(sid, 0, "", openingLine);
+}
+
 /**
- * True when `macs` holds exactly one valid MAC per completed turn of `messages` (user and
- * assistant alternating from the user), in order, for this session. The caller has already
- * checked the shape of `messages`.
+ * True when `macs` holds exactly one valid MAC per completed turn of `messages`, in order, for
+ * this session. An opened session's transcript starts with the client's opening (MAC'd as turn
+ * 0, the first entry of `macs`), then user and assistant alternate; any other session's starts
+ * with the user. The caller has already checked the shape of `messages`, and for an opened
+ * session that its first message is the pack's opening line.
  */
 export function verifyReplyMacs(
   claims: SessionClaims,
@@ -304,15 +323,22 @@ export function verifyReplyMacs(
 ): boolean {
   const keys = sealKeys();
   if (!keys) return false;
-  const completed = Math.floor(messages.length / 2);
-  if (!Array.isArray(macs) || macs.length !== completed) return false;
-  let ok = true;
+  const opening = claims.opened === true ? 1 : 0;
+  if (messages.length < opening) return false;
+  const completed = Math.floor((messages.length - opening) / 2);
+  if (!Array.isArray(macs) || macs.length !== completed + opening) return false;
+  const expected: Buffer[] = [];
+  if (opening) expected.push(macBytes(keys, claims.sid, 0, "", messages[0].content));
   for (let i = 0; i < completed; i++) {
+    const u = opening + i * 2;
+    expected.push(macBytes(keys, claims.sid, i + 1, messages[u].content, messages[u + 1].content));
+  }
+  let ok = true;
+  for (let i = 0; i < expected.length; i++) {
     const mac: unknown = macs[i];
     if (typeof mac !== "string" || !MAC_PATTERN.test(mac)) return false;
-    const expected = macBytes(keys, claims.sid, i + 1, messages[i * 2].content, messages[i * 2 + 1].content);
     // Check every turn (no early exit on a mismatch), in constant time per comparison
-    ok = timingSafeEqual(expected, Buffer.from(mac, "base64url")) && ok;
+    ok = timingSafeEqual(expected[i], Buffer.from(mac, "base64url")) && ok;
   }
   return ok;
 }

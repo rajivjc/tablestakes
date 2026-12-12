@@ -45,7 +45,9 @@ describe("client packs (visible half)", () => {
     const b = packBriefing(p);
     expect(b).toContain(p.situation);
     expect(b).toContain(p.goal);
-    expect(b).toMatch(/You speak first\.$/);
+    // The client opens a pack conversation, so the brief says who speaks first
+    expect(b).toMatch(/Morgan speaks first\.$/);
+    for (const pack of CLIENT_PACKS) expect(packBriefing(pack)).toMatch(new RegExp(`${pack.clientName.split(" ")[0]} speaks first\\.$`));
     expect(packCounterpartLabel(p)).toBe(`${p.clientName} · ${p.clientRole.split(",")[0]}`);
   });
 

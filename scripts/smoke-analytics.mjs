@@ -59,6 +59,12 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
   let turn = 0, limited = false;
   await page.route('**/api/negotiate', async (route) => {
     const b = JSON.parse(route.request().postData() || '{}');
+    // A client pack opens with the client's line (no model call on the real route): a sealed
+    // session and the opening's MAC
+    if (b.type === 'open') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: 'Your fee is more than double the other quote.',
+        replyMac: 'stubmac0'.padEnd(43, 'A'), sessionToken: 's1.'.padEnd(64, 'S') }) });
+    }
     if (b.type === 'turn') {
       if (rateLimitTurn && b.turnNumber === rateLimitTurn && !limited) {
         limited = true;

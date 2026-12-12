@@ -24,8 +24,10 @@ import { type DrillType } from "@/lib/drillScenarios";
 import { buildCardUrl } from "@/lib/shareCard";
 import { CURVEBALLS, type Curveball } from "@/lib/curveballs";
 import { IN_PROGRESS_VERSION, clearInProgress, loadInProgress, saveInProgress, type InProgressGame } from "@/lib/inProgress";
+import { requestOpening, splitOpening, wireMacs, wireMessages, type Opening } from "@/lib/opening";
 import MomentumMeter from "@/components/MomentumMeter";
-import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
+import { TypingIndicator } from "@/components/ChatBubble";
+import ChatTranscript from "@/components/ChatTranscript";
 import ScoreDial, { prefersReducedMotion } from "@/components/ScoreDial";
 import { CompetencyStrip, NextTime, Rewrites, ClientFlags, OverallScore } from "@/components/Scorecard";
 import TurnTimeline, { turnRowId, type TurnDetail } from "@/components/TurnTimeline";
@@ -315,6 +317,14 @@ export default function Home() {
   // sent back on every later request so the server can verify the transcript.
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [replyMacs, setReplyMacs] = useState<string[]>([]);
+  // A client pack's opening line and its MAC (the client speaks first), kept apart from the
+  // turns and put back in front of them on every request (wireMessages / wireMacs). Null in
+  // every other game. openFailed: the opening did not arrive (Retry asks again). openSeqRef:
+  // an opening that arrives after the game was left is dropped; openPendingRef: one is on its way.
+  const [opening, setOpening] = useState<Opening | null>(null);
+  const [openFailed, setOpenFailed] = useState(false);
+  const openSeqRef = useRef(0);
+  const openPendingRef = useRef(false);
 
   // Strategy guess (Random games): undefined = not answered yet, null = skipped, else the
   // guessed strategy id. The analysis waits for the answer (awaitingGuess holds the game).
@@ -432,10 +442,11 @@ export default function Home() {
     stanceReasonsRef.current = stanceReasons;
   }, [stanceReasons]);
 
-  // Mirror the game to sessionStorage after each completed turn (never mid-request)
+  // Mirror the game to sessionStorage after each completed turn, and after a pack's opening
+  // (never mid-request)
   useEffect(() => {
     if (screen !== "negotiation" || isLoading || isAnalyzing || !sessionToken) return;
-    if (turnNumber < 1 || messages.length !== turnNumber * 2) return;
+    if (turnNumber < (opening ? 0 : 1) || messages.length !== turnNumber * 2) return;
     if (momentumHistory.length !== turnNumber + 1 || replyMacs.length !== turnNumber) return;
     if (stanceReasons.length !== turnNumber) return;
     saveInProgress({
@@ -448,16 +459,17 @@ export default function Home() {
       strategyChoice: mode === "client" ? "random" : strategyChoice,
       difficulty,
       prepPlan,
-      messages,
+      opened: !!opening,
+      messages: wireMessages(opening, messages),
       momentumHistory,
       stanceReasons,
       turnNumber,
       sessionToken,
-      replyMacs,
+      replyMacs: wireMacs(opening, replyMacs),
       curveballId: curveball?.id ?? null,
       curveballTurn: curveball ? curveballTurn : null,
     });
-  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, stanceReasons, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn, mode, activePack]);
+  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, stanceReasons, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn, mode, activePack, opening]);
 
   // Bring the debrief failure card into view
   useEffect(() => {
@@ -531,6 +543,8 @@ export default function Home() {
 
     setSessionToken(null);
     setReplyMacs([]);
+    setOpening(null);
+    setOpenFailed(false);
     setScreen("negotiation");
     setMessages([]);
     setTurnNumber(0);
@@ -550,6 +564,34 @@ export default function Home() {
     // On Hard the server picks the curveball and its turn; the client learns it when it lands
     setCurveball(null);
     setCurveballTurn(null);
+    // A pack's client speaks first: the server opens the session with the pack's line
+    if (activePack) openConversation(activePack.id);
+  };
+
+  // Ask the server for a pack's opening (a new sealed session). A 429 shows the limit card; any
+  // other failure shows the error with Retry. The stance meter stays at 50 with no reason.
+  const openConversation = async (packId: string) => {
+    const seq = ++openSeqRef.current;
+    openPendingRef.current = true;
+    setIsLoading(true);
+    setError(null);
+    setOpenFailed(false);
+    const result = await requestOpening(packId, difficulty);
+    if (seq !== openSeqRef.current) return;
+    openPendingRef.current = false;
+    setIsLoading(false);
+    if (!result.ok) {
+      // The opening starts turn 1's exchange, so it is tracked as a turn failure
+      if (result.status) trackApiFailure("turn", result.status);
+      if (result.status === 429) setLimitMessage(result.error);
+      else {
+        setError(result.error);
+        setOpenFailed(true);
+      }
+      return;
+    }
+    setOpening(result.opening);
+    setSessionToken(result.sessionToken);
   };
 
   // Save session to localStorage
@@ -617,6 +659,7 @@ export default function Home() {
         timestamp: new Date().toISOString(),
         mode,
         ...(mode === "client" && debriefData.packId ? { packId: debriefData.packId } : {}),
+        ...(mode === "client" && debriefData.packId && opening ? { opening: opening.content } : {}),
         scenario: {
           title: scenarioTitle,
           description: scenarioDesc,
@@ -649,7 +692,7 @@ export default function Home() {
       setSessionCount((prev) => prev + 1);
       setShowToast(true);
     },
-    [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan, mode]
+    [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan, mode, opening]
   );
 
   // Send turn. `retryText` resends a move that failed (its bubble was removed on failure,
@@ -660,8 +703,11 @@ export default function Home() {
     if (turnNumber >= TOTAL_TURNS) return;
 
     const currentTurn = turnNumber + 1;
-    // Turn 1 opens a sealed session; every later turn must carry it
-    if (currentTurn > 1 && !sessionToken) return;
+    // Turn 1 starts a sealed session, unless the client opened it (a pack: the opening must have
+    // arrived); every later turn must carry it
+    const startsSession = currentTurn === 1 && !opening;
+    if (activePack && !opening) return;
+    if (!startsSession && !sessionToken) return;
     const newMessages: Message[] = [
       ...messages,
       { role: "user", content: text },
@@ -682,7 +728,7 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          currentTurn === 1
+          startsSession
             ? {
                 type: "turn",
                 mode,
@@ -692,7 +738,14 @@ export default function Home() {
                 turnNumber: 1,
                 messages: newMessages,
               }
-            : { type: "turn", ...scenarioField, turnNumber: currentTurn, messages: newMessages, sessionToken, replyMacs }
+            : {
+                type: "turn",
+                ...scenarioField,
+                turnNumber: currentTurn,
+                messages: wireMessages(opening, newMessages),
+                sessionToken,
+                replyMacs: wireMacs(opening, replyMacs),
+              }
         ),
       });
 
@@ -712,7 +765,7 @@ export default function Home() {
       }
 
       const data = await res.json();
-      const token: unknown = currentTurn === 1 ? data.sessionToken : sessionToken;
+      const token: unknown = startsSession ? data.sessionToken : sessionToken;
       if (typeof data.message !== "string" || typeof data.replyMac !== "string" || typeof token !== "string") {
         throw new Error("Something went wrong. Try again.");
       }
@@ -724,7 +777,7 @@ export default function Home() {
         ...newMessages,
         { role: "assistant", content: data.message },
       ];
-      const updatedMacs = [...(currentTurn === 1 ? [] : replyMacs), data.replyMac];
+      const updatedMacs = [...(startsSession ? [] : replyMacs), data.replyMac];
       setSessionToken(token);
       setReplyMacs(updatedMacs);
       setMessages(updatedMessages);
@@ -784,9 +837,9 @@ export default function Home() {
           type: "debrief",
           ...scenarioField,
           isCustomScenario,
-          messages: finalMessages,
+          messages: wireMessages(opening, finalMessages),
           sessionToken: token,
-          replyMacs: macs,
+          replyMacs: wireMacs(opening, macs),
           ...(asksGuess ? { guess: guessRef.current ?? null } : {}),
           ...(prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim()) ? { prepPlan } : {}),
         }),
@@ -907,6 +960,9 @@ export default function Home() {
   const resumeGame = () => {
     const g = resumable;
     if (!g) return;
+    // An opened game's snapshot holds the conversation as sent: the opening first
+    const split = splitOpening(g.opened, g.messages, g.replyMacs);
+    if (!split) return;
     const preset = g.packId
       ? CLIENT_PRESETS.find((p) => p.id === g.packId)
       : g.isCustom
@@ -920,10 +976,13 @@ export default function Home() {
     setIsCustomScenario(g.isCustom);
     setStrategyChoice(g.strategyChoice);
     setSessionToken(g.sessionToken);
-    setReplyMacs(g.replyMacs);
+    setOpening(split.opening);
+    setOpenFailed(false);
+    openSeqRef.current++;
+    setReplyMacs(split.macs);
     setDifficulty(g.difficulty);
     setPrepPlan(g.prepPlan);
-    setMessages(g.messages);
+    setMessages(split.messages);
     setMomentumHistory(g.momentumHistory);
     momentumHistoryRef.current = g.momentumHistory;
     setMomentum(g.momentumHistory[g.momentumHistory.length - 1]);
@@ -1067,6 +1126,14 @@ export default function Home() {
     setDebrief(null);
     setSessionToken(null);
     setReplyMacs([]);
+    setOpening(null);
+    setOpenFailed(false);
+    // An opening still on its way is dropped when it arrives
+    openSeqRef.current++;
+    if (openPendingRef.current) {
+      openPendingRef.current = false;
+      setIsLoading(false);
+    }
     // Setup choices (scenario, strategy, difficulty, Plan first) are kept: only game state resets
     setActiveDrillType(null);
     setPrepPlan(null);
@@ -1688,7 +1755,7 @@ export default function Home() {
 
             {/* Chat area */}
             <div className="flex-1 overflow-y-auto px-4 py-4">
-              {messages.length === 0 && !isLoading && (
+              {messages.length === 0 && !opening && !isLoading && !activePack && (
                 <div className="text-center py-12 space-y-2">
                   <p className="text-sm text-muted">You speak first.</p>
                   <p className="text-[11px] font-mono text-muted">
@@ -1700,7 +1767,7 @@ export default function Home() {
                 </div>
               )}
 
-              {messages.length > 0 && (
+              {(messages.length > 0 || opening) && (
                 <p
                   data-testid="ai-disclosure-transcript"
                   className="text-[11px] font-mono text-muted text-center mb-4"
@@ -1742,38 +1809,14 @@ export default function Home() {
                 </div>
               </details>
 
-              {messages.map((msg, i) => (
-                <div key={i}>
-                  <ChatBubble
-                    role={msg.role}
-                    content={msg.content}
-                    turnLabel={
-                      msg.role === "user"
-                        ? `You · Turn ${Math.floor(i / 2) + 1}`
-                        : isClient
-                          ? "Client"
-                          : "Opponent"
-                    }
-                    counterpartRole={counterpartRole}
-                  />
-                  {msg.role === "assistant" && curveball && curveballTurn === Math.floor(i / 2) + 1 && (
-                    <div
-                      role="note"
-                      data-testid="curveball-row"
-                      className="my-4 flex items-center gap-3"
-                    >
-                      <span aria-hidden="true" className="flex-1 h-px bg-red-400/40" />
-                      <div className="text-center">
-                        <p className="text-[10px] font-mono text-red-400 tracking-widest uppercase">
-                          New information
-                        </p>
-                        <p className="text-xs text-gray-200">{curveball.label}</p>
-                      </div>
-                      <span aria-hidden="true" className="flex-1 h-px bg-red-400/40" />
-                    </div>
-                  )}
-                </div>
-              ))}
+              <ChatTranscript
+                opening={opening?.content ?? null}
+                messages={messages}
+                isClient={isClient}
+                counterpartRole={counterpartRole}
+                curveball={curveball}
+                curveballTurn={curveballTurn}
+              />
 
               {isLoading && <TypingIndicator label={isClient ? "Thinking it over." : "Considering your offer."} />}
 
@@ -1844,9 +1887,9 @@ export default function Home() {
                 {error && (
                   <div className="flex items-center gap-3 mb-2">
                     <p role="alert" className="flex-1 text-xs text-red-400">{error}</p>
-                    {failedTurnText && (
+                    {(failedTurnText || openFailed) && (
                       <button
-                        onClick={() => sendTurn(failedTurnText)}
+                        onClick={() => (failedTurnText ? sendTurn(failedTurnText) : activePack && openConversation(activePack.id))}
                         disabled={isLoading}
                         className="shrink-0 min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-mono uppercase tracking-wide text-gray-200 border border-subtle hover:border-muted transition-colors disabled:opacity-50"
                       >
@@ -1862,7 +1905,7 @@ export default function Home() {
                     onChange={(e) => setUserInput(e.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder={
-                      turnNumber === 0
+                      turnNumber === 0 && !activePack
                         ? isClient
                           ? "Open the conversation..."
                           : "Make your opening move..."

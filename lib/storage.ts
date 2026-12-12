@@ -58,6 +58,12 @@ export interface SessionResult {
   mode?: Mode;
   /** Client conversations: the pack played. Absent for custom scenarios and Personal sessions. */
   packId?: string;
+  /**
+   * A pack's conversation: the client's opening line, said before the user's first turn. Kept
+   * only with `packId`. Absent on every other session and on pack sessions saved before the
+   * client opened the conversation. An optional field: older sessions read unchanged.
+   */
+  opening?: string;
   scenario: {
     title: string;
     description: string;
@@ -335,6 +341,8 @@ export type ImportResult =
   | { ok: false; error: string };
 
 const DIFFICULTY_VALUES: readonly Difficulty[] = ["easy", "medium", "hard"];
+/** A pack's opening line is one short sentence; anything longer is not one. */
+const MAX_OPENING_LENGTH = 500;
 
 type Obj = Record<string, unknown>;
 
@@ -447,7 +455,13 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   if (isMode(raw.mode)) {
     result.mode = raw.mode;
     // A pack id is kept only on a client session and only when it names a known pack
-    if (raw.mode === "client" && getPackById(raw.packId)) result.packId = raw.packId as string;
+    if (raw.mode === "client" && getPackById(raw.packId)) {
+      result.packId = raw.packId as string;
+      // The client's opening line, only on a pack session: one line of text
+      if (typeof raw.opening === "string" && raw.opening.trim() && raw.opening.length <= MAX_OPENING_LENGTH) {
+        result.opening = raw.opening;
+      }
+    }
   }
   if (isObj(raw.prepPlan)) {
     result.prepPlan = {

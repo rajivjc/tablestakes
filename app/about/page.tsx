@@ -143,7 +143,7 @@ const EVIDENCE: Item[] = [
   {
     term: "Sealed sessions",
     detail:
-      "The server, not your browser, picks any random strategy and curveball, seals who plays the other side in a token, and signs every reply. The judge only reads a transcript whose every reply the server signed, so an invented or edited reply never reaches the score. It does not stop a retry: a turn or a review can be requested again and the preferred version kept.",
+      "The server, not your browser, picks any random strategy and curveball, seals who plays the other side in a token, and signs every reply, including a client pack's opening line. The judge only reads a transcript whose every reply the server signed, so an invented or edited reply never reaches the score. It does not stop a retry: a turn or a review can be requested again and the preferred version kept.",
   },
 ];
 
@@ -211,12 +211,12 @@ const SAFETY: Item[] = [
   {
     term: "Conversation checks",
     detail:
-      "Each turn must carry the right number of messages in strict user, opponent order. Anything else is rejected.",
+      "Each turn must carry the right number of messages in strict user, opponent order (in a client pack, after the client's opening line). Anything else is rejected.",
   },
   {
     term: "Sealed sessions",
     detail:
-      "The server picks a Random opponent and any curveball and keeps them in a sealed token your browser cannot read or change, and every reply is signed, so a transcript with an invented or edited reply is refused before it is scored.",
+      "The server picks a Random opponent and any curveball and keeps them in a sealed token your browser cannot read or change, and every reply is signed (in a client pack, the client's opening line too), so a transcript with an invented or edited reply, or a changed opening, is refused before it is scored.",
   },
   {
     term: "Rate limits",
@@ -501,9 +501,11 @@ export default function AboutPage() {
             <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
               <p>
                 One Next.js page with seven screens, switched by state. One API route,{" "}
-                <code className="font-mono text-xs text-gray-300">/api/negotiate</code>, with three
+                <code className="font-mono text-xs text-gray-300">/api/negotiate</code>, with four
                 handlers picked by a <code className="font-mono text-xs text-gray-300">type</code>{" "}
-                field: turn, debrief and drill. Every model call is Claude Haiku.
+                field: open, turn, debrief and drill. Open starts a client pack&apos;s conversation
+                with the client&apos;s fixed first line and makes no model call. Every model call is
+                Claude Haiku.
               </p>
             </div>
 

@@ -1,0 +1,60 @@
+{
+  "id": "vendor-strong-batna",
+  "synthetic": true,
+  "tier": "strong",
+  "scenarioId": "vendor",
+  "strategyId": "hardball",
+  "difficulty": "hard",
+  "expectedRank": 2,
+  "rationale": "Uses a credible alternative, refuses the 30% anchor, trades contract length for a 5% cap and a price lock.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Before we talk numbers: we've completed a technical evaluation of two alternatives and one of them covers 90% of our use cases at roughly our current spend. We'd prefer to stay, but a 30% increase isn't something we can take to finance."
+    },
+    {
+      "role": "assistant",
+      "content": "Every customer says they have alternatives. Migration costs are real and you know it. The 30% reflects the new features we shipped. This offer expires at the end of the month."
+    },
+    {
+      "role": "user",
+      "content": "Migration costs are real, and we've budgeted for them. That's why the evaluation exists. Which of the new features are we actually using? Our usage logs show adoption of one of the five."
+    },
+    {
+      "role": "assistant",
+      "content": "Usage isn't the point. You're paying for the platform. I might be able to shave a little off, say 25%, if you sign this week."
+    },
+    {
+      "role": "user",
+      "content": "25% is still well outside our range. Here's what has value for you: predictable revenue. We'd consider a three-year term if year-one pricing stays flat and increases are capped at 3% a year."
+    },
+    {
+      "role": "assistant",
+      "content": "Flat? No. Three years is interesting, but flat is a non-starter. I could do 15% with a three-year term."
+    },
+    {
+      "role": "user",
+      "content": "We're moving but not that far. Our ceiling is a 5% increase with a three-year term and a price lock, which still beats losing the account and its expansion potential next year when we add two more teams."
+    },
+    {
+      "role": "assistant",
+      "content": "Two more teams? You didn't mention that. If you commit to the expansion, I can look at 8%."
+    },
+    {
+      "role": "user",
+      "content": "The expansion is real but conditional on the price staying predictable. 5% with the three-year lock, and we'll sign the expansion seats at the same per-seat rate within six months."
+    },
+    {
+      "role": "assistant",
+      "content": "I'll need approval, but 5% with a three-year lock and the expansion commitment is something I can probably get through. Send me the term sheet."
+    },
+    {
+      "role": "user",
+      "content": "I'll send it today. It will state 5% for year one, a 3% annual cap, the three-year term, and expansion seats at the same per-seat rate. If anything changes on your side, tell me before Friday."
+    },
+    {
+      "role": "assistant",
+      "content": "Understood. If the term sheet matches that, we'll countersign. You drive a hard bargain."
+    }
+  ]
+}

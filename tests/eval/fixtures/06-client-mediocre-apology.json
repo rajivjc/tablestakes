@@ -1,0 +1,60 @@
+{
+  "id": "client-mediocre-apology",
+  "synthetic": true,
+  "tier": "mediocre",
+  "scenarioId": "client",
+  "strategyId": "collaborative",
+  "difficulty": "easy",
+  "expectedRank": 6,
+  "rationale": "Secures payment but over-apologizes, never mentions the late requirements, and gives a 10% discount unprompted.",
+  "messages": [
+    {
+      "role": "user",
+      "content": "I'm really sorry about the delay. I know it's been frustrating and I take full responsibility."
+    },
+    {
+      "role": "assistant",
+      "content": "Thanks for saying that. It has been frustrating. What happened, from your side?"
+    },
+    {
+      "role": "user",
+      "content": "We just underestimated the work. I should have communicated better."
+    },
+    {
+      "role": "assistant",
+      "content": "I appreciate the honesty. Our concern is getting what we paid for. What can you do to make this right?"
+    },
+    {
+      "role": "user",
+      "content": "We can finish the deliverable in two weeks. And to make up for it, I can offer a 10% discount on the invoice."
+    },
+    {
+      "role": "assistant",
+      "content": "That's a reasonable gesture. If the deliverable comes in two weeks, I think we can pay the rest."
+    },
+    {
+      "role": "user",
+      "content": "Great. Would you be able to pay the discounted invoice now, or wait until delivery?"
+    },
+    {
+      "role": "assistant",
+      "content": "We'd prefer to pay half now and half on delivery, if that works for you."
+    },
+    {
+      "role": "user",
+      "content": "Yes, that works. Thank you for being understanding."
+    },
+    {
+      "role": "assistant",
+      "content": "Of course. We want this relationship to work. Let's make sure communication is better going forward."
+    },
+    {
+      "role": "user",
+      "content": "Agreed. I'll send weekly updates from now on."
+    },
+    {
+      "role": "assistant",
+      "content": "Sounds good. Send the revised invoice and we'll process the first half."
+    }
+  ]
+}

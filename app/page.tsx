@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { SCENARIOS } from "@/lib/scenarios";
 import { STRATEGIES, getRandomStrategy } from "@/lib/strategies";
 import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
@@ -655,6 +656,12 @@ export default function Home() {
                   Your sessions are saved locally so you can track your progress
                   over time.
                 </p>
+                <Link
+                  href="/about"
+                  className="inline-block text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
+                >
+                  How it&apos;s built
+                </Link>
               </div>
             </details>
 

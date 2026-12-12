@@ -42,8 +42,11 @@ This file is the current-state record for the project. **Every session should en
 - Strategy, difficulty, drill scenario, and curveball text all resolved **server-side** by id; the client never supplies prompt content.
 - Conversation-history length and role-alternation validated on every turn.
 
+### Phase 4 — polish (in progress)
+- **`/about` page** (`app/about/page.tsx`): static server component with its own metadata. Explains what the app is, the architecture (one route, 2 parallel Haiku calls per turn, 1 debrief call, 13 per game, 1 per drill), the prompt design choices (strategy as behaviour, difficulty as an independent modifier, curveballs, independent momentum evaluator, JSON with safe fallbacks, word limits, plan adherence, server-side lookup by id), the safety layers and the privacy model. No system prompts or injection patterns are reproduced. Linked from the setup screen's "How this works" section.
+
 ### Not built yet
-Phase 3 and Phase 4 (below). No database, no auth, no cookies, no tests.
+Phase 3 and the rest of Phase 4 (below). No database, no auth, no cookies, no tests.
 
 ---
 
@@ -59,7 +62,7 @@ Phase 3 and Phase 4 (below). No database, no auth, no cookies, no tests.
 - PWA with offline support.
 - Accessibility audit.
 - Lighthouse 90+.
-- `/about` page explaining the architecture and prompt design.
+- ~~`/about` page explaining the architecture and prompt design.~~ Done (session 7): `app/about/page.tsx`, linked from the setup screen.
 
 ---
 

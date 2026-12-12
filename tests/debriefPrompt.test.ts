@@ -125,12 +125,12 @@ describe("debrief wording by mode", () => {
     // results are published. Any further change to the Personal prompt moves away from the
     // measured wording again: re-run the eval first. Re-pinned once more in row 55 after the first
     // live v2 run: the output skeleton lists all six competencies (the grader had returned only
-    // one on a transcript) and the evidence rules ask it to check a quote is in the User line.
+    // one on a transcript) and the evidence rules send it to <user_lines> for every quote.
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false))).toBe(
-      "3fbb690ca320c3a5b7617d93c000384f91980534a565211e06ce492801a1ca64"
+      "5b5cdd335b4c28b3853de0f9283d1d59fcb4d359a2802aecd9be808d4d06005c"
     );
     expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", true, plan, "Budget Cut", "personal"))).toBe(
-      "3e89ef87d2fed81df3c61ef3222095c6f7ffa4966619986450236052e9c8df1a"
+      "be471093985b195a68366b6343879d62f8cc9f1994b6504ecac0130e3fcb116c"
     );
     expect(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, "personal")).toBe(
       buildDebriefPrompt("Scn", "Hardball", "Pushes.", false)
@@ -185,6 +185,11 @@ describe("debrief wording by mode", () => {
   it("the transcript and the request wrapper follow the mode", () => {
     expect(formatDebriefTranscript(MESSAGES)).toMatch(/^User \(Turn 1\): .+\n\nOpponent \(Turn 1\): /);
     expect(formatDebriefTranscript(MESSAGES, "personal")).toBe(formatDebriefTranscript(MESSAGES));
+    // The user's lines repeated, alone, as the place quotes are copied from; never the other side's.
+    const lines = formatDebriefTranscript(MESSAGES).split("<user_lines>\n")[1];
+    expect(lines.endsWith("</user_lines>")).toBe(true);
+    expect(lines.split("\n").filter((l) => l.startsWith("Turn "))).toHaveLength(MESSAGES.filter((m) => m.role === "user").length);
+    for (const m of MESSAGES.filter((x) => x.role === "assistant")) expect(lines).not.toContain(m.content);
     const clientText = formatDebriefTranscript(MESSAGES, "client");
     expect(clientText).toMatch(/^User \(Turn 1\): .+\n\nClient \(Turn 1\): /);
     expect(clientText).not.toContain("Opponent");

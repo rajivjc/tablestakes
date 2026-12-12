@@ -753,7 +753,8 @@ describe("debrief", () => {
     expect(args.messages[0].role).toBe("user");
     expect(args.messages[0].content).toMatch(/^<negotiation_transcript>\n/);
     expect(args.messages[0].content).toContain("User (Turn 1): Ask 1\n\nOpponent (Turn 1): Reply 1");
-    expect(args.messages[0].content).toContain("Opponent (Turn 6): Reply 6\n</negotiation_transcript>");
+    expect(args.messages[0].content).toContain("Opponent (Turn 6): Reply 6\n\n<user_lines>\nTurn 1: Ask 1\n");
+    expect(args.messages[0].content).toContain("Turn 6: Ask 6\n</user_lines>\n</negotiation_transcript>");
     expect(args.system).not.toContain("<user_prep_plan>");
   });
 

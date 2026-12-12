@@ -120,7 +120,6 @@ export default function ScoreDial({ score, compact = false, countUp = false, onC
           textAnchor="middle"
           className="font-display"
           fill={scoreColor}
-          data-final-score={score}
           fontSize="28"
           fontWeight="400"
         >

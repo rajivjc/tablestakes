@@ -27,6 +27,8 @@ import { track } from "@/lib/analytics";
 interface HistoryScreenProps {
   onBack: () => void;
   onNewSession: () => void;
+  /** Opens the drill picker; enables the "Try a one-move drill" call to action on an empty Drills tab. */
+  onOpenDrills?: () => void;
 }
 
 type HistoryTab = "negotiations" | "drills";
@@ -37,7 +39,7 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenProps) {
+export default function HistoryScreen({ onBack, onNewSession, onOpenDrills }: HistoryScreenProps) {
   const [sessions, setSessions] = useState<SessionResult[]>([]);
   // Read for the skill radar only; DrillHistory keeps its own list
   const [drills, setDrills] = useState<DrillResult[]>([]);
@@ -258,7 +260,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
                 ) : (
                   <button
                     onClick={() => setShowClearConfirm(true)}
-                    className="w-full min-h-[44px] py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-danger/30 hover:text-red-400 transition-colors"
+                    className="block mx-auto min-h-[44px] px-3 text-xs font-mono text-muted hover:text-red-400 transition-colors tracking-wide uppercase"
                   >
                     Clear History
                   </button>
@@ -269,7 +271,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
         </>
       )}
 
-      {activeTab === "drills" && <DrillHistory key={drillsVersion} onCleared={() => setDrills([])} />}
+      {activeTab === "drills" && <DrillHistory key={drillsVersion} onCleared={() => setDrills([])} onStartDrill={onOpenDrills} />}
 
       {/* Export / Import (both histories) */}
       <div className="space-y-1">

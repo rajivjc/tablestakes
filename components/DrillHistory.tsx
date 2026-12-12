@@ -7,9 +7,11 @@ import { DRILL_TYPES, type DrillType } from "@/lib/drillScenarios";
 interface DrillHistoryProps {
   /** Called after the drill history is cleared, so the parent can refresh what it derives from it. */
   onCleared?: () => void;
+  /** Opens the drill picker. When absent, the empty-state call to action is hidden. */
+  onStartDrill?: () => void;
 }
 
-export default function DrillHistory({ onCleared }: DrillHistoryProps = {}) {
+export default function DrillHistory({ onCleared, onStartDrill }: DrillHistoryProps = {}) {
   const [results, setResults] = useState<DrillResult[]>([]);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
@@ -74,6 +76,15 @@ export default function DrillHistory({ onCleared }: DrillHistoryProps = {}) {
         <p className="text-sm text-muted">
           Complete a quick drill to start tracking your skills.
         </p>
+        {onStartDrill && (
+          <button
+            type="button"
+            onClick={onStartDrill}
+            className="btn-primary min-h-[44px] px-6 py-3 rounded-lg text-sm tracking-wide mt-4"
+          >
+            Try a one-move drill
+          </button>
+        )}
       </div>
     );
   }

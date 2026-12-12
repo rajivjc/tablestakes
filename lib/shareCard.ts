@@ -104,7 +104,8 @@ export interface CardSource {
   score?: unknown;
   strategy?: { id?: unknown } | null;
   difficulty?: unknown;
-  scenario?: { title?: unknown; isCustom?: unknown } | null;
+  /** description is never read; listed so a stored scenario object can be passed as is */
+  scenario?: { title?: unknown; isCustom?: unknown; description?: unknown } | null;
   momentum?: unknown;
   curveballLabel?: unknown;
   strategyGuess?: { correct?: unknown } | null;

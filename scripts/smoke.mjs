@@ -47,7 +47,7 @@ const debriefPayload = {
   tacticsUsed: ['Anchoring high', 'Naming the BATNA', 'Silence after a demand'],
   missedOpportunities: ['Never tested the budget freeze claim', 'Did not trade timing for base'],
   languageFlags: [
-    { type: 'assertive', label: 'Clear ask', detail: '"I need 170 to say yes" is clear and specific.', turnNumber: 1 },
+    { type: 'assertive', label: 'Clear ask', detail: '"I need 170 to say yes" is clear and specific.', turnNumber: 2 },
     { type: 'hedging', label: 'Hedging', detail: '"maybe we could possibly consider" softens your ask.', turnNumber: 5 },
   ],
 };
@@ -73,7 +73,7 @@ page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 
 let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500;
 // Stubbed failures: queues of HTTP statuses consumed per request (debrief, or turn N). Empty = 200.
-let debriefStatuses = [], turnStatuses = {}, expectStubFailures = false;
+let debriefStatuses = [], turnStatuses = {}, expectStubFailures = false, sentByTurn = {};
 const LIMIT_TEXT = 'Daily session limit reached. Try again tomorrow.';
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
@@ -84,6 +84,7 @@ await page.route('**/api/negotiate', async route => {
     if (forced === 429) return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: LIMIT_TEXT }) });
     if (forced) return route.fulfill({ status: forced, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     const i = Math.min(turnIdx++, turnReplies.length - 1);
+    sentByTurn[b.turnNumber] = { user: b.messages[b.messages.length - 1].content, them: turnReplies[i] };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: turnReplies[i], momentum: 40 + b.turnNumber * 6 }) });
   }
   if (b.type === 'debrief') {
@@ -435,6 +436,7 @@ await page.getByRole('button', { name: /New Session/i }).click(); await page.wai
 
 // ── Medium negotiation, skip prep ──
 rec('── 3. Medium negotiation (skip prep) → debrief → download ──');
+turnIdx = 0; sentByTurn = {};
 await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(250);
 await openStyles();
 await page.getByRole('button', { name: 'Hardball' }).click(); await page.waitForTimeout(250);
@@ -456,8 +458,9 @@ debriefDelay = 3000;
   const a = Number(w.at300), b = Number(w.at1400);
   assert(Number(w.first) >= 0 && Number(w.first) < 74 && a > 0 && a < 74 && b === 74, `R2. dial counts up: first frame ${w.first}, ~300ms reads ${w.at300} (0 < n < 74), 1.4s reads ${w.at1400} (74)`);
   assert(!w.question, 'G5. a named-strategy game (Hardball) shows no guess question');
-  assert(w.strategyOpacityAtFirst !== '1' && w.strategyAt >= 1200 && w.takeawayAt > w.strategyAt,
-    `R3. strategy line reaches opacity 1 after the count (${w.strategyAt}ms), takeaway after it (${w.takeawayAt}ms)`);
+  // DEBRIEF-1 order: the takeaway (now above the reveal) fades in first, then the strategy line
+  assert(w.strategyOpacityAtFirst !== '1' && w.takeawayAt >= 1200 && w.strategyAt > w.takeawayAt,
+    `R3. after the count the takeaway reaches opacity 1 (${w.takeawayAt}ms), then the strategy line (${w.strategyAt}ms)`);
 }
 debriefDelay = 1500;
 {
@@ -474,6 +477,47 @@ rec('  key takeaway visible: ' + await page.getByText(/held your anchor/).isVisi
 rec('  annotations: ' + await page.getByText(/anchored clearly/).count());
 rec('  language flags: ' + await page.getByText(/softens your ask/i).count());
 await check('debrief (no prep)'); await shot('03-debrief');
+// ── DEBRIEF-1 ──
+{
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  const kt = await page.evaluate(() => { const b = document.querySelector('[data-testid="key-takeaway"]').getBoundingClientRect(); return { top: Math.round(b.top + window.scrollY), opacity: getComputedStyle(document.querySelector('[data-testid="key-takeaway"]')).opacity }; });
+  assert(kt.top < 812 && kt.opacity === '1', `D1. after the reveal the key takeaway starts ${kt.top}px from the page top (< 812)`);
+  const order = await page.evaluate(() => ['debrief-dial', 'key-takeaway', 'strategy-reveal', 'worked-missed', 'turn-row-1', 'plan-detail']
+    .map(id => { const el = document.querySelector(`[data-testid="${id}"]`); return el ? Math.round(el.getBoundingClientRect().top) : null; }));
+  const present = order.filter(v => v !== null);
+  assert(order[4] !== null && present.every((v, i) => i === 0 || v > present[i - 1]), `D0. order: dial, takeaway, strategy reveal, worked/missed, turn by turn ${JSON.stringify(order)}`);
+  assert(await page.getByTestId('plan-chip').count() === 0, 'D5. no Plan chip in a game without prep');
+  // Turn 4: You / Them / delta. Stub momentum is 40 + 6n after turn n, baseline 50, so turn 4 is +6, turn 1 is −4.
+  const row4 = page.getByTestId('turn-row-4').getByRole('button');
+  await row4.click(); await page.waitForTimeout(200);
+  const d4 = (await page.getByTestId('turn-detail-4').textContent()) || '';
+  const delta4 = await page.getByTestId('turn-delta-4').textContent();
+  const exp4 = (40 + 6 * 4) - (40 + 6 * 3);
+  await page.getByTestId('turn-row-1').getByRole('button').click(); await page.waitForTimeout(150);
+  const delta1 = await page.getByTestId('turn-delta-1').textContent();
+  assert(await row4.getAttribute('aria-expanded') === 'true' && d4.includes('You:' + sentByTurn[4].user) && d4.includes('Them:' + sentByTurn[4].them) && sentByTurn[4].them !== sentByTurn[3].them && delta4 === '+' + exp4 && delta1 === '\u22124',
+    `D2. turn 4 shows its own You/Them text and delta ${delta4} (expected +${exp4}); turn 1 delta ${delta1} (expected \u22124)`);
+  await check('debrief turn rows expanded'); await shot('03b-debrief-turns');
+  // Language flag "Turn 2" → row 2 expanded and in view
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.getByRole('button', { name: 'Show turn 2' }).click(); await page.waitForTimeout(900);
+  const r2 = await page.evaluate(() => { const el = document.querySelector('[data-testid="turn-row-2"]'); const b = el.getBoundingClientRect();
+    return { expanded: el.querySelector('button').getAttribute('aria-expanded'), detail: !!document.querySelector('[data-testid="turn-detail-2"]'), top: Math.round(b.top), bottom: Math.round(b.bottom), vh: innerHeight }; });
+  assert(r2.expanded === 'true' && r2.detail && r2.top >= 0 && r2.bottom <= r2.vh, `D3. "Turn 2" flag tag expands row 2 and brings it into view ${JSON.stringify(r2)}`);
+  // "Session saved" is inline under the share row and never over the takeaway
+  const saved = await page.evaluate(() => { const s = document.querySelector('[data-testid="session-saved"]'); const k = document.querySelector('[data-testid="key-takeaway"]');
+    if (!s) return { found: false }; const a = s.getBoundingClientRect(), b = k.getBoundingClientRect();
+    return { found: true, fixed: getComputedStyle(s).position === 'fixed' || !!s.closest('.fixed'), intersects: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom }; });
+  assert(saved.found && !saved.fixed && !saved.intersects, `D4. "Session saved" is an inline line that does not intersect the takeaway ${JSON.stringify(saved)}`);
+  // 1280px: What worked and Missed side by side
+  await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(300);
+  const cols = await page.evaluate(() => { const w = document.querySelector('[data-testid="worked"]').getBoundingClientRect(), m = document.querySelector('[data-testid="missed"]').getBoundingClientRect();
+    return { wTop: Math.round(w.top), mTop: Math.round(m.top), wRight: Math.round(w.right), mLeft: Math.round(m.left) }; });
+  await page.screenshot({ path: `${OUT}/03c-debrief-1280.png`, fullPage: true });
+  await page.setViewportSize({ width: 375, height: 812 }); await page.waitForTimeout(300);
+  const stacked = await page.evaluate(() => { const w = document.querySelector('[data-testid="worked"]').getBoundingClientRect(), m = document.querySelector('[data-testid="missed"]').getBoundingClientRect(); return m.top >= w.bottom; });
+  assert(cols.wTop === cols.mTop && cols.wRight <= cols.mLeft && stacked, `D7. Worked and Missed: two columns at 1280px, stacked at 375px ${JSON.stringify({ ...cols, stacked })}`);
+}
 const dl = page.getByRole('button', { name: /^(Download|Saving\.\.\.)$/ });
 rec('  download button: ' + await dl.isVisible());
 const dlP = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
@@ -508,18 +552,20 @@ await play6('04-prep', { wait: 0 });
   // R6. A download taken mid-reveal must capture the final state: same PNG as one taken afterwards.
   await page.waitForSelector('[data-testid="debrief-dial"] svg text', { timeout: 6000 });
   const midText = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
-  // Compare only the staged region (dial → key takeaway), in capture pixels (scale 2). Below it,
+  // Compare only the staged region (dial → takeaway → strategy reveal), in capture pixels (scale 2). Below it,
   // late-loading webfont weights can shift glyph anti-aliasing between captures without any state change.
   const cutoff = await page.evaluate(() => {
     const ref = document.querySelector('[data-testid="debrief-dial"]').parentElement.getBoundingClientRect();
     const kt = document.querySelector('[data-testid="key-takeaway"]').getBoundingClientRect();
-    return Math.ceil((kt.bottom - ref.top) * 2);
+    const sr = document.querySelector('[data-testid="strategy-reveal"]').getBoundingClientRect();
+    return Math.ceil((Math.max(kt.bottom, sr.bottom) - ref.top) * 2);
   });
   const grab = async () => {
     const p = page.waitForEvent('download', { timeout: 20000 });
     await page.getByRole('button', { name: 'Download', exact: true }).click();
     const d = await p; const f = `${OUT}/capture-${Date.now()}.png`; await d.saveAs(f); return fs.readFileSync(f);
   };
+  await page.evaluate(() => document.fonts.ready);
   const mid = await grab();
   await page.waitForTimeout(3000);
   const fin = await grab();
@@ -540,6 +586,10 @@ await play6('04-prep', { wait: 0 });
     `R6. download mid-reveal (dial read ${midText}) matches the final capture ${JSON.stringify(diff)}`);
 }
 rec('  plan adherence visible: ' + await page.getByText(/drifted past your walk-away/).isVisible().catch(() => false));
+{
+  const chip = (await page.getByTestId('plan-chip').textContent().catch(() => '')) || '';
+  assert(chip.trim() === 'Plan 68', `D5. Plan chip beside the dial in a prep-mode game ("${chip.trim()}")`);
+}
 {
   const arrow = await page.getByText('↗', { exact: true }).count();
   const literal = await page.evaluate(() => document.documentElement.outerHTML.includes('&nearr;') || document.body.textContent.includes('&nearr;'));

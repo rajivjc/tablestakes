@@ -1,36 +1,121 @@
 "use client";
 
-interface TurnTimelineProps {
-  annotations: string[];
+export interface TurnDetail {
+  /** What the player said that turn. */
+  user: string;
+  /** The opponent's reply. */
+  them: string;
+  /** Momentum change over the turn (m[N] − m[N−1]), or null if unknown. */
+  delta: number | null;
+  /** True when the curveball landed on this turn. */
+  curveball?: boolean;
 }
 
-export default function TurnTimeline({ annotations }: TurnTimelineProps) {
+interface TurnTimelineProps {
+  annotations: string[];
+  /** Per-turn detail, index 0 = turn 1. Rows without detail are not expandable. */
+  details?: TurnDetail[];
+  /** Turn numbers (1-based) currently expanded. */
+  expanded?: number[];
+  onToggle?: (turn: number) => void;
+}
+
+/** "+6", "−4" (U+2212), "±0": the sign is always written out, never colour alone. */
+export function formatDelta(delta: number): string {
+  if (delta > 0) return `+${delta}`;
+  if (delta < 0) return `−${Math.abs(delta)}`;
+  return "±0";
+}
+
+export function turnRowId(turn: number): string {
+  return `turn-row-${turn}`;
+}
+
+export default function TurnTimeline({ annotations, details = [], expanded = [], onToggle }: TurnTimelineProps) {
   return (
     <div className="relative pl-6">
       {/* Vertical connector line */}
       <div className="absolute left-[7px] top-2 bottom-2 w-px timeline-line" />
 
-      <div className="space-y-4">
+      <div className="space-y-2">
         {annotations.map((annotation, i) => {
+          const turn = i + 1;
           // Extract turn number prefix if present
           const text = annotation.replace(/^Turn\s*\d+:\s*/i, "");
+          const detail = details[i];
+          const isOpen = expanded.includes(turn);
+          const panelId = `turn-detail-${turn}`;
+
+          const marker = (
+            <div
+              className="absolute -left-6 top-[14px] w-[15px] h-[15px] rounded-full border-2 flex items-center justify-center text-[8px] font-mono font-bold"
+              style={{
+                borderColor: "#d4a843",
+                backgroundColor: "#111114",
+                color: "#d4a843",
+              }}
+            >
+              {turn}
+            </div>
+          );
 
           return (
-            <div key={i} className="relative flex items-start gap-3">
-              {/* Dot marker */}
-              <div
-                className="absolute -left-6 top-[6px] w-[15px] h-[15px] rounded-full border-2 flex items-center justify-center text-[8px] font-mono font-bold"
-                style={{
-                  borderColor: "#d4a843",
-                  backgroundColor: "#111114",
-                  color: "#d4a843",
-                }}
-              >
-                {i + 1}
-              </div>
+            <div key={i} id={turnRowId(turn)} data-testid={`turn-row-${turn}`} className="relative scroll-mt-24">
+              {marker}
+              {detail ? (
+                <button
+                  type="button"
+                  onClick={() => onToggle?.(turn)}
+                  aria-expanded={isOpen}
+                  aria-controls={panelId}
+                  className="w-full min-h-[44px] py-2 flex items-start gap-3 text-left rounded-lg hover:bg-surface-raised/60 transition-colors"
+                >
+                  <span className="flex-1 text-sm text-gray-300 leading-relaxed">
+                    {detail.curveball && (
+                      <span className="mr-2 align-middle text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-400/15 text-red-400 tracking-wider uppercase">
+                        Curveball
+                      </span>
+                    )}
+                    {text}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`shrink-0 pt-1 text-xs text-muted transition-transform ${isOpen ? "rotate-90" : ""}`}
+                  >
+                    ▸
+                  </span>
+                </button>
+              ) : (
+                <p className="py-2 text-sm text-gray-300 leading-relaxed">{text}</p>
+              )}
 
-              {/* Annotation text */}
-              <p className="text-sm text-gray-300 leading-relaxed">{text}</p>
+              {detail && isOpen && (
+                <div
+                  id={panelId}
+                  data-testid={`turn-detail-${turn}`}
+                  className="mt-1 mb-2 bg-surface-raised border border-subtle rounded-lg p-3 space-y-2"
+                >
+                  <p className="text-sm text-gray-200 leading-relaxed">
+                    <span className="font-mono text-[11px] text-muted mr-1.5">You:</span>
+                    {detail.user}
+                  </p>
+                  <p className="text-sm text-gray-300 leading-relaxed">
+                    <span className="font-mono text-[11px] text-muted mr-1.5">Them:</span>
+                    {detail.them}
+                  </p>
+                  {detail.delta !== null && (
+                    <p className="text-[11px] font-mono text-muted">
+                      Momentum{" "}
+                      <span
+                        data-testid={`turn-delta-${turn}`}
+                        className={detail.delta > 0 ? "text-emerald-400" : detail.delta < 0 ? "text-red-400" : "text-gray-300"}
+                      >
+                        {formatDelta(detail.delta)}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

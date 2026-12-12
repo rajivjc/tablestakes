@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import PrivacyPage from "@/app/privacy/page";
+import { CONTACT_EMAIL, LEGAL_UPDATED, MIN_AGE } from "@/lib/legal";
+import { IN_PROGRESS_KEY } from "@/lib/inProgress";
+
+const html = renderToStaticMarkup(<PrivacyPage />);
+const text = html
+  .replace(/<[^>]+>/g, " ")
+  .replace(/&#x27;|&apos;/g, "'")
+  .replace(/\s+/g, " ")
+  .trim();
+
+describe("Privacy page (server render)", () => {
+  it("shows the date and the operator facts", () => {
+    expect(text).toContain(`Last updated: ${LEGAL_UPDATED}`);
+    expect(LEGAL_UPDATED).toBe("12 December 2026");
+    expect(html).toContain(`href="mailto:${CONTACT_EMAIL}"`);
+    expect(CONTACT_EMAIL).toBe("hello@kitarun.com");
+    expect(MIN_AGE).toBe(18);
+    expect(text).toContain("aged 18 and over");
+    expect(text).toContain("Singapore");
+    expect(text).toMatch(/PDPA/);
+  });
+
+  it("names every browser storage key the app uses", () => {
+    for (const key of ["tablestakes_sessions", "tablestakes-drills", "tablestakes-prefs", IN_PROGRESS_KEY]) {
+      expect(text).toContain(key);
+    }
+    expect(text).toMatch(/No accounts\. No cookies\. No database of your games\./);
+    expect(text).toMatch(/export/);
+  });
+
+  it("says what you type goes to Anthropic unredacted, and links its policy", () => {
+    expect(text).toMatch(/sent to our server and then to Anthropic's API/);
+    expect(text).toMatch(/does not remove names, numbers or contact details/);
+    expect(text).toContain("Do not enter real names or confidential figures.");
+    expect(text).toContain("Anthropic processes it under its own terms and privacy policy");
+    expect(html).toContain('href="https://www.anthropic.com/legal/privacy"');
+  });
+
+  it("covers hosting logs, rate-limit counters, share images and analytics", () => {
+    expect(text).toMatch(/Vercel, which keeps standard request logs: IP address, user agent and time/);
+    expect(html).toContain('href="https://vercel.com/legal/privacy-policy"');
+    expect(text).toMatch(/one-way hash of your IP address/);
+    expect(text).toMatch(/Supabase in Singapore/);
+    expect(text).toMatch(/deleted after at most 2 days/);
+    expect(text).toMatch(/ids and numbers only/);
+    expect(text).toContain("Nothing you typed is in the link or the image.");
+    expect(text).toContain(
+      "We do not use analytics today. If that changes, this page will say so before it happens.",
+    );
+  });
+
+  it("links to terms and uses no emoji", () => {
+    expect(html).toContain('href="/terms"');
+    expect(text).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+  });
+});

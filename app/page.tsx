@@ -1363,6 +1363,20 @@ export default function Home() {
               <span className="text-sm text-gray-300">Short on time? One-move drills</span>
               <span className="text-muted" aria-hidden="true">&rarr;</span>
             </button>
+
+            {/* Legal footer */}
+            <nav
+              aria-label="Legal"
+              className="-mt-4 flex items-center justify-center gap-2 font-mono text-[11px] text-muted"
+            >
+              <Link href="/privacy" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
+                Privacy
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/terms" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
+                Terms
+              </Link>
+            </nav>
           </div>
         )}
 

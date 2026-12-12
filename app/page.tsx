@@ -14,7 +14,8 @@ import {
   type Annotation,
 } from "@/lib/storage";
 import { type DrillType } from "@/lib/drillScenarios";
-import { getRandomCurveball, getCurveballTurn, type Curveball } from "@/lib/curveballs";
+import { CURVEBALLS, getRandomCurveball, getCurveballTurn, type Curveball } from "@/lib/curveballs";
+import { clearInProgress, loadInProgress, saveInProgress, type InProgressGame } from "@/lib/inProgress";
 import MomentumMeter from "@/components/MomentumMeter";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import ScoreDial, { prefersReducedMotion } from "@/components/ScoreDial";
@@ -124,6 +125,21 @@ export default function Home() {
   const [revealStage, setRevealStage] = useState(0);
   const revealTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
+  // Failure and limit states
+  const [debriefFailed, setDebriefFailed] = useState(false);
+  const [limitMessage, setLimitMessage] = useState<string | null>(null);
+  const [failedTurnText, setFailedTurnText] = useState<string | null>(null);
+  const failureCardRef = useRef<HTMLDivElement>(null);
+
+  // Refresh-safe game
+  const [resumable, setResumable] = useState<InProgressGame | null>(null);
+  const [pendingDebrief, setPendingDebrief] = useState(false);
+
+  // Latest momentum history for the session save (read after async work), and a
+  // once-per-game guard so a session is saved exactly once, on debrief success.
+  const momentumHistoryRef = useRef<number[]>([50]);
+  const sessionSavedRef = useRef(false);
+
   // Drill state
   const [activeDrillType, setActiveDrillType] = useState<DrillType | null>(null);
 
@@ -153,6 +169,8 @@ export default function Home() {
     if (available) {
       setSessionCount(getSessions().length);
     }
+    // A game in progress from before a reload (sessionStorage, validated on read)
+    setResumable(loadInProgress());
     // Setup preference: plan first. Skipped silently if storage is unavailable.
     try {
       const raw = localStorage.getItem(PREFS_KEY);
@@ -186,6 +204,38 @@ export default function Home() {
       inputRef.current?.focus();
     }
   }, [isLoading, screen, turnNumber]);
+
+  useEffect(() => {
+    momentumHistoryRef.current = momentumHistory;
+  }, [momentumHistory]);
+
+  // Mirror the game to sessionStorage after each completed turn (never mid-request)
+  useEffect(() => {
+    if (screen !== "negotiation" || isLoading || isAnalyzing || !activeStrategy) return;
+    if (turnNumber < 1 || messages.length !== turnNumber * 2) return;
+    if (momentumHistory.length !== turnNumber + 1) return;
+    saveInProgress({
+      v: 1,
+      scenario,
+      isCustom: isCustomScenario,
+      strategyChoice,
+      strategyId: activeStrategy.id,
+      difficulty,
+      prepPlan,
+      messages,
+      momentumHistory,
+      turnNumber,
+      curveballId: curveball?.id ?? null,
+      curveballTurn: curveball ? curveballTurn : null,
+    });
+  }, [screen, isLoading, isAnalyzing, activeStrategy, turnNumber, messages, momentumHistory, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn]);
+
+  // Bring the debrief failure card into view
+  useEffect(() => {
+    if (debriefFailed && !isAnalyzing) {
+      failureCardRef.current?.scrollIntoView({ block: "center" });
+    }
+  }, [debriefFailed, isAnalyzing]);
 
   // Preset selection
   const selectPreset = (id: string) => {
@@ -251,6 +301,12 @@ export default function Home() {
     setMomentum(50);
     setMomentumHistory([50]);
     setError(null);
+    setDebriefFailed(false);
+    setLimitMessage(null);
+    setFailedTurnText(null);
+    sessionSavedRef.current = false;
+    clearInProgress();
+    setResumable(null);
 
     if (difficulty === "hard") {
       setCurveball(getRandomCurveball());
@@ -342,22 +398,25 @@ export default function Home() {
     [storageAvailable, activeStrategy, scenario, isCustomScenario, difficulty, prepPlan, curveball, curveballTurn]
   );
 
-  // Send turn
-  const sendTurn = useCallback(async () => {
-    if (!userInput.trim() || isLoading || !activeStrategy) return;
+  // Send turn. `retryText` resends a move that failed (its bubble was removed on failure,
+  // so the retry adds it back exactly once).
+  const sendTurn = async (retryText?: string) => {
+    const text = (retryText ?? userInput).trim();
+    if (!text || isLoading || !activeStrategy || limitMessage) return;
     if (turnNumber >= TOTAL_TURNS) return;
 
     const currentTurn = turnNumber + 1;
     const newMessages: Message[] = [
       ...messages,
-      { role: "user", content: userInput.trim() },
+      { role: "user", content: text },
     ];
 
     setMessages(newMessages);
-    setUserInput("");
+    if (retryText === undefined) setUserInput("");
     setTurnNumber(currentTurn);
     setIsLoading(true);
     setError(null);
+    setFailedTurnText(null);
     track("turn_sent", { n: currentTurn });
 
     try {
@@ -378,8 +437,17 @@ export default function Home() {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        // 429 is tracked as rate_limited, anything else as api_error
         trackApiFailure("turn", res.status);
-        throw new Error(data.error || "Request failed");
+        const message = typeof data.error === "string" && data.error ? data.error : "Request failed";
+        // Rate limited: the composer is replaced by the limit card for the rest of this game
+        if (res.status === 429) {
+          setTurnNumber(currentTurn - 1);
+          setMessages(messages);
+          setLimitMessage(message);
+          return;
+        }
+        throw new Error(message);
       }
 
       const data = await res.json();
@@ -398,18 +466,20 @@ export default function Home() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
+      setFailedTurnText(text);
       setTurnNumber(currentTurn - 1);
-      // Remove the user message we optimistically added
+      // Remove the user message we optimistically added; Retry sends it again
       setMessages(messages);
     } finally {
       setIsLoading(false);
     }
-  }, [userInput, isLoading, activeStrategy, turnNumber, messages, scenario, curveball, curveballTurn]);
+  };
 
   // Request debrief
   const requestDebrief = async (finalMessages: Message[]) => {
     if (!activeStrategy) return;
     setIsAnalyzing(true);
+    setDebriefFailed(false);
     const analyzingSince = Date.now();
     // Keep the overlay up for at least ANALYZING_MIN_MS so it never just flickers.
     const holdOverlay = () =>
@@ -443,21 +513,72 @@ export default function Home() {
       setDebrief(data);
       setScreen("debrief");
       track("debrief_viewed", { score_bucket: scoreBucket(data.overallScore), difficulty });
+      clearInProgress();
+      setResumable(null);
 
-      // Save session to localStorage
-      // Use current momentumHistory + capture at this point
-      setMomentumHistory((prev) => {
-        saveCurrentSession(data, finalMessages, prev);
-        return prev;
-      });
+      // Save session to localStorage, exactly once per game
+      if (!sessionSavedRef.current) {
+        sessionSavedRef.current = true;
+        saveCurrentSession(data, finalMessages, momentumHistoryRef.current);
+      }
     } catch {
       track("debrief_failed", {});
       await holdOverlay();
-      setError("Failed to analyze your negotiation. Refresh and try again.");
+      setDebriefFailed(true);
     } finally {
       setIsAnalyzing(false);
     }
   };
+
+  // Resume a game from before a reload
+  const resumeGame = () => {
+    const g = resumable;
+    if (!g) return;
+    const strategy = STRATEGIES.find((st) => st.id === g.strategyId);
+    if (!strategy) {
+      discardResume();
+      return;
+    }
+    const preset = SCENARIOS.find((sc) => sc.briefing === g.scenario);
+    setScenario(g.scenario);
+    setSelectedPreset(preset ? preset.id : null);
+    setIsCustomScenario(g.isCustom);
+    setStrategyChoice(g.strategyChoice);
+    setActiveStrategy(strategy);
+    setDifficulty(g.difficulty);
+    setPrepPlan(g.prepPlan);
+    setMessages(g.messages);
+    setMomentumHistory(g.momentumHistory);
+    momentumHistoryRef.current = g.momentumHistory;
+    setMomentum(g.momentumHistory[g.momentumHistory.length - 1]);
+    setTurnNumber(g.turnNumber);
+    setCurveball(g.curveballId ? CURVEBALLS.find((c) => c.id === g.curveballId) ?? null : null);
+    setCurveballTurn(g.curveballId ? g.curveballTurn : null);
+    setDebrief(null);
+    setError(null);
+    setDebriefFailed(false);
+    setLimitMessage(null);
+    setFailedTurnText(null);
+    setUserInput("");
+    sessionSavedRef.current = false;
+    setResumable(null);
+    setScreen("negotiation");
+    // All six moves were played but no debrief came back: go straight to analysing
+    if (g.turnNumber >= TOTAL_TURNS) setPendingDebrief(true);
+  };
+
+  const discardResume = () => {
+    clearInProgress();
+    setResumable(null);
+  };
+
+  // Runs after the resumed state has rendered, so requestDebrief sees it
+  useEffect(() => {
+    if (!pendingDebrief || !activeStrategy) return;
+    setPendingDebrief(false);
+    requestDebrief(messages);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per resume, with that render's state
+  }, [pendingDebrief, activeStrategy]);
 
   const clearRevealTimers = () => {
     revealTimers.current.forEach(clearTimeout);
@@ -582,6 +703,12 @@ export default function Home() {
     setCurveballTurn(null);
     setError(null);
     setUserInput("");
+    setDebriefFailed(false);
+    setLimitMessage(null);
+    setFailedTurnText(null);
+    sessionSavedRef.current = false;
+    clearInProgress();
+    setResumable(null);
   };
 
   // Header "New game" / logo: confirm first if a negotiation is under way
@@ -688,6 +815,32 @@ export default function Home() {
         {/* ── SCREEN 1: SETUP ── */}
         {screen === "setup" && (
           <div className="screen-enter px-4 py-6 space-y-8">
+            {/* Resume a game interrupted by a reload */}
+            {resumable && (
+              <div
+                data-testid="resume-banner"
+                className="bg-surface-raised border border-accent/30 rounded-lg p-4 space-y-3"
+              >
+                <p className="text-sm text-gray-200">
+                  Resume your game (Move {Math.min(resumable.turnNumber + 1, TOTAL_TURNS)} of {TOTAL_TURNS})
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={resumeGame}
+                    className="btn-primary flex-1 min-h-[44px] rounded-lg text-sm"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    onClick={discardResume}
+                    className="flex-1 min-h-[44px] rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Hero */}
             <div className="text-center space-y-2 pt-4">
               <p className="font-display text-2xl text-gray-100 italic">
@@ -1052,21 +1205,83 @@ export default function Home() {
 
               {isLoading && <TypingIndicator />}
 
-              {/* Debrief request failed after the last turn: the composer is gone, so show the error here */}
-              {!isAnalyzing && turnNumber >= TOTAL_TURNS && error && (
-                <p data-testid="debrief-error" className="text-xs text-red-400 text-center py-6">
-                  {error}
-                </p>
+              {/* Debrief request failed after the last turn */}
+              {!isAnalyzing && debriefFailed && (
+                <div
+                  ref={failureCardRef}
+                  data-testid="debrief-failure"
+                  className="mt-4 bg-surface-raised border border-danger/30 rounded-lg p-4 space-y-3"
+                >
+                  <p role="alert" className="text-sm text-gray-200">
+                    The analysis didn&apos;t come back.
+                  </p>
+                  <p className="text-xs text-muted">
+                    Your six moves are kept. Nothing has been saved to history yet.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => requestDebrief(messages)}
+                      disabled={isAnalyzing}
+                      className="btn-primary flex-1 min-h-[44px] rounded-lg text-sm"
+                    >
+                      Retry analysis
+                    </button>
+                    <button
+                      onClick={requestNewGame}
+                      className="flex-1 min-h-[44px] rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
+                    >
+                      Start over
+                    </button>
+                  </div>
+                </div>
               )}
 
               <div ref={chatEndRef} />
             </div>
 
+            {/* Rate limited: the limit card replaces the composer */}
+            {limitMessage && !isAnalyzing && (
+              <div
+                data-testid="limit-card"
+                className="border-t border-subtle/30 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-3"
+              >
+                <p role="alert" className="text-sm text-gray-200">{limitMessage}</p>
+                <p className="text-xs text-muted">Quick drills still work.</p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={startDrillPicker}
+                    className="btn-primary flex-1 min-h-[44px] rounded-lg text-sm"
+                  >
+                    Open drills
+                  </button>
+                  {storageAvailable && (
+                    <button
+                      onClick={() => setScreen("history")}
+                      className="flex-1 min-h-[44px] rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
+                    >
+                      See your history
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Input area */}
-            {turnNumber < TOTAL_TURNS && !isAnalyzing && (
+            {turnNumber < TOTAL_TURNS && !isAnalyzing && !limitMessage && (
               <div className="border-t border-subtle/30 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
                 {error && (
-                  <p className="text-xs text-red-400 mb-2">{error}</p>
+                  <div className="flex items-center gap-3 mb-2">
+                    <p role="alert" className="flex-1 text-xs text-red-400">{error}</p>
+                    {failedTurnText && (
+                      <button
+                        onClick={() => sendTurn(failedTurnText)}
+                        disabled={isLoading}
+                        className="shrink-0 min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-mono uppercase tracking-wide text-gray-200 border border-subtle hover:border-muted transition-colors disabled:opacity-50"
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
                 )}
                 <div className="flex gap-2 items-end">
                   <textarea
@@ -1084,7 +1299,7 @@ export default function Home() {
                     className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none disabled:opacity-50"
                   />
                   <button
-                    onClick={sendTurn}
+                    onClick={() => sendTurn()}
                     disabled={!userInput.trim() || isLoading}
                     className="btn-primary px-4 py-3 rounded-xl text-sm shrink-0"
                   >

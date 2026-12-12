@@ -14,7 +14,8 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
       <div className="flex items-center gap-3">
         <button
           onClick={onBack}
-          className="text-muted hover:text-gray-200 transition-colors text-sm"
+          aria-label="Back to setup"
+          className="-ml-3 min-h-[44px] min-w-[44px] flex items-center justify-center text-muted hover:text-gray-200 transition-colors text-sm shrink-0"
         >
           &larr;
         </button>

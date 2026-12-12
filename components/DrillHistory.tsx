@@ -100,7 +100,7 @@ export default function DrillHistory() {
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs text-gray-300 truncate">{ts.label}</span>
             </div>
-            <span className={`text-xs font-mono ${ts.avg !== null ? scoreColor(ts.avg) : "text-subtle"}`}>
+            <span className={`text-xs font-mono ${ts.avg !== null ? scoreColor(ts.avg) : "text-muted"}`}>
               {ts.avg !== null ? `${ts.avg}` : "—"}
             </span>
           </div>
@@ -136,7 +136,7 @@ export default function DrillHistory() {
               <p className="text-xs text-muted leading-relaxed line-clamp-1 flex-1 mr-2">
                 {result.verdict}
               </p>
-              <span className="text-[10px] font-mono text-subtle shrink-0">
+              <span className="text-[10px] font-mono text-muted shrink-0">
                 {relativeDate(result.timestamp)}
               </span>
             </div>
@@ -154,13 +154,13 @@ export default function DrillHistory() {
             <div className="flex gap-2">
               <button
                 onClick={handleClear}
-                className="flex-1 py-2 rounded-lg text-sm font-medium bg-danger/20 text-red-400 border border-danger/30 hover:bg-danger/30 transition-colors"
+                className="flex-1 min-h-[44px] py-2 rounded-lg text-sm font-medium bg-danger/20 text-red-400 border border-danger/30 hover:bg-danger/30 transition-colors"
               >
                 Delete All
               </button>
               <button
                 onClick={() => setShowClearConfirm(false)}
-                className="flex-1 py-2 rounded-lg text-sm font-medium border border-subtle text-muted hover:text-gray-200 transition-colors"
+                className="flex-1 min-h-[44px] py-2 rounded-lg text-sm font-medium border border-subtle text-muted hover:text-gray-200 transition-colors"
               >
                 Cancel
               </button>
@@ -169,7 +169,7 @@ export default function DrillHistory() {
         ) : (
           <button
             onClick={() => setShowClearConfirm(true)}
-            className="w-full py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-danger/30 hover:text-red-400 transition-colors"
+            className="w-full min-h-[44px] py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-danger/30 hover:text-red-400 transition-colors"
           >
             Clear Drill History
           </button>

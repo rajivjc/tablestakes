@@ -40,7 +40,8 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
         <div className="flex items-center gap-3">
           <button
             onClick={onBack}
-            className="text-muted hover:text-gray-200 transition-colors text-sm"
+            aria-label="Back to setup"
+            className="-ml-3 min-h-[44px] min-w-[44px] flex items-center justify-center text-muted hover:text-gray-200 transition-colors text-sm"
           >
             &larr;
           </button>
@@ -48,7 +49,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
         </div>
         <button
           onClick={onNewSession}
-          className="text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
+          className="-mr-2 min-h-[44px] min-w-[44px] px-2 text-xs font-mono text-muted hover:text-accent transition-colors tracking-wide uppercase"
         >
           New Session
         </button>
@@ -58,7 +59,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
       <div className="flex border-b border-subtle">
         <button
           onClick={() => setActiveTab("negotiations")}
-          className={`flex-1 pb-2.5 text-sm font-mono tracking-wide transition-colors ${
+          className={`flex-1 min-h-[44px] pt-2 pb-2.5 text-sm font-mono tracking-wide transition-colors ${
             activeTab === "negotiations"
               ? "text-accent border-b-2 border-accent"
               : "text-muted hover:text-gray-300"
@@ -68,7 +69,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
         </button>
         <button
           onClick={() => setActiveTab("drills")}
-          className={`flex-1 pb-2.5 text-sm font-mono tracking-wide transition-colors ${
+          className={`flex-1 min-h-[44px] pt-2 pb-2.5 text-sm font-mono tracking-wide transition-colors ${
             activeTab === "drills"
               ? "text-accent border-b-2 border-accent"
               : "text-muted hover:text-gray-300"
@@ -123,13 +124,13 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
                     <div className="flex gap-2">
                       <button
                         onClick={handleClear}
-                        className="flex-1 py-2 rounded-lg text-sm font-medium bg-danger/20 text-red-400 border border-danger/30 hover:bg-danger/30 transition-colors"
+                        className="flex-1 min-h-[44px] py-2 rounded-lg text-sm font-medium bg-danger/20 text-red-400 border border-danger/30 hover:bg-danger/30 transition-colors"
                       >
                         Delete All
                       </button>
                       <button
                         onClick={() => setShowClearConfirm(false)}
-                        className="flex-1 py-2 rounded-lg text-sm font-medium border border-subtle text-muted hover:text-gray-200 transition-colors"
+                        className="flex-1 min-h-[44px] py-2 rounded-lg text-sm font-medium border border-subtle text-muted hover:text-gray-200 transition-colors"
                       >
                         Cancel
                       </button>
@@ -138,7 +139,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
                 ) : (
                   <button
                     onClick={() => setShowClearConfirm(true)}
-                    className="w-full py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-danger/30 hover:text-red-400 transition-colors"
+                    className="w-full min-h-[44px] py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-danger/30 hover:text-red-400 transition-colors"
                   >
                     Clear History
                   </button>

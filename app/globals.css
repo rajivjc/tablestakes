@@ -10,7 +10,6 @@
 }
 
 html {
-  scroll-behavior: smooth;
   overflow-x: clip;
 }
 
@@ -69,9 +68,7 @@ body::before {
   }
 }
 
-.message-enter {
-  animation: messageIn 0.3s ease-out forwards;
-}
+/* .message-enter: animation applied in the prefers-reduced-motion block below */
 
 /* Score dial animation */
 @keyframes dialFill {
@@ -80,9 +77,7 @@ body::before {
   }
 }
 
-.dial-animate {
-  animation: dialFill 1.2s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-}
+/* .dial-animate: animation applied in the prefers-reduced-motion block below */
 
 /* Typing indicator */
 @keyframes blink {
@@ -94,9 +89,7 @@ body::before {
   }
 }
 
-.typing-dot {
-  animation: blink 1.4s infinite both;
-}
+/* .typing-dot: animation applied in the prefers-reduced-motion block below */
 
 .typing-dot:nth-child(2) {
   animation-delay: 0.2s;
@@ -118,9 +111,7 @@ body::before {
   }
 }
 
-.screen-enter {
-  animation: fadeUp 0.4s ease-out forwards;
-}
+/* .screen-enter: animation applied in the prefers-reduced-motion block below */
 
 /* Scrollbar styling */
 ::-webkit-scrollbar {
@@ -151,7 +142,12 @@ body::before {
 
 .btn-primary:hover {
   filter: brightness(1.1);
-  transform: translateY(-1px);
+}
+
+@media (hover: hover) {
+  .btn-primary:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
 }
 
 .btn-primary:active {
@@ -177,9 +173,7 @@ body::before {
   }
 }
 
-.toast-enter {
-  animation: toastIn 0.3s ease-out forwards;
-}
+/* .toast-enter: animation applied in the prefers-reduced-motion block below */
 
 /* Session card entrance */
 @keyframes cardFadeIn {
@@ -193,9 +187,7 @@ body::before {
   }
 }
 
-.session-card-enter {
-  animation: cardFadeIn 0.3s ease-out forwards;
-}
+/* .session-card-enter: animation applied in the prefers-reduced-motion block below */
 
 /* Loading shimmer */
 @keyframes shimmer {
@@ -210,5 +202,47 @@ body::before {
 .shimmer {
   background: linear-gradient(90deg, #18181c 25%, #2a2a32 50%, #18181c 75%);
   background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
+}
+
+/* Keyboard focus ring: 2px accent, offset against the surface */
+/* `html :is()` outranks Tailwind's focus:outline-none on the text fields */
+html :is(button, a, input, textarea, select, summary, [role="switch"]):focus-visible {
+  outline: 2px solid #d4a843;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #0a0a0c;
+}
+
+/* Motion only for users who have not asked for less of it */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  .message-enter {
+    animation: messageIn 0.3s ease-out forwards;
+  }
+
+  .dial-animate {
+    animation: dialFill 1.2s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+  }
+
+  .typing-dot {
+    animation: blink 1.4s infinite both;
+  }
+
+  .screen-enter {
+    animation: fadeUp 0.4s ease-out forwards;
+  }
+
+  .toast-enter {
+    animation: toastIn 0.3s ease-out forwards;
+  }
+
+  .session-card-enter {
+    animation: cardFadeIn 0.3s ease-out forwards;
+  }
+
+  .shimmer {
+    animation: shimmer 1.5s infinite;
+  }
 }

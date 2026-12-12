@@ -137,7 +137,8 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
       <div className="flex items-center gap-3">
         <button
           onClick={onBack}
-          className="text-muted hover:text-gray-200 transition-colors text-sm"
+          aria-label="Back to drills"
+          className="-ml-3 min-h-[44px] min-w-[44px] flex items-center justify-center text-muted hover:text-gray-200 transition-colors text-sm shrink-0"
         >
           &larr;
         </button>
@@ -185,7 +186,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
       {!submitted && (
         <div className="space-y-2">
           {error && (
-            <p className="text-xs text-danger">{error}</p>
+            <p className="text-xs text-red-400">{error}</p>
           )}
           <div className="flex gap-2 items-end">
             <textarea
@@ -195,7 +196,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
               onKeyDown={handleKeyDown}
               placeholder={PLACEHOLDER_TEXT[drillType]}
               rows={3}
-              className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-sm text-gray-200 placeholder:text-subtle focus:outline-none focus:border-accent/50 resize-none"
+              className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
             />
             <button
               onClick={handleSubmit}
@@ -252,7 +253,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
               </p>
               {debrief.whatToImprove.map((point, i) => (
                 <div key={i} className="flex items-start gap-2 text-sm text-gray-400">
-                  <span className="text-amber-400 mt-0.5 shrink-0">-</span>
+                  <span className="text-amber-400 mt-0.5 shrink-0">·</span>
                   <span>{point}</span>
                 </div>
               ))}
@@ -269,7 +270,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
             </button>
             <button
               onClick={onBackToDrills}
-              className="w-full py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
+              className="w-full min-h-[44px] py-2.5 rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
             >
               Back to Drills
             </button>

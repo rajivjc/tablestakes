@@ -4,98 +4,102 @@
 > **Every session must end by updating `docs/STATUS.md`.**
 
 ## What is this
-Multi-turn negotiation simulator + targeted drill trainer. User practices negotiations against an AI opponent playing a hidden (or chosen) strategy. 6 fixed turns, momentum tracking, full debrief with score and annotations. Quick Drills offer 1-turn focused exercises on specific skills (anchoring, countering, walking away, reframing).
+Multi-turn negotiation simulator + targeted drill trainer. The user negotiates against an AI opponent playing a hidden (or chosen) strategy: 6 fixed turns, momentum tracking, then a debrief with score, annotations and a "Delivery" read of their wording. Quick Drills are 1-turn exercises on one skill (anchoring, countering, walking away, reframing). History, insight and sharing all run client-side.
 
 ## Stack
 (versions as of the 2026-12-12 refresh — `docs/STATUS.md` §3 has the full before/after table)
-- Next.js 15.5.29, React 19.3.1, TypeScript 5.9.3
-- `@anthropic-ai/sdk` 0.137.0 — held on 0.x deliberately; see `docs/STATUS.md` §5 item 3
+- Next.js 15.5.29 (App Router), React 19.3.1, TypeScript 5.9.3
+- `@anthropic-ai/sdk` 0.137.0 — held on 0.x deliberately; see `docs/STATUS.md` §5 #3
 - Anthropic API (Claude Haiku) — 13 calls per full negotiation session, 1 call per drill
 - Tailwind CSS 3.4.19 (inline, no separate CSS files beyond globals.css)
-- ESLint 9.39.5 + eslint-config-next 15.5.29 (`.eslintrc.json`)
-- Vitest 5.1.2 — unit and API-contract tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
+- ESLint 9.39.5 + eslint-config-next 15.5.29 (`.eslintrc.json`; `next lint` is deprecated, §5 #1)
+- Vitest 5.1.2 — tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
+- Playwright smoke scripts in `scripts/` (global Playwright, not a project dependency)
 - Vercel deployment at tablestakes-sage.vercel.app
-- No database, no auth, no cookies
-- localStorage for session history (negotiations + drills, separate keys)
+- No database, no auth, no cookies. localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game)
 
 ## Architecture
-Single-page app with 7 state-driven screens (Setup → Prep (optional) → Negotiation → Debrief → History, plus Drill Picker → Drill Active). One API route at `/api/negotiate` handles all AI calls via `type` field: `"turn"`, `"debrief"`, `"drill"`. Difficulty tiers (Easy/Medium/Hard) modify opponent behavior independently of strategy. Pre-negotiation prep mode lets users define BATNA, walk-away point, and opening strategy before negotiating; the debrief grades plan adherence if prep was provided.
+`app/page.tsx` is a single-page app with state-driven screens: Setup → Prep (optional, "Plan first") → Negotiation → Debrief, plus History (Negotiations / Drills tabs) and Drill Picker → Drill. Static `/about` page.
 
-On Hard difficulty, a curveball (sudden new information) is injected on turn 3 or 4 to test adaptability.
+One AI route, `POST /api/negotiate`, dispatches on `type`:
+- `"turn"` — 2 parallel calls: negotiator (opponent in character) + momentum evaluator (0–100). On Hard a curveball (one of 6) is injected on turn 3 or 4.
+- `"debrief"` — 1 call after turn 6: score 0–100, 6 annotations, key takeaway, tactics, missed opportunities, language flags, plan adherence when prep was used.
+- `"drill"` — 1 call: score, verdict, what worked, what to improve.
 
-**Per negotiation turn (2 parallel calls):**
-1. Negotiator — plays the opponent in character
-2. Momentum — independent evaluator, returns score 0-100
+Strategies, difficulties, curveballs and drill scenarios are sent as ids and resolved server-side from `lib/server/*`; no prompt material reaches the client bundle. Difficulty modifies behaviour independently of strategy.
 
-**After turn 6 (1 call):**
-3. Debrief — scores 0-100, 6 turn annotations, key takeaway, tactics, missed opportunities, language flags
+Other routes: `GET /card` (1080×1350 share PNG from ids and numbers only, dynamic, own rate bucket); `/opengraph-image`, `/twitter-image`, `/icon`, `/apple-icon`, `/icons/{192,512,maskable-512}` (static `next/og` images); `/manifest.webmanifest`; `/sitemap.xml`. No service worker.
 
-**Per drill (1 call):**
-4. Drill grader — scores 0-100, verdict, what worked, what to improve. Scenario content looked up server-side by scenarioId.
+Client-side features (no model calls): history dashboard, pattern insights, drill recommendation, skill radar, session comparison, lexical tone scoring, export/import, analytics no-op layer.
 
 ## Key files
+- `app/page.tsx` — the SPA (all screens, game state, share button, return strip)
+- `app/api/negotiate/route.ts` — the AI route (turn, debrief, drill handlers, validation, rate limits)
+- `app/card/route.tsx` — `GET /card` share image; plain-text 400 on bad input, immutable cache
+- `app/layout.tsx` — fonts via `next/font/google` (CSS variables used by Tailwind `fontFamily`), metadata, viewport, `appleWebApp`, WebApplication JSON-LD
+- `app/manifest.ts`, `app/icons/*/route.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`, `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/sitemap.ts` — PWA manifest and images
+- `app/about/page.tsx` — architecture, prompt design, safety and privacy explained
 - `lib/prompts.ts` — all system prompts (negotiator, momentum, debrief, drill)
-- `lib/difficulty.ts` — 3 difficulty tiers (Easy/Medium/Hard) with prompt modifiers
-- `lib/strategies.ts` — 4 strategy definitions with behavioral prompt fragments
-- `lib/scenarios.ts` — 3 preset negotiation scenarios
-- `lib/drillScenarios.ts` — 16 drill scenarios (4 types × 4 each), types, random selection helper
-- `lib/curveballs.ts` — 6 curveball types for Hard difficulty, random selection helpers
-- `lib/analytics.ts` — vendor-free analytics: `track(event, props)` over a typed, enum-only event set, re-validated at runtime; no-op unless `?debug_analytics=1` (then `console.debug`); `send()` is the only vendor hook and does nothing. Never pass typed text, AI text, ids or timestamps
-- `lib/compare.ts` — `compareSessions(a, b)`: deltas, shared "both" items and a ≤14-word summary for the History comparison view
-- `lib/skills.ts` — `skillProfile(sessions, drills)` for the History skill radar (drill averages blended with debrief keyword evidence via `SKILL_KEYWORDS` from `lib/patterns.ts`), `weakestSkill`, `hasSkillEvidence`
-- `lib/tone.ts` — lexical tone and confidence scoring of the user's messages (`toneProfile`, `toneSummary`, `toneForSession`); deterministic, English only, no model call
-- `lib/storage.ts` — localStorage helpers for negotiation sessions + drill results (separate keys); every read and every import goes through `sanitizeSession`/`sanitizeDrill` (invalid entries dropped, nested fields repaired); history export/import
-- `lib/patterns.ts` — 8 pattern detection checks for negotiation history; `recommendDrill(sessions, drills)` rule-based next-drill pick with a ≤12-word reason (rules documented at the function)
-- `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
+- `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `debrief` (model id, `max_tokens`, message shaping, shared with the eval). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
+- `lib/strategies.ts`, `lib/difficulty.ts`, `lib/scenarios.ts`, `lib/curveballs.ts`, `lib/drillScenarios.ts` — client-safe ids, labels and display text (4 strategies, 3 tiers, 3 presets with stake and counterpart role, 6 curveballs, 16 drills)
 - `lib/security.ts` — injection detection, PII redaction, input validation
-- `lib/rateLimit.ts` — sessions: IP (15/day) + global (500/day); requests: IP (100/day) + global (3,500/day); counted only after validation. Separate bucket for `/card` share images: 60 renders/hour per IP
-- `lib/shareCard.ts` — strict `/card` query parsing (`parseCardParams`) and its inverse `buildCardUrl(session)`; ids, integers and flags only, never free text
-- `app/card/route.tsx` — `GET /card` share image (1080×1350 PNG, `ShareCard` from `lib/ogCard.tsx`), immutable cache, plain-text 400 on bad input
-- `lib/server/*` — server-only prompt data (strategy fragments, difficulty modifiers, curveball instructions, drill grading criteria); never import from client code. Each starts with `import "server-only"` (resolved by Next itself; a client import fails the build; Vitest and the eval hook map it to an empty module)
-- `lib/server/debrief.ts` — debrief model id, `max_tokens` and message shaping, shared by the route and the eval
+- `lib/rateLimit.ts` — sessions: IP 15/day + global 500/day; requests: IP 100/day + global 3,500/day, counted only after validation; separate `/card` bucket: 60 renders/hour per IP
+- `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
+- `lib/storage.ts` — localStorage history; every read and import goes through `sanitizeSession`/`sanitizeDrill`; export/import; `readAccuracy`
+- `lib/inProgress.ts` — refresh-safe game snapshot in sessionStorage, validated on read
+- `lib/momentum.ts` — momentum bands, labels, signed delta format, monograms
+- `lib/patterns.ts` — 8 pattern checks; `recommendDrill` (ordered rules, ≤12-word reason); `SKILL_KEYWORDS`
+- `lib/skills.ts` — `skillProfile` for the skill radar; `lib/compare.ts` — `compareSessions` for the comparison view
+- `lib/tone.ts` — lexical tone/confidence scoring of the user's messages (`toneProfile`, `toneSummary`, `toneForSession`); deterministic, English only
+- `lib/shareCard.ts` — strict `/card` params (`parseCardParams`) and `buildCardUrl(session)`; ids, integers and flags only
+- `lib/ogCard.tsx` — OG card, share card, dial, icon mark; fonts vendored in `lib/og-fonts/` (OFL)
+- `lib/analytics.ts` — `track(event, props)` over a typed, enum-only event set, re-validated at runtime; no-op unless `?debug_analytics=1`; never pass typed text, AI text, ids or timestamps
+- `components/` — PrepScreen, ChatBubble, MomentumMeter, TurnTimeline, ScoreDial, ToneCard, HistoryScreen, ScoreTrend, StatsRow, PatternInsights, SessionCard, SkillRadar, CompareView (+ ComparePicker), DrillPicker, DrillActive, DrillHistory
+- `tests/` — Vitest: one suite per `lib/` module, `api-negotiate.test.ts` (route contract), `card-route.test.ts`, `data.test.ts`, `manifest.test.ts`, server-render component tests in `*.test.tsx` (Oxc automatic JSX runtime set in `vitest.config.ts`)
 - `tests/eval/` — debrief grader reliability eval (`debrief.eval.ts`, synthetic fixtures, README); not run by `npm test`
-- `app/api/negotiate/route.ts` — single POST endpoint (turn, debrief, drill handlers)
-- `docs/STATUS.md` — current state, roadmap, dependency versions, open issues, session log
-- `app/page.tsx` — main SPA (all 7 screens)
-- `app/layout.tsx` — fonts via `next/font/google` (CSS variables `--font-instrument-serif`, `--font-dm-sans`, `--font-jetbrains-mono`, used by Tailwind `fontFamily`), metadata, WebApplication JSON-LD
-- `app/manifest.ts` — PWA manifest (`/manifest.webmanifest`); icons from `app/icons/{192,512,maskable-512}/route.tsx`. No service worker by design
-- `lib/ogCard.tsx` — shared OG/Twitter card and icon mark for `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`, `app/icons/*`; fonts vendored in `lib/og-fonts/` (OFL)
-- `components/PrepScreen.tsx` — pre-negotiation prep plan input (BATNA, walk-away, opening strategy)
-- `tests/` — Vitest suites: one per lib module (parseResponse, security, rateLimit, patterns, storage, analytics, skills, compare, tone, shareCard), `card-route.test.ts`, `toneCard.test.tsx` and `historyComponents.test.tsx` (server-rendered component test; `*.test.tsx` use the Oxc automatic JSX runtime set in `vitest.config.ts`), `data.test.ts` (scenarios, drills, curveballs, strategies, difficulty), `api-negotiate.test.ts` (route contract, SDK mocked)
-- `components/` — ToneCard (presentational, not yet placed), CompareView (+ ComparePicker), SkillRadar, MomentumMeter, ScoreDial, ChatBubble, TurnTimeline, HistoryScreen (tabbed: Negotiations/Drills), ScoreTrend, StatsRow, PatternInsights, SessionCard, DrillPicker, DrillActive, DrillHistory
+- `scripts/smoke*.mjs` — Playwright walks at 375px (and 1280 where layouts change), API stubbed
+- `docs/STATUS.md` — current state, roadmap, dependency versions, issues, session log
 
 ## Design DNA
-- Dark surface (#0a0a0c), amber/gold accent (#d4a843)
+- Dark surface (#0a0a0c), amber/gold accent (#d4a843); `muted` #8b8b98 for secondary text, `subtle` #3a3a44 for borders and decoration only
 - Instrument Serif (display), DM Sans (body), JetBrains Mono (labels), loaded via `next/font` (no Google requests from the browser)
-- Mobile-first, iOS PWA test environment
+- Mobile-first, iOS PWA test environment; 44px tap targets, visible focus ring, reduced motion respected
 - Noise texture overlay, animated transitions
 - Deadpan copy, no emojis, no sycophancy
 
-## Security (applied from commit 1)
-- Origin validation on API route
-- Regex injection detection on all user inputs
-- Input wrapping (XML tags in prompts)
-- Rate limiting (IP + global); separate per-IP cap on `/card` share-image renders
-- Request size limit (50KB)
-- PII redaction on AI outputs
-- Error sanitization (no stack traces)
-- CSP headers in next.config.ts
-- Drill scenarios, strategies, difficulties and curveballs resolved server-side by id (no client-supplied prompt content; prompt material not in the client bundle)
+## Security (applied from commit 1, hardened since)
+- Origin validation on the API route
+- Regex injection detection on all user inputs; input wrapped in XML tags in prompts
+- Hardened request validation: turn number, every message, transcript shape, prep plan types; 50KB limit on bytes read
+- Rate limiting (IP + global, counted only after validation); separate per-IP cap on `/card` renders
+- PII redaction on AI outputs; error sanitisation (generic JSON errors, no stack traces)
+- CSP and security headers in `next.config.ts` (self-hosted fonts, no third-party hosts)
+- Strategies, difficulties, curveballs and drill scenarios resolved server-side by id; prompt material only in `lib/server/*`, guarded by `server-only`
+- Stored history sanitised on every read and import; in-progress game validated on read
+- Share image renders ids, integers and flags only; no per-result pages
+- Analytics layer sends nothing; no cookies
 
 ## Commands
 ```bash
-npm run dev    # local development
+npm run dev    # local development (needs ANTHROPIC_API_KEY in .env.local for real AI calls)
 npm run build  # production build
-npm run lint   # linting (next lint — deprecated, removed in Next 16); covers app, components, lib, tests
-npm test       # vitest run — unit + API-contract tests, no network, no API key needed
+npm start      # serve the production build (next start)
+npm run lint   # next lint over app, components, lib, tests (deprecated in Next 16, see STATUS §5 #1)
+npm test       # vitest run — unit, route and component tests; no network, no API key
 npm audit      # dependency advisories; currently clean
-SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs  # 375px UI regression walk, API stubbed (needs dev server + global Playwright)
-EVAL_MOCK=1 npm run eval:debrief -- --yes  # debrief grader reliability eval, stub client; without EVAL_MOCK it calls the API (needs ANTHROPIC_API_KEY, prints cost estimate, requires --yes); results in git-ignored eval-results/
-SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-history-transfer.mjs  # history export/import acceptance at 375px, exits 1 on failure (same prerequisites)
-SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-analytics.mjs  # analytics events at 375px with ?debug_analytics=1, exits 1 on failure (same prerequisites)
-SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-radar.mjs  # skill radar at 375 and 1280 with seeded history, exits 1 on failure (same prerequisites)
-SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-compare.mjs  # session comparison at 375 and 1280 (enter, pick two, view, back), exits 1 on failure (same prerequisites)
-SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-return.mjs  # return-visit UI at 375 (picker recommendation and Best/Last, one-session trend, card takeaway, insight order, Clear History link), exits 1 on failure (same prerequisites)
+
+# Smoke scripts: start the app first (npx next dev -p 3100, or next start -p 3100). All take
+# SMOKE_BASE (default http://127.0.0.1:3100) and optional SMOKE_OUT (screenshot dir); exit 1 on failure.
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke.mjs                   # full 375px walk; SMOKE_REAL_BASE=<next start URL, no key> adds a real-route resume check
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-analytics.mjs         # analytics events with ?debug_analytics=1; SMOKE_REQUESTS_OUT=<file> writes the request list
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-history-transfer.mjs  # history export/import
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-radar.mjs             # skill radar at 375 and 1280
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-compare.mjs           # session comparison at 375 and 1280
+SMOKE_BASE=http://127.0.0.1:3100 node scripts/smoke-return.mjs           # return-visit UI (drill recommendation, trend, cards)
+
+# Debrief grader eval (not part of npm test). Prints a token/cost estimate and needs --yes to run.
+EVAL_MOCK=1 npm run eval:debrief -- --yes   # stub client, no key; real runs need ANTHROPIC_API_KEY
+# Optional: EVAL_RUNS (20), EVAL_CONCURRENCY (3), EVAL_SEED; results in git-ignored eval-results/
 ```
 
 ## Coding preferences

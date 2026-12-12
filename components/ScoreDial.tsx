@@ -1,14 +1,58 @@
 "use client";
 
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
 interface ScoreDialProps {
   score: number; // 0-100
   /** Smaller dial for inline illustrations. */
   compact?: boolean;
+  /** Count the number up from 0 alongside the arc fill (client only, motion allowed). */
+  countUp?: boolean;
+  /** Called once the count-up has finished, or straight away when it is skipped. */
+  onCountEnd?: () => void;
 }
 
-// The dial always renders its final state. The fill-in is a CSS animation
-// (`.dial-animate`) that only runs when the user has not asked for reduced motion.
-export default function ScoreDial({ score, compact = false }: ScoreDialProps) {
+/** Matches the `.dial-animate` arc fill in globals.css. */
+export const DIAL_DURATION_MS = 1200;
+
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+export function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// The dial renders its final state on the server and whenever motion is reduced.
+// The arc fill-in is a CSS animation (`.dial-animate`) gated on prefers-reduced-motion;
+// with `countUp`, the client also counts the number from 0 with requestAnimationFrame.
+export default function ScoreDial({ score, compact = false, countUp = false, onCountEnd }: ScoreDialProps) {
+  const [shown, setShown] = useState(score);
+  const onEndRef = useRef(onCountEnd);
+  onEndRef.current = onCountEnd;
+
+  // Layout effect so the reset to 0 happens before the first paint (no flash of the final value).
+  useIsoLayoutEffect(() => {
+    if (!countUp || prefersReducedMotion()) {
+      setShown(score);
+      onEndRef.current?.();
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    setShown(0);
+    const tick = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / DIAL_DURATION_MS));
+      const eased = 1 - Math.pow(1 - t, 3); // ease-out cubic
+      setShown(Math.round(score * eased));
+      if (t < 1) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        onEndRef.current?.();
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [score, countUp]);
 
   // SVG arc calculations
   const radius = 50;
@@ -76,10 +120,11 @@ export default function ScoreDial({ score, compact = false }: ScoreDialProps) {
           textAnchor="middle"
           className="font-display"
           fill={scoreColor}
+          data-final-score={score}
           fontSize="28"
           fontWeight="400"
         >
-          {score}
+          {shown}
         </text>
 
         {/* /100 label */}

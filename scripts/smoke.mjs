@@ -257,7 +257,11 @@ await check('first run setup'); await shot('00-first-run');
   await shot('00f-focus-ring');
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
   await assertContrast('setup subtitle', page.getByText('Six moves. Then the truth about how you did.'));
-  await page.getByRole('button', { name: 'Hard', exact: true }).click(); await page.waitForTimeout(150);
+  await page.getByRole('button', { name: 'Hard', exact: true }).click();
+  // The pill transitions its colours (transition: all 0.15s): sample after it settles
+  await page.getByRole('button', { name: 'Hard', exact: true }).evaluate(el => Promise.race([
+    Promise.all(el.getAnimations().map(a => a.finished)), new Promise(r => setTimeout(r, 600))]));
+  await page.waitForTimeout(100);
   const hardColor = await page.getByRole('button', { name: 'Hard', exact: true }).evaluate(el => getComputedStyle(el).color);
   assert(hardColor === 'rgb(10, 10, 12)', `A3. selected Hard pill text is rgb(10, 10, 12) (${hardColor})`);
   await page.getByRole('button', { name: 'Medium', exact: true }).click(); await page.waitForTimeout(150);
@@ -500,6 +504,13 @@ await play6('04-prep', { wait: 0 });
   // R6. A download taken mid-reveal must capture the final state: same PNG as one taken afterwards.
   await page.waitForSelector('[data-testid="debrief-dial"] svg text', { timeout: 6000 });
   const midText = await page.locator('[data-testid="debrief-dial"] svg text').first().textContent();
+  // Compare only the staged region (dial → key takeaway), in capture pixels (scale 2). Below it,
+  // late-loading webfont weights can shift glyph anti-aliasing between captures without any state change.
+  const cutoff = await page.evaluate(() => {
+    const ref = document.querySelector('[data-testid="debrief-dial"]').parentElement.getBoundingClientRect();
+    const kt = document.querySelector('[data-testid="key-takeaway"]').getBoundingClientRect();
+    return Math.ceil((kt.bottom - ref.top) * 2);
+  });
   const grab = async () => {
     const p = page.waitForEvent('download', { timeout: 20000 });
     await page.getByRole('button', { name: 'Download', exact: true }).click();
@@ -510,15 +521,16 @@ await play6('04-prep', { wait: 0 });
   const fin = await grab();
   // Pixel compare in a scratch page: allow only rasteriser noise (channel delta <= 8 on < 0.1% of pixels).
   const scratch = await ctx.newPage();
-  const diff = await scratch.evaluate(async ([a, b]) => {
+  const diff = await scratch.evaluate(async ([a, b, cutoff]) => {
     const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; });
     const [ia, ib] = await Promise.all([a, b].map(load));
     if (ia.width !== ib.width || ia.height !== ib.height) return { sizeMismatch: true };
     const px = i => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, i.width, i.height).data; };
     const A = px(ia), B = px(ib); let n = 0, maxd = 0;
-    for (let k = 0; k < A.length; k += 4) { const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); if (d > 0) { n++; maxd = Math.max(maxd, d); } }
-    return { n, maxd, ratio: n / (A.length / 4) };
-  }, [mid, fin].map(buf => 'data:image/png;base64,' + buf.toString('base64')));
+    const end = Math.min(A.length, cutoff * ia.width * 4);
+    for (let k = 0; k < end; k += 4) { const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); if (d > 0) { n++; maxd = Math.max(maxd, d); } }
+    return { n, maxd, ratio: n / (end / 4), rows: cutoff };
+  }, [...[mid, fin].map(buf => 'data:image/png;base64,' + buf.toString('base64')), cutoff]);
   await scratch.close();
   assert(Number(midText) < 74 && !diff.sizeMismatch && diff.maxd <= 8 && diff.ratio < 0.001,
     `R6. download mid-reveal (dial read ${midText}) matches the final capture ${JSON.stringify(diff)}`);

@@ -294,6 +294,15 @@ export default function AboutPage() {
                 </li>
               ))}
             </ul>
+            <nav aria-label="Legal" className="flex items-center gap-2 font-mono text-[11px] text-muted">
+              <Link href="/privacy" className="min-h-[44px] inline-flex items-center hover:text-accent transition-colors">
+                Privacy
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/terms" className="min-h-[44px] inline-flex items-center hover:text-accent transition-colors">
+                Terms
+              </Link>
+            </nav>
           </section>
 
           {/* Back */}

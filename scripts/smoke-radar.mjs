@@ -1,0 +1,119 @@
+// Skill radar check (RADAR-1) at 375x812 and 1280x900 with seeded history. No API calls.
+// Usage: start the app (npx next dev -p 3100, or next start), then
+//   SMOKE_BASE=http://127.0.0.1:3100 [SMOKE_OUT=/some/dir] node scripts/smoke-radar.mjs
+// Needs Playwright with Chromium available globally (it is not a project dependency).
+// Exits 1 if any check fails.
+import { createRequire } from 'module';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+const require_ = createRequire(import.meta.url);
+const { chromium } = require_('playwright');
+
+const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:3100';
+const OUT = process.env.SMOKE_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'tablestakes-radar-'));
+fs.mkdirSync(OUT, { recursive: true });
+
+const results = [];
+const expectTrue = (label, ok, detail = '') => {
+  results.push({ label, ok });
+  console.log(`  ${ok ? 'PASS' : 'FAIL'} ${label}${detail ? ' — ' + detail : ''}`);
+};
+
+const turns = Array.from({ length: 6 }, (_, i) => ({ turnNumber: i + 1, userMessage: `Move ${i + 1}`, aiResponse: `Reply ${i + 1}`, momentum: 50 }));
+const mk = (i, score, used, missed) => ({
+  id: `r${i}`, timestamp: `2026-12-0${i}T10:00:00.000Z`,
+  scenario: { title: 'Salary Negotiation', description: 'Seeded.', isCustom: false },
+  strategy: { id: 'hardball', name: 'Hardball' }, difficulty: 'medium', score,
+  momentum: [50, 52, 55, 58, 60, 61, score], turns,
+  debrief: { summary: '', annotations: [], tacticsUsed: used, missedOpportunities: missed, languageFlags: [], keyTakeaway: 'Seeded.' },
+});
+const sessions = [
+  mk(3, 64, ['Strong opening anchor', 'Pushed back on the first offer'], ['Never named a BATNA']),
+  mk(2, 58, ['Anchored with market data'], ['No walk-away point stated', 'Conceded without a trade']),
+  mk(1, 52, ['Reframed around shared goals'], ['Did not mention the competing offer']),
+];
+const now = Date.now();
+const drills = [
+  { id: 'd1', timestamp: now - 1000, type: 'anchoring', scenarioId: 'anchoring-1', scenarioTitle: 'x', userResponse: 'x', score: 78, verdict: 'x', whatWorked: [], whatToImprove: [] },
+  { id: 'd2', timestamp: now - 2000, type: 'walking-away', scenarioId: 'walking-away-1', scenarioTitle: 'x', userResponse: 'x', score: 38, verdict: 'x', whatWorked: [], whatToImprove: [] },
+];
+
+async function open(viewport, seed, { scale = 1 } = {}) {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await (await browser.newContext({ viewport, deviceScaleFactor: scale })).newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  await page.route('**/api/**', (route) => route.fulfill({ status: 500, body: '{}' }));
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.evaluate(([s, d]) => {
+    localStorage.setItem('tablestakes_sessions', s);
+    localStorage.setItem('tablestakes-drills', d);
+  }, [JSON.stringify(seed.sessions), JSON.stringify(seed.drills)]);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /History/ }).first().click();
+  await page.waitForTimeout(600);
+  return { browser, page, errors };
+}
+
+async function overflow(page) {
+  return page.evaluate(() => {
+    const vw = window.innerWidth;
+    const radar = document.querySelector('[data-testid="skill-radar"]');
+    // Elements inside the visually hidden (.sr-only, clipped to 1px) table are not visible and are excluded
+    const offEls = radar ? [...radar.querySelectorAll('*')].filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && (b.right > vw + 1 || b.left < -1); }) : [];
+    const off = offEls.filter((el) => !el.closest('.sr-only')).length;
+    const offHidden = offEls.length - off;
+    return { scroll: document.documentElement.scrollWidth, vw, off, offHidden };
+  });
+}
+
+for (const [name, viewport] of [['375', { width: 375, height: 812 }], ['1280', { width: 1280, height: 900 }]]) {
+  console.log(`── ${name}px, 3 sessions + 2 drills ──`);
+  const { browser, page, errors } = await open(viewport, { sessions, drills }, { scale: name === '375' ? 2 : 1 });
+  const radar = page.getByTestId('skill-radar');
+  expectTrue(`${name}: radar visible`, await radar.isVisible());
+  const svg = radar.locator('svg[role="img"]');
+  const label = (await svg.getAttribute('aria-label')) || '';
+  expectTrue(`${name}: svg role=img with an aria-label naming all four skills`,
+    /^Skill radar\. Anchoring \d+, Countering \d+, Walking Away \d+, Reframing \d+\. Weakest: walking away \(\d+\)\.$/.test(label), label);
+  expectTrue(`${name}: visually hidden table has 4 rows`, (await radar.locator('table.sr-only tbody tr').count()) === 4);
+  const caption = ((await page.getByTestId('skill-radar-caption').textContent()) || '').trim();
+  expectTrue(`${name}: caption names the weakest axis`, /^Weakest: walking away \(\d+\)$/.test(caption), caption);
+  const o = await overflow(page);
+  expectTrue(`${name}: no horizontal overflow`, o.scroll <= o.vw && o.off === 0, JSON.stringify(o));
+  const fills = await svg.evaluate((el) => [...el.querySelectorAll('text')].map((t) => getComputedStyle(t).fill));
+  expectTrue(`${name}: no radar text in the subtle colour`, !fills.includes('rgb(58, 58, 68)'), [...new Set(fills)].join(' '));
+  const box = await svg.boundingBox();
+  expectTrue(`${name}: radar keeps a readable size`, box.width >= 280 && box.width <= 362, `${Math.round(box.width)}x${Math.round(box.height)}`);
+  await radar.screenshot({ path: `${OUT}/radar-${name}.png` });
+  await page.screenshot({ path: `${OUT}/history-${name}.png`, fullPage: true });
+  expectTrue(`${name}: no console errors`, errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
+console.log('── 375px, thresholds and null axes ──');
+{
+  const { browser, page } = await open({ width: 375, height: 812 }, { sessions: sessions.slice(0, 2), drills: drills.slice(0, 1).concat(drills.slice(0, 1).map((d) => ({ ...d, id: 'd9' }))) });
+  expectTrue('2 sessions + 2 drills: no radar', (await page.getByTestId('skill-radar').count()) === 0);
+  await browser.close();
+}
+{
+  const fourDrills = ['anchoring', 'anchoring', 'countering', 'countering'].map((type, i) => ({ ...drills[0], id: `x${i}`, type, score: 60 + i * 5 }));
+  const { browser, page, errors } = await open({ width: 375, height: 812 }, { sessions: [], drills: fourDrills });
+  const radar = page.getByTestId('skill-radar');
+  expectTrue('0 sessions + 4 drills: radar visible', await radar.isVisible());
+  const label = (await radar.locator('svg').getAttribute('aria-label')) || '';
+  expectTrue('null axes read "no data" in the label', label.includes('Walking Away no data') && label.includes('Reframing no data'), label);
+  expectTrue('null axes draw dashed spokes', (await radar.locator('line[stroke-dasharray]').count()) === 2);
+  const o = await overflow(page);
+  expectTrue('drills-only: no horizontal overflow', o.scroll <= o.vw && o.off === 0, JSON.stringify(o));
+  await radar.screenshot({ path: `${OUT}/radar-375-null-axes.png` });
+  expectTrue('drills-only: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  await browser.close();
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`── ${results.length - failed.length}/${results.length} checks passed; screenshots in ${OUT} ──`);
+process.exit(failed.length ? 1 : 0);

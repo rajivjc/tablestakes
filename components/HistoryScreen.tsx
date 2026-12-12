@@ -224,7 +224,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
         </>
       )}
 
-      {activeTab === "drills" && <DrillHistory key={drillsVersion} />}
+      {activeTab === "drills" && <DrillHistory key={drillsVersion} onCleared={() => setDrills([])} />}
 
       {/* Export / Import (both histories) */}
       <div className="space-y-1">

@@ -110,6 +110,11 @@ console.log('── 375px, thresholds and null axes ──');
   const o = await overflow(page);
   expectTrue('drills-only: no horizontal overflow', o.scroll <= o.vw && o.off === 0, JSON.stringify(o));
   await radar.screenshot({ path: `${OUT}/radar-375-null-axes.png` });
+  // Clearing drill history must refresh the radar at once (STATUS §5 #22)
+  await page.getByRole('button', { name: 'Drills', exact: true }).click(); await page.waitForTimeout(300);
+  await page.getByRole('button', { name: 'Clear Drill History' }).click();
+  await page.getByRole('button', { name: 'Delete All' }).click(); await page.waitForTimeout(300);
+  expectTrue('clearing drill history removes the radar immediately', (await page.getByTestId('skill-radar').count()) === 0);
   expectTrue('drills-only: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   await browser.close();
 }

@@ -44,6 +44,7 @@ This file is the current-state record for the project. **Every session should en
 
 ### Phase 4 — polish (in progress)
 - **`/about` page** (`app/about/page.tsx`): static server component with its own metadata. Explains what the app is, the architecture (one route, 2 parallel Haiku calls per turn, 1 debrief call, 13 per game, 1 per drill), the prompt design choices (strategy as behaviour, difficulty as an independent modifier, curveballs, independent momentum evaluator, JSON with safe fallbacks, word limits, plan adherence, server-side lookup by id), the safety layers and the privacy model. No system prompts or injection patterns are reproduced. Linked from the setup screen's "How this works" section.
+- **AI disclosure lines** (DISC-1): plain 11px mono `text-muted` captions, no links, no storage. Negotiation empty state shows "You're negotiating with an AI." under "You speak first."; once messages exist the same line sits at the top of the transcript. The debrief shows "AI assessment. Not professional advice." directly under the score dial (inside the downloadable area). The drill result shows "Graded by an AI." under the score.
 
 ### Not built yet
 Phase 3 and the rest of Phase 4 (below). No database, no auth, no cookies. Unit and API-contract tests exist (§4 Tests); UI components are untested.
@@ -179,6 +180,8 @@ Not tested: UI components and `app/page.tsx`, prompt wording in `lib/prompts.ts`
 
 Session #8 re-run (dev server, API stubbed in the browser): every step passes, 0 console errors, no 375px overflow; the Hard game sends a curveball id on the curveball turn. Live, without an API key, a valid turn request reaches the SDK and returns the generic JSON 500 (authentication), not a 400.
 
+DISC-1 re-run: `scripts/smoke.mjs` now asserts the four AI disclosure lines (turn-0 line inside the first viewport, transcript line first in the transcript after the first reply in all three games, debrief line in the first viewport below the dial, drill line on the result), `scrollWidth <= 375` on every state and 0 console errors, and exits non-zero on any failure. All assertions pass.
+
 Not exercised in the smoke test: pattern insights (needs ≥3 sessions within one strategy/difficulty group), rate limiting (requires a deployed IP context), and the quality of any real model output. Pattern detection and rate limiting are now covered by unit tests (see Tests above).
 
 ---
@@ -205,6 +208,7 @@ Listed, not fixed, because each would change app behaviour, UI, or prompts — o
 16. **Global daily ceilings are shared by everyone.** A hard daily cap bounds API spend by design; the trade-off is that heavy valid traffic makes the service report "at capacity" for all users until the window resets.
 17. **No build-time guard on `lib/server/*`.** Client code does not import these modules (a unit test checks `app/page.tsx` and `components/`), but nothing in the build would fail if a future client import were added. Adding the `server-only` package would make that a build error.
 18. **Model replies that fail input validation are not shown.** Because each reply is sent back as an assistant turn on later requests, a reply that is empty or trips the injection filter is replaced by the generic error and the user retries the turn. This should be rare; worth watching in production logs ("opponent reply failed validation").
+19. **Smoke stub's language flags use the wrong field.** `scripts/smoke.mjs` sends `languageFlags` items with `phrase`/`note`, but the client renders `detail` (and the server parser keeps only items with a string `detail`). The stubbed debrief therefore shows two empty language-flag cards. Test-data only; the app is unaffected.
 
 ---
 
@@ -222,3 +226,4 @@ Reconstructed from git history; one line per session.
 | 6 | 2026-12-12 | `1ebce39` (#17, `refresh-dec-2026`) | Maintenance refresh, no behaviour change. Dependencies updated inside their current majors, npm audit taken from 7 vulnerabilities (1 critical) to 0, ESLint installed and `npm run lint` made to work for the first time, full 375px smoke test run with the API stubbed, and this file created. |
 | 7 | 2026-12-12 | `add-unit-tests` | Vitest suite added: 7 files, 251 tests, no network or API key, `@anthropic-ai/sdk` mocked. `npm test` added; `npm run lint` widened to `tests/` and `vitest.config.ts`. No application source changed. Four suspected route bugs recorded as §5 items 10–13 and pinned by characterization tests. |
 | 8 | 2026-12-12 | this branch (`security-hardening`) | Security hardening of `/api/negotiate` and friends: hardened request validation (turn number, every message, debrief transcript, prep plan types, body size enforced on bytes read, malformed JSON → 400), rate limits count only valid requests plus a 3,500/day global request ceiling, generic JSON 500 for model-call failures, debrief strategy text resolved server-side, prompt material moved to server-only modules and out of the client bundle (client sends a curveball id), drill answer wrapped in tags (the only prompt text change), PII redaction on all outputs and limited to formatted SSN/phone shapes, narrower injection patterns with fewer false positives, more tolerant JSON extraction, storage that ignores non-array values. Tests 251 → 378. Build, lint (0 errors, same 2 warnings), tests and 375px smoke all pass. §5 items 10–13 resolved; residual notes added as items 14–18. |
+| 9 | 2026-12-12 | `ui-disc-1` | DISC-1: AI disclosure lines in the negotiation (empty state + top of transcript), debrief (under the dial) and drill result. No API, prompt, token or behaviour change. Smoke script extended with assertions for the four lines, overflow and console errors. Tests 378 pass, lint 0 errors (same 2 warnings), build ok, audit 0, smoke all pass. |

@@ -15,8 +15,22 @@ import path from 'path';
 const OUT = process.env.SMOKE_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'tablestakes-smoke-'));
 fs.mkdirSync(OUT, { recursive: true });
 
-const log = [], consoleErrors = [], overflows = [], apiCalls = [];
+const log = [], consoleErrors = [], overflows = [], apiCalls = [], failures = [];
 const rec = s => { console.log(s); log.push(s); };
+const assert = (ok, label) => { rec(`  ${ok ? 'PASS' : 'FAIL'}: ${label}`); if (!ok) failures.push(label); };
+const NEGOTIATION_AI_LINE = "You're negotiating with an AI.";
+const DEBRIEF_AI_LINE = 'AI assessment. Not professional advice.';
+const DRILL_AI_LINE = 'Graded by an AI.';
+// Is the element with this exact text fully inside the first viewport (document scrolled to top)?
+async function inFirstViewport(text) {
+  return page.evaluate((t) => {
+    window.scrollTo(0, 0);
+    const el = [...document.querySelectorAll('p')].find(p => p.textContent.trim() === t);
+    if (!el) return { found: false };
+    const b = el.getBoundingClientRect();
+    return { found: true, top: Math.round(b.top), bottom: Math.round(b.bottom), ok: b.top >= 0 && b.bottom <= window.innerHeight && b.height > 0 };
+  }, text);
+}
 
 const turnReplies = [
   "That's below what we budgeted. Make a stronger case.",
@@ -84,7 +98,7 @@ async function check(label) {
     }
     return { s: d.scrollWidth, c: d.clientWidth, off: off.slice(0, 5) };
   });
-  const bad = r.s > r.c + 1;
+  const bad = r.s > 375 || r.s > r.c;
   rec(`  [375px] ${label}: scrollW=${r.s} clientW=${r.c} ${bad ? '!! OVERFLOW' : 'ok'}${r.off.length ? ' | off-viewport: ' + r.off.join(' ; ') : ''}`);
   if (bad) overflows.push(label);
 }
@@ -97,7 +111,18 @@ async function play6(tag) {
     await ta.last().fill(`Turn ${t}: I need 170K base. Market data for this scope puts it between 165 and 185, and I have a competing offer at 160.`);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(850);
-    if (t === 1) { await check(`${tag} / negotiation turn 1`); await shot(`${tag}-negotiation-t1`); }
+    if (t === 1) {
+      await check(`${tag} / negotiation turn 1`); await shot(`${tag}-negotiation-t1`);
+      const r = await page.evaluate((t) => {
+        const el = document.querySelector('[data-testid="ai-disclosure-transcript"]');
+        if (!el) return { found: false };
+        const container = el.parentElement;
+        const bubbles = [...container.children].filter(c => c !== el && c.tagName === 'DIV');
+        return { found: true, text: el.textContent.trim(), first: container.firstElementChild === el,
+          aboveFirstBubble: bubbles.length > 0 && el.offsetTop < bubbles[0].offsetTop, textOk: el.textContent.trim() === t };
+      }, NEGOTIATION_AI_LINE);
+      assert(r.found && r.textOk && r.first && r.aboveFirstBubble, `${tag}: AI line at top of transcript after first reply ${JSON.stringify(r)}`);
+    }
     if (t === 4) { await check(`${tag} / negotiation turn 4`); await shot(`${tag}-negotiation-t4`); }
   }
   await page.waitForTimeout(2200);
@@ -133,7 +158,21 @@ await page.getByRole('button', { name: 'Salary Negotiation' }).click(); await pa
 await page.getByRole('button', { name: 'Hardball' }).click(); await page.waitForTimeout(250);
 await page.getByRole('button', { name: 'Skip to Negotiation' }).click(); await page.waitForTimeout(700);
 rec('  reached negotiation: ' + await page.getByText('You speak first.').isVisible());
+{
+  const r = await inFirstViewport(NEGOTIATION_AI_LINE);
+  assert(r.ok, `turn 0: "${NEGOTIATION_AI_LINE}" visible without scrolling ${JSON.stringify(r)}`);
+  await check('negotiation turn 0'); await shot('03-medium-negotiation-t0');
+}
 await play6('03-medium');
+{
+  const r = await inFirstViewport(DEBRIEF_AI_LINE);
+  const below = await page.evaluate((t) => {
+    const el = [...document.querySelectorAll('p')].find(p => p.textContent.trim() === t);
+    const svg = document.querySelector('svg');
+    return !!(el && svg && el.getBoundingClientRect().top >= svg.getBoundingClientRect().bottom);
+  }, DEBRIEF_AI_LINE);
+  assert(r.ok && below, `debrief: "${DEBRIEF_AI_LINE}" in first viewport, below dial ${JSON.stringify({ ...r, below })}`);
+}
 rec('  debrief score 74 visible: ' + await page.getByText('74', { exact: false }).first().isVisible().catch(() => false));
 rec('  key takeaway visible: ' + await page.getByText(/held your anchor/).isVisible().catch(() => false));
 rec('  annotations: ' + await page.getByText(/anchored clearly/).count());
@@ -194,6 +233,7 @@ rec('  submit button found: ' + await submit.isVisible().catch(() => false));
 await submit.click(); await page.waitForTimeout(2000);
 rec('  drill score visible: ' + await page.getByText(/71/).first().isVisible().catch(() => false));
 rec('  drill verdict visible: ' + await page.getByText(/Solid anchor/).isVisible().catch(() => false));
+assert(await page.getByText(DRILL_AI_LINE, { exact: true }).isVisible().catch(() => false), `drill result: "${DRILL_AI_LINE}" visible`);
 await check('drill result'); await shot('06c-drill-result');
 rec('  drills saved: ' + await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes-drills') || '[]').length));
 
@@ -204,4 +244,8 @@ apiCalls.forEach(c => rec('  ' + c));
 rec('── Console errors (' + consoleErrors.length + ') ──');
 [...new Set(consoleErrors)].slice(0, 20).forEach(e => rec('  ' + e));
 rec('── 375px overflow failures: ' + (overflows.length ? overflows.join('; ') : 'NONE') + ' ──');
+assert(overflows.length === 0, 'no horizontal overflow at 375px (scrollWidth <= 375)');
+assert(consoleErrors.length === 0, '0 console errors');
+rec('── Assertions: ' + (failures.length ? failures.length + ' FAILED' : 'all passed') + ' ──');
 fs.writeFileSync(OUT + '/run.log', log.join('\n'));
+if (failures.length) process.exit(1);

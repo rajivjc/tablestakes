@@ -718,10 +718,22 @@ export default function Home() {
               {messages.length === 0 && !isLoading && (
                 <div className="text-center py-12 space-y-2">
                   <p className="text-sm text-muted">You speak first.</p>
+                  <p className="text-[11px] font-mono text-muted">
+                    You&apos;re negotiating with an AI.
+                  </p>
                   <p className="text-xs text-subtle">
                     Make your opening move.
                   </p>
                 </div>
+              )}
+
+              {messages.length > 0 && (
+                <p
+                  data-testid="ai-disclosure-transcript"
+                  className="text-[11px] font-mono text-muted text-center mb-4"
+                >
+                  You&apos;re negotiating with an AI.
+                </p>
               )}
 
               {messages.map((msg, i) => (
@@ -805,6 +817,9 @@ export default function Home() {
               {/* Score dial */}
               <div className="pt-4">
                 <ScoreDial score={debrief.overallScore} />
+                <p className="text-[11px] font-mono text-muted text-center mt-2">
+                  AI assessment. Not professional advice.
+                </p>
               </div>
 
               {/* Strategy reveal */}

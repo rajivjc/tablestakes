@@ -11,13 +11,16 @@ import { isMode, type Mode } from "@/lib/modes";
 import { getPackById } from "@/lib/packs";
 import { isDrillType, isPersonalDrillType, type DrillType } from "@/lib/drillScenarios";
 import { cleanStanceReason } from "@/lib/momentum";
+import { TOTAL_TURNS } from "@/lib/config";
 
 /**
  * Session record versions. 1 (or absent): the legacy debrief, a model-given 0–100 score plus
  * prose. 2: the evidence scorecard, with the score computed from its levels (null when too
- * little was observed). Both render; new games are saved as 2.
+ * little was observed). 3: a scorecard session that may be a replay (`replayOf`,
+ * `replayFromTurn`). All render; new games are saved as 3. Replay fields are read on version 3
+ * only, so every older session reads as a game, not a replay.
  */
-export const SESSION_SCHEMA_VERSION = 2;
+export const SESSION_SCHEMA_VERSION = 3;
 
 export interface Annotation {
   turnNumber: number;
@@ -50,8 +53,8 @@ export interface StrategyGuess {
 }
 
 export interface SessionResult {
-  /** 2 for scorecard sessions; absent or 1 for legacy sessions. */
-  schemaVersion?: 1 | 2;
+  /** 2 or 3 for scorecard sessions (3: may be a replay); absent or 1 for legacy sessions. */
+  schemaVersion?: 1 | 2 | 3;
   id: string;
   timestamp: string;
   /** The practice mode. Absent on sessions saved before modes existed (all Personal). */
@@ -94,6 +97,17 @@ export interface SessionResult {
   /** Random-strategy games only: the player's guess before the reveal. Absent if skipped. */
   strategyGuess?: StrategyGuess;
   /**
+   * A replay (schema 3): the turn the player went back to. Present on every replay; a session
+   * without it is a game. Replays are practice and are left out of the trend, the averages and
+   * the pattern insights (lib/history.ts).
+   */
+  replayFromTurn?: number;
+  /**
+   * A replay: the local id of the original game it replays (a replay of a replay names the
+   * same original). Absent when the original was not saved.
+   */
+  replayOf?: string;
+  /**
    * 0–100. Legacy sessions: the grader's number. Scorecard sessions: computed from the levels
    * (lib/rubric.ts overallFromLevels), or null when fewer than 2 competencies were observed.
    */
@@ -127,6 +141,16 @@ export function scoredSessions(sessions: readonly SessionResult[]): ScoredSessio
   return sessions.filter(
     (s): s is ScoredSession => !!s && typeof s.score === "number" && Number.isFinite(s.score)
   );
+}
+
+/** True for a replay: practice from a turn of an earlier game, not counted as progress. */
+export function isReplay(s: Pick<SessionResult, "replayFromTurn">): boolean {
+  return typeof s?.replayFromTurn === "number";
+}
+
+/** The games (every session that is not a replay), in the given order. */
+export function gameSessions<T extends Pick<SessionResult, "replayFromTurn">>(sessions: readonly T[]): T[] {
+  return sessions.filter((s) => !!s && !isReplay(s));
 }
 
 /** A session's mode: sessions saved before modes existed are Personal. */
@@ -211,14 +235,28 @@ export function isStorageAvailable(): boolean {
   }
 }
 
+/**
+ * Keep at most `cap` sessions (newest first). Over the cap the oldest replays go first, so
+ * practice retries never push a game out of history; then the oldest games. The newest session
+ * (the one just saved) is always kept.
+ */
+export function capSessions<T extends Pick<SessionResult, "replayFromTurn">>(sessions: readonly T[], cap = MAX_SESSIONS): T[] {
+  let excess = sessions.length - cap;
+  if (excess <= 0) return [...sessions];
+  const drop = new Set<number>();
+  for (let i = sessions.length - 1; i > 0 && excess > 0; i--) {
+    if (sessions[i] && isReplay(sessions[i])) {
+      drop.add(i);
+      excess--;
+    }
+  }
+  return sessions.filter((_, i) => !drop.has(i)).slice(0, cap);
+}
+
 export function saveSession(result: SessionResult): void {
   try {
     if (!isStorageAvailable()) return;
-    const sessions = getSessions();
-    sessions.unshift(result);
-    if (sessions.length > MAX_SESSIONS) {
-      sessions.length = MAX_SESSIONS;
-    }
+    const sessions = capSessions([result, ...getSessions()]);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
   } catch {
     // Fail silently
@@ -444,8 +482,13 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   };
 
   if (scorecard) {
-    result.schemaVersion = SESSION_SCHEMA_VERSION;
+    // A version 2 session keeps its version; replay fields exist from version 3 on
+    result.schemaVersion = raw.schemaVersion === 3 ? 3 : 2;
     result.scorecard = scorecard;
+    if (result.schemaVersion === 3) {
+      const replay = sanitizeReplayFields(raw, id);
+      if (replay) Object.assign(result, replay);
+    }
   } else if (raw.schemaVersion === 1) {
     result.schemaVersion = 1;
   }
@@ -488,6 +531,21 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   const guess = result.mode === "client" ? null : sanitizeStrategyGuess(raw.strategyGuess, result.strategy.id);
   if (guess) result.strategyGuess = guess;
   return result;
+}
+
+/** The longest local id kept in `replayOf` (ids are UUIDs). */
+const MAX_REPLAY_OF_LENGTH = 200;
+
+/**
+ * A replay's fields, or null for a game: `replayFromTurn` an integer turn 1..TOTAL_TURNS, and
+ * `replayOf` (optional) a non-empty id other than the session's own.
+ */
+function sanitizeReplayFields(raw: Obj, ownId: string): Pick<SessionResult, "replayFromTurn" | "replayOf"> | null {
+  const turn = raw.replayFromTurn;
+  if (typeof turn !== "number" || !Number.isInteger(turn) || turn < 1 || turn > TOTAL_TURNS) return null;
+  const of = raw.replayOf;
+  const validOf = typeof of === "string" && of.length > 0 && of.length <= MAX_REPLAY_OF_LENGTH && of !== ownId;
+  return { replayFromTurn: turn, ...(validOf ? { replayOf: of } : {}) };
 }
 
 /**
@@ -591,7 +649,7 @@ function mergeById<T extends { id: string }>(
   incoming: unknown[],
   sanitize: (raw: unknown) => T | null,
   time: (item: T) => number,
-  cap: number
+  cap: (sorted: T[]) => T[]
 ): { merged: T[]; added: number } {
   const seen = new Set(existing.map((item) => item?.id));
   const fresh: T[] = [];
@@ -601,7 +659,7 @@ function mergeById<T extends { id: string }>(
     seen.add(item.id);
     fresh.push(item);
   }
-  const merged = [...existing, ...fresh].sort((a, b) => time(b) - time(a)).slice(0, cap);
+  const merged = cap([...existing, ...fresh].sort((a, b) => time(b) - time(a)));
   const kept = new Set(merged);
   return { merged, added: fresh.filter((item) => kept.has(item)).length };
 }
@@ -625,8 +683,8 @@ export function importHistory(text: string): ImportResult {
   }
   if (!isStorageAvailable()) return { ok: false, error: IMPORT_SAVE_FAILED_MESSAGE };
 
-  const sessions = mergeById(getSessions(), data.sessions, sanitizeSession, sessionTime, MAX_SESSIONS);
-  const drills = mergeById(getDrillResults(), data.drills, sanitizeDrill, drillTime, MAX_DRILLS);
+  const sessions = mergeById(getSessions(), data.sessions, sanitizeSession, sessionTime, (s) => capSessions(s));
+  const drills = mergeById(getDrillResults(), data.drills, sanitizeDrill, drillTime, (d) => d.slice(0, MAX_DRILLS));
 
   // Write both or neither
   const previousSessions = localStorage.getItem(STORAGE_KEY);

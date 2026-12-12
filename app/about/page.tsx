@@ -389,6 +389,13 @@ export default function AboutPage() {
             <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">Evidence and the seal</h3>
             <ItemList items={EVIDENCE} />
 
+            <p data-testid="about-replay" className="text-sm text-gray-400 leading-relaxed">
+              After the review you can replay from any of your turns and play on from there, in the
+              same sealed session (a first turn you wrote yourself starts a new one). A replay is
+              practice: it is saved under the original and does not count toward your averages,
+              trend or patterns.
+            </p>
+
             <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">What the score is not</h3>
             <ul data-testid="about-not-the-score" className="space-y-2">
               {NOT_THE_SCORE.map((line) => (

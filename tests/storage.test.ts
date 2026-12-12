@@ -29,6 +29,10 @@ import {
   scoringMethodOf,
   currentMethodSessions,
   earlierScoringSessions,
+  gameSessions,
+  capSessions,
+  isReplay,
+  SESSION_SCHEMA_VERSION,
   type DrillResult,
   type SessionResult,
 } from "@/lib/storage";
@@ -1115,5 +1119,149 @@ describe("clearing one mode", () => {
     saveSession(session("p1"));
     clearSessions();
     expect(getSessions()).toEqual([]);
+  });
+});
+
+describe("replays (schemaVersion 3)", () => {
+  function replaySession(id: string, overrides: Partial<SessionResult> = {}): SessionResult {
+    const verified = verifyScorecard(graderReply(), USER_TURNS)!.scorecard;
+    return {
+      ...session(id),
+      schemaVersion: 3,
+      score: 89,
+      turns: USER_TURNS.map((u, i) => ({ turnNumber: i + 1, userMessage: u, aiResponse: OPPONENT_TURNS[i], momentum: 50 })),
+      scorecard: verified,
+      debrief: { summary: "", annotations: [], tacticsUsed: [], missedOpportunities: [], languageFlags: [], keyTakeaway: "" },
+      replayFromTurn: 4,
+      replayOf: "orig-1",
+      ...overrides,
+    };
+  }
+
+  it("new sessions are saved as version 3", () => {
+    expect(SESSION_SCHEMA_VERSION).toBe(3);
+  });
+
+  it("keeps replayOf and replayFromTurn on a version 3 session, unchanged", () => {
+    const r = replaySession("r1");
+    expect(sanitizeSession(r)).toEqual(r);
+    expect(isReplay(r)).toBe(true);
+  });
+
+  it("a version 3 session without replay fields is a game", () => {
+    const g = replaySession("g3");
+    delete g.replayFromTurn;
+    delete g.replayOf;
+    const out = sanitizeSession(g)!;
+    expect(out).toEqual(g);
+    expect(isReplay(out)).toBe(false);
+  });
+
+  it("reads replay fields on a version 2 (or older) session as a game: old sessions are never replays", () => {
+    const v2 = sanitizeSession({ ...replaySession("old"), schemaVersion: 2 })!;
+    expect(v2.schemaVersion).toBe(2);
+    expect(v2).not.toHaveProperty("replayFromTurn");
+    expect(v2).not.toHaveProperty("replayOf");
+    expect(isReplay(v2)).toBe(false);
+    const legacy = sanitizeSession({ ...session("legacy"), replayFromTurn: 3, replayOf: "x" })!;
+    expect(legacy).not.toHaveProperty("replayFromTurn");
+    expect(isReplay(legacy)).toBe(false);
+  });
+
+  it("keeps a replay with no original id (the original was not saved)", () => {
+    const r = replaySession("r2");
+    delete r.replayOf;
+    expect(sanitizeSession(r)).toEqual(r);
+  });
+
+  it.each([
+    ["turn 0", { replayFromTurn: 0 }],
+    ["turn 7", { replayFromTurn: 7 }],
+    ["a fractional turn", { replayFromTurn: 2.5 }],
+    ["a string turn", { replayFromTurn: "4" }],
+  ])("drops the replay fields for %s (the session reads as a game)", (_label, over) => {
+    const out = sanitizeSession({ ...replaySession("bad"), ...over })!;
+    expect(out).not.toBeNull();
+    expect(out).not.toHaveProperty("replayFromTurn");
+    expect(out).not.toHaveProperty("replayOf");
+  });
+
+  it.each([
+    ["an empty id", ""],
+    ["its own id", "self"],
+    ["a non-string id", 42],
+    ["an overlong id", "x".repeat(201)],
+  ])("drops replayOf for %s but keeps the replay", (_label, of) => {
+    const out = sanitizeSession({ ...replaySession("self"), replayOf: of })!;
+    expect(out.replayFromTurn).toBe(4);
+    expect(out).not.toHaveProperty("replayOf");
+  });
+
+  it("gameSessions leaves replays out", () => {
+    const g = replaySession("g");
+    delete g.replayFromTurn;
+    const r = replaySession("r");
+    expect(gameSessions([r, g]).map((s) => s.id)).toEqual(["g"]);
+  });
+
+  it("capSessions drops the oldest replays before any game, and never the newest", () => {
+    type Entry = { id: string; replayFromTurn?: number };
+    const g = (id: string): Entry => ({ id });
+    const r = (id: string): Entry => ({ id, replayFromTurn: 3 });
+    const list = [r("r-new"), g("g1"), r("r-mid"), g("g2"), r("r-old"), g("g3")];
+    expect(capSessions(list, 6).map((s) => s.id)).toEqual(list.map((s) => s.id));
+    expect(capSessions(list, 5).map((s) => s.id)).toEqual(["r-new", "g1", "r-mid", "g2", "g3"]);
+    expect(capSessions(list, 4).map((s) => s.id)).toEqual(["r-new", "g1", "g2", "g3"]);
+    // Only the newest replay is left: the oldest games go next
+    expect(capSessions(list, 3).map((s) => s.id)).toEqual(["r-new", "g1", "g2"]);
+    expect(capSessions([r("only"), g("a"), g("b")], 2).map((s) => s.id)).toEqual(["only", "a"]);
+  });
+
+  it("saving past the cap pushes out the oldest replay, not a game", () => {
+    saveSession(replaySession("r-old", { timestamp: "2026-12-01T00:00:00.000Z" }));
+    for (let i = 0; i < 49; i++) saveSession(session(`g${i}`));
+    expect(getSessions()).toHaveLength(50);
+    saveSession(session("g-new"));
+    const ids = getSessions().map((s) => s.id);
+    expect(ids).toHaveLength(50);
+    expect(ids).not.toContain("r-old");
+    expect(ids).toContain("g0");
+    expect(ids[0]).toBe("g-new");
+  });
+
+  it("a replay saved onto a full history of games is kept; the oldest game goes", () => {
+    for (let i = 0; i < 50; i++) saveSession(session(`g${i}`));
+    saveSession(replaySession("r-new"));
+    const ids = getSessions().map((s) => s.id);
+    expect(ids).toHaveLength(50);
+    expect(ids[0]).toBe("r-new");
+    expect(ids).not.toContain("g0");
+  });
+
+  it("an import past the cap drops the oldest replays before any game", () => {
+    const games = Array.from({ length: 50 }, (_, i) =>
+      sessionAt(`g${i}`, new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString())
+    );
+    const replays = [replaySession("r1", { timestamp: "2026-01-10T12:00:00.000Z" }), replaySession("r2", { timestamp: "2026-01-11T12:00:00.000Z" })];
+    expect(importHistory(exportText([...games, ...replays], []))).toMatchObject({ ok: true, sessions: 50, skipped: 2 });
+    const ids = getSessions().map((s) => s.id);
+    expect(ids).toHaveLength(50);
+    expect(ids.filter((id) => id.startsWith("r"))).toEqual([]);
+  });
+
+  it("saves, reads, exports and imports a replay with its original unchanged", () => {
+    const original = replaySession("orig-1");
+    delete original.replayFromTurn;
+    delete original.replayOf;
+    const r = replaySession("r-export", { timestamp: "2026-12-12T12:00:00.000Z" });
+    saveSession(original);
+    saveSession(r);
+    expect(getSessions()).toEqual([r, original]);
+    const file = JSON.stringify(buildHistoryExport());
+    clearSessions();
+    expect(importHistory(file)).toMatchObject({ ok: true, sessions: 2 });
+    const back = getSessions();
+    expect(back.find((s) => s.id === "r-export")).toEqual(r);
+    expect(back.find((s) => s.id === "orig-1")).toEqual(original);
   });
 });

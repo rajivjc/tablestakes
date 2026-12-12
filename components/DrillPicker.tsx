@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { DRILL_TYPES, drillScenariosFor, drillTypesFor, type DrillType } from "@/lib/drillScenarios";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
-import { drillsForMode, getDrillResults, getSessions, type DrillResult } from "@/lib/storage";
+import { drillsForMode, gameSessions, getDrillResults, getSessions, type DrillResult } from "@/lib/storage";
 import type { Mode } from "@/lib/modes";
 
 interface DrillPickerProps {
@@ -48,7 +48,8 @@ export default function DrillPicker({ onSelect, onBack, mode = "client" }: Drill
   const [recommendation, setRecommendation] = useState<DrillRecommendation | null>(null);
 
   useEffect(() => {
-    const sessions = getSessions();
+    // Games only: a replay is practice and does not feed the recommendation
+    const sessions = gameSessions(getSessions());
     const all = getDrillResults();
     // Stats and recommendations read this mode's drill results only
     setStats(statsByType(drillsForMode(all, mode)));

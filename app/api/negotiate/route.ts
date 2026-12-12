@@ -37,6 +37,7 @@ import {
   type SessionClaims,
 } from "@/lib/server/sessionSeal";
 import { TOTAL_TURNS } from "@/lib/config";
+import { SESSION_EXPIRED_CODE } from "@/lib/replay";
 import {
   MODEL_ID,
   MAX_TOKENS,
@@ -282,8 +283,9 @@ function verifySession(
   const token = openSession(body.sessionToken);
   if (!token.ok) {
     if (token.reason === "unavailable") return { error: sessionsUnavailable() };
-    const message = token.reason === "expired" ? SESSION_EXPIRED : SESSION_INVALID;
-    return { error: NextResponse.json({ error: message }, { status: 400 }) };
+    // An expired session carries a code, so a replay can say why it cannot continue
+    const body = token.reason === "expired" ? { error: SESSION_EXPIRED, code: SESSION_EXPIRED_CODE } : { error: SESSION_INVALID };
+    return { error: NextResponse.json(body, { status: 400 }) };
   }
   const { claims } = token;
   const sameScenario = claims.packId

@@ -130,7 +130,16 @@ export function NextTime({ text }: { text: string }) {
   );
 }
 
-export function Rewrites({ rewrites, onJumpToTurn }: { rewrites: Rewrite[]; onJumpToTurn?: (turn: number) => void }) {
+export function Rewrites({
+  rewrites,
+  onJumpToTurn,
+  onTryLine,
+}: {
+  rewrites: Rewrite[];
+  onJumpToTurn?: (turn: number) => void;
+  /** The live review only: replay from the rewrite's turn with the stronger line ready to edit. */
+  onTryLine?: (turn: number, line: string) => void;
+}) {
   if (rewrites.length === 0) return null;
   return (
     <section data-testid="rewrites" className="space-y-3">
@@ -150,6 +159,19 @@ export function Rewrites({ rewrites, onJumpToTurn }: { rewrites: Rewrite[]; onJu
               <span className="text-[10px] font-mono text-accent uppercase tracking-wider pt-0.5">Stronger</span>
               <p className="text-gray-100 break-words min-w-0">{r.better}</p>
             </div>
+            {onTryLine && (
+              <div className="flex justify-end -mb-1.5">
+                <button
+                  type="button"
+                  data-testid="try-line"
+                  onClick={() => onTryLine(r.turn, r.better)}
+                  className="min-h-[44px] px-2 -mr-2 text-[11px] font-mono text-accent hover:text-gray-100 tracking-wider uppercase transition-colors"
+                >
+                  Try this line
+                  <span className="sr-only"> (turn {r.turn})</span>
+                </button>
+              </div>
+            )}
           </li>
         ))}
       </ul>

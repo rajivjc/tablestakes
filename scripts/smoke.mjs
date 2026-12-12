@@ -48,12 +48,14 @@ const STUB_OVERALL = 67;
 function stubDebrief(messages) {
   const users = messages.filter(m => m.role === 'user').map(m => m.content);
   const q = (t) => firstSentence(users[Math.min(t, users.length) - 1] || '');
+  // A replayed turn 4 that answers the objection (PR10 smoke) lifts objections from weak to competent
+  const answered = /^Replay turn 4:/.test(users[3] || '') ? 2 : 1;
   return {
     scorecard: { rubricVersion: 2, competencies: [
       { id: 'discovery', level: 0, evidence: [], why: 'No questions about their constraints.' },
       { id: 'listening', level: 0, evidence: [], why: 'Not observed in this conversation.' },
       { id: 'value', level: 2, evidence: [{ turn: 1, quote: q(1) }], why: 'Tied the number to market data.' },
-      { id: 'objections', level: 1, evidence: [{ turn: 4, quote: q(4) }], why: 'Repeated the number instead of answering the freeze.' },
+      { id: 'objections', level: answered, evidence: [{ turn: 4, quote: q(4) }], why: 'Repeated the number instead of answering the freeze.' },
       { id: 'positions', level: 3, evidence: [{ turn: 1, quote: q(1) }, { turn: 2, quote: q(2) }], why: 'Specific anchor, held, backed by an alternative.' },
       { id: 'closing', level: 2, evidence: [{ turn: 6, quote: q(6) }], why: 'Restated the ask but set no next step.' },
     ],
@@ -79,10 +81,12 @@ const seedDrills = JSON.stringify([
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
-await ctx.route('**/api/events', (r) => r.fulfill({ status: 204, body: '' })); // anonymous usage events
+// Anonymous usage events: answered 204, and kept so the replay checks can read them
+const eventBodies = [];
+await ctx.route('**/api/events', (r) => { try { eventBodies.push(JSON.parse(r.request().postData() || '{}')); } catch {} return r.fulfill({ status: 204, body: '' }); });
 const page = await ctx.newPage();
 // The deliberate 500 in the debrief-failure flow is the browser's own resource log, not an app error.
-page.on('console', m => { if (m.type() === 'error' && !(expectStubFailures && /status of (500|429)/.test(m.text()))) consoleErrors.push(m.text()); });
+page.on('console', m => { if (m.type() === 'error' && !(expectStubFailures && /status of (400|500|429)/.test(m.text()))) consoleErrors.push(m.text()); });
 page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 
 let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500;
@@ -127,6 +131,8 @@ const PACK_OPENINGS = {
 };
 const openingLineOf = (packId) => PACK_OPENINGS[packId] ?? `Opening line for ${packId}.`;
 let openStatuses = [], openDelay = 0;
+// PR10: the next turns answer as the real route does for a session past its 24 hours
+let expireTurns = false;
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
   allApiBodies.push(b);
@@ -147,6 +153,10 @@ await page.route('**/api/negotiate', async route => {
   }
   if (b.type === 'turn') {
     lastTurnBody = b;
+    if (expireTurns) {
+      apiCalls.push(`turn ${b.turnNumber} -> 400 (expired)`);
+      return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'This session has expired. Start a new session.', code: 'session_expired' }) });
+    }
     const forced = (turnStatuses[b.turnNumber] || []).shift();
     let sess = null;
     const startsWithOpening = Array.isArray(b.messages) && b.messages[0]?.role === 'assistant';
@@ -195,6 +205,8 @@ await page.route('**/api/negotiate', async route => {
     apiCalls.push(`debrief prepPlan=${b.prepPlan ? 'YES' : '-'} guess=${'guess' in b ? b.guess : '-'} delay=${debriefDelay}${macsOk ? '' : ' -> 400 (session)'}${forced ? ' -> ' + forced : ''}`);
     if (!macsOk) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: SESSION_INVALID }) });
     await new Promise(r => setTimeout(r, debriefDelay));
+    // 'expired': the real route's answer for a session past its 24 hours
+    if (forced === 'expired') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'This session has expired. Start a new session.', code: 'session_expired' }) });
     if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     // Reveal the sealed strategy (and curveball), and score a Random game's guess, as the real route does
     if (sess.mode === 'client' && 'guess' in b) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Invalid guess' }) });
@@ -714,12 +726,12 @@ await check('debrief (no prep)'); await shot('03-debrief');
   assert(order.slice(0, 7).every(v => v !== null) && present.every((v, i) => i === 0 || v > present[i - 1]), `D0. order: competencies, next time, rewrites, language flags, overall score, strategy reveal, turn by turn ${JSON.stringify(order)}`);
   assert(await page.getByTestId('plan-chip').count() === 0, 'D5. no Plan chip in a game without prep');
   // Turn 4: You / Them / delta. Stub momentum is 40 + 6n after turn n, baseline 50, so turn 4 is +6, turn 1 is −4.
-  const row4 = page.getByTestId('turn-row-4').getByRole('button');
+  const row4 = page.getByTestId('turn-row-4').getByRole('button').first();
   await row4.click(); await page.waitForTimeout(200);
   const d4 = (await page.getByTestId('turn-detail-4').textContent()) || '';
   const delta4 = await page.getByTestId('turn-delta-4').textContent();
   const exp4 = (40 + 6 * 4) - (40 + 6 * 3);
-  await page.getByTestId('turn-row-1').getByRole('button').click(); await page.waitForTimeout(150);
+  await page.getByTestId('turn-row-1').getByRole('button').first().click(); await page.waitForTimeout(150);
   const delta1 = await page.getByTestId('turn-delta-1').textContent();
   assert(await row4.getAttribute('aria-expanded') === 'true' && d4.includes('You:' + sentByTurn[4].user) && d4.includes('Them:' + sentByTurn[4].them) && sentByTurn[4].them !== sentByTurn[3].them && delta4 === '+' + exp4 && delta1 === '\u22124',
     `D2. turn 4 shows its own You/Them text and delta ${delta4} (expected +${exp4}); turn 1 delta ${delta1} (expected \u22124)`);
@@ -738,8 +750,8 @@ await check('debrief (no prep)'); await shot('03-debrief');
   // Rewrite: the user's own words, then the stronger version; saved session carries the scorecard
   const rw = await page.evaluate(() => { const r = document.querySelector('[data-testid="rewrite"]'); return r ? r.textContent : ''; });
   const savedSc = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0]; return { v: s.schemaVersion, score: s.score, comps: s.scorecard && s.scorecard.competencies.length }; });
-  assert(/You said/.test(rw) && rw.includes(sentByTurn[4].user.split('.')[0]) && /Stronger/.test(rw) && savedSc.v === 2 && savedSc.score === STUB_OVERALL && savedSc.comps === 6,
-    `D7. rewrite shows "You said" (turn 4, verbatim) then "Stronger"; the saved session is schema 2 with the scorecard and the computed score ${JSON.stringify({ rw: rw.slice(0, 80), savedSc })}`);
+  assert(/You said/.test(rw) && rw.includes(sentByTurn[4].user.split('.')[0]) && /Stronger/.test(rw) && savedSc.v === 3 && savedSc.score === STUB_OVERALL && savedSc.comps === 6,
+    `D7. rewrite shows "You said" (turn 4, verbatim) then "Stronger"; the saved session is schema 3 with the scorecard and the computed score ${JSON.stringify({ rw: rw.slice(0, 80), savedSc })}`);
   {
     // L2a. Phones: the three debrief blocks stack in reading order, one column
     const b = await boxesOf(page, ['debrief-scorecard-column', 'debrief-detail-column', 'debrief-actions-column']);
@@ -1513,9 +1525,9 @@ rec('── 9. Client conversation ──');
     await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
     const o1 = await opening();
     const opensAfter = allApiBodies.filter(b => b.type === 'open').length - opensBefore;
-    assert(snap0 && snap0.v === 5 && snap0.opened === true && snap0.turnNumber === 0 && snap0.messages.length === 1 && snap0.messages[0].role === 'assistant' && snap0.replyMacs.length === 1
+    assert(snap0 && snap0.v === 6 && snap0.opened === true && snap0.turnNumber === 0 && snap0.messages.length === 1 && snap0.messages[0].role === 'assistant' && snap0.replyMacs.length === 1
         && /Resume your conversation \(Move 1 of 6\)/.test(banner) && o1.bubbles.length === 1 && o1.line === o0.line && o1.label === 'Neutral' && o1.reasons === 0 && opensAfter === 1,
-      `CL2c. a reload right after the opening resumes it from the snapshot (v5, opened, 0 turns), with no second open request ${JSON.stringify({ snap0: snap0 && { v: snap0.v, opened: snap0.opened, t: snap0.turnNumber, m: snap0.messages.length, macs: snap0.replyMacs.length }, banner: banner.slice(0, 60), o1, opensAfter })}`);
+      `CL2c. a reload right after the opening resumes it from the snapshot (v6, opened, 0 turns), with no second open request ${JSON.stringify({ snap0: snap0 && { v: snap0.v, opened: snap0.opened, t: snap0.turnNumber, m: snap0.messages.length, macs: snap0.replyMacs.length }, banner: banner.slice(0, 60), o1, opensAfter })}`);
   }
   const stances = [], reasons = [];
   let watcher = null, sendLabel = null, leave = null, snapshot = null, axes = null, bubbleLabel = null, meterColours = null, resumed = null;
@@ -1569,10 +1581,10 @@ rec('── 9. Client conversation ──');
     `CL4. the evaluator's reason (≤12 words) shows under the meter after each turn ${JSON.stringify(reasons)}`);
   assert(/^Leave this conversation\? It won't be saved\./.test(leave) && sendLabel === 'Final reply' && bubbleLabel >= 1,
     `CL5. client wording: header "New session" confirm, "Final reply", the client's name on bubbles ${JSON.stringify({ leave, sendLabel, bubbleLabel })}`);
-  assert(snapshot && snapshot.v === 5 && snapshot.mode === 'client' && snapshot.packId === 'renewal-price-rise' && snapshot.strategyChoice === 'random' && snapshot.isCustom === false
+  assert(snapshot && snapshot.v === 6 && snapshot.mode === 'client' && snapshot.packId === 'renewal-price-rise' && snapshot.strategyChoice === 'random' && snapshot.isCustom === false
       && snapshot.opened === true && snapshot.messages.length === 5 && snapshot.messages[0].content === PACK_OPENINGS['renewal-price-rise'] && snapshot.replyMacs.length === 3
       && JSON.stringify(snapshot.stanceReasons) === JSON.stringify([stanceReason(1), stanceReason(2)]),
-    `CL6. the in-progress snapshot (v5) keeps the mode, pack, the opening (first message and MAC) and each turn's stance reason ${JSON.stringify(snapshot && { v: snapshot.v, mode: snapshot.mode, packId: snapshot.packId, opened: snapshot.opened, m: snapshot.messages.length, macs: snapshot.replyMacs.length, strategyChoice: snapshot.strategyChoice, reasons: snapshot.stanceReasons })}`);
+    `CL6. the in-progress snapshot (v6) keeps the mode, pack, the opening (first message and MAC) and each turn's stance reason ${JSON.stringify(snapshot && { v: snapshot.v, mode: snapshot.mode, packId: snapshot.packId, opened: snapshot.opened, m: snapshot.messages.length, macs: snapshot.replyMacs.length, strategyChoice: snapshot.strategyChoice, reasons: snapshot.stanceReasons })}`);
   assert(resumed && resumed.beforeResume === 0 && resumed.reason === stanceReason(3) && resumed.label === 'Neutral',
     `CL6b. after a reload mid-game, the resumed meter shows the last turn's stance reason again ${JSON.stringify(resumed)}`);
   await page.waitForTimeout(3400);
@@ -1584,7 +1596,7 @@ rec('── 9. Client conversation ──');
   const pass = await page.getByTestId('pass-offer').count();
   const newSession = await page.getByRole('button', { name: 'New session', exact: true }).count();
   const guessLine = await page.getByTestId('guess-result').count();
-  await page.getByTestId('turn-row-2').getByRole('button').click(); await page.waitForTimeout(200);
+  await page.getByTestId('turn-row-2').getByRole('button').first().click(); await page.waitForTimeout(200);
   const row2 = ((await page.getByTestId('turn-detail-2').textContent()) || '').replace(/\s+/g, ' ');
   const row2Colour = await page.getByTestId('turn-delta-2').evaluate((el) => getComputedStyle(el).color);
   assert(/Client:/.test(row2) && /Stance \+18/.test(row2) && !/Them:|Momentum/.test(row2) && !greenOrRed.test(row2Colour),
@@ -1594,6 +1606,12 @@ rec('── 9. Client conversation ──');
   assert(row2Reason === `· ${stanceReason(2)}` && /Stance \+18 · Turn 2: heard the value/.test(row2)
       && savedTurns.length === 6 && savedTurns.every((t, i) => t.stanceReason === stanceReason(i + 1)),
     `CL8c. the stance reason sits next to the delta in the review's turn rows, and each turn's reason is saved with the session (one resumed mid-game) ${JSON.stringify({ row2Reason, saved: savedTurns.map((t) => t.stanceReason) })}`);
+  {
+    // PR10: a pack's turn 1 follows the client's signed opening, so it can be replayed like any later turn
+    const rows = { replay1: await page.getByTestId('replay-from-1').count(), startOver1: await page.getByTestId('start-over-1').count(), replay6: await page.getByTestId('replay-from-6').count() };
+    assert(rows.replay1 === 1 && rows.startOver1 === 0 && rows.replay6 === 1,
+      `RP0. a client pack's review offers "Replay from here" on every turn, turn 1 included (it follows the signed opening) ${JSON.stringify(rows)}`);
+  }
   await check('client / review'); await shot('13c-client-review');
   {
     await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(300);
@@ -1664,6 +1682,177 @@ rec('── 9. Client conversation ──');
     expectStubFailures = false; openStatuses = [];
     await reset();
   }
+}
+
+// ── PR10: replay from the turning point ──
+rec('── 14. Replay from a turn ──');
+{
+  await reset();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.getByTestId('mode-toggle').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(200);
+  await page.getByRole('button', { name: 'Medium', exact: true }).click(); await page.waitForTimeout(100);
+  await setPlanFirst(false);
+  await page.getByRole('button', { name: /^Random/ }).click(); await page.waitForTimeout(150);
+  await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(150);
+  turnIdx = 0; debriefDelay = 300; turnBodies = []; momentumByTurn = {};
+  const eventsAt = () => eventBodies.length;
+  await startBtn().click(); await page.waitForTimeout(700);
+  await play6('14a-original', { wait: 0 });
+  // The original game asks for the guess; skip it
+  await page.getByTestId('guess-question').waitFor({ timeout: 4000 });
+  await page.getByTestId('guess-question').getByRole('button', { name: 'Skip' }).click();
+  await page.getByTestId('competency-strip').waitFor({ timeout: 8000 }); await page.waitForTimeout(500);
+  const original = await latestSession();
+  const sessionsBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
+  const actual = lastSession.strategyId;
+  const originalToken = lastSession.token;
+  const originalTurn4 = sentByTurn[4].user;
+  const entry = { startOver1: await page.getByTestId('start-over-1').count(), replay1: await page.getByTestId('replay-from-1').count(),
+    replays: await page.locator('[data-testid^="replay-from-"]').count(), tryLine: await page.getByTestId('try-line').count() };
+  assert(entry.startOver1 === 1 && entry.replay1 === 0 && entry.replays === 5 && entry.tryLine === 1,
+    `RP1. the review offers "Start over" on turn 1 (a new session) and "Replay from here" on turns 2-6; each rewrite offers "Try this line" ${JSON.stringify(entry)}`);
+  await check('replay / review entry points'); await shot('14a-review-replay-buttons');
+
+  // Replay from turn 4
+  const bodiesBefore = allApiBodies.length, ev0 = eventsAt();
+  turnBodies = [];
+  await page.getByTestId('replay-from-4').click(); await page.waitForTimeout(500);
+  const restored = await page.evaluate(() => ({
+    users: [...document.querySelectorAll('[data-testid="bubble-user"]')].map(b => b.textContent.replace(/\s+/g, ' ').trim()),
+    them: document.querySelectorAll('[data-testid="bubble-assistant"]').length,
+    banner: (document.querySelector('[data-testid="replay-banner"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
+    strategy: (document.querySelector('[data-testid="replay-strategy"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
+    input: document.querySelector('textarea')?.value ?? null,
+    snap: JSON.parse(sessionStorage.getItem('tablestakes-inprogress') || 'null'),
+  }));
+  const startedEvent = eventBodies.slice(ev0).find(e => e.e === 'replay_started');
+  assert(restored.users.length === 3 && restored.them === 3 && /Replay from turn 4/.test(restored.banner) && restored.strategy === `They are playing ${STRATEGY_LABELS[actual]}.`
+      && restored.input === '' && allApiBodies.length === bodiesBefore
+      && restored.snap && restored.snap.v === 6 && restored.snap.turnNumber === 3 && restored.snap.replay && restored.snap.replay.fromTurn === 4 && restored.snap.replay.of === original.id
+      && restored.snap.replay.strategyId === actual && restored.snap.replyMacs.length === 3 && restored.snap.sessionToken === originalToken
+      && startedEvent && JSON.stringify(startedEvent.p) === JSON.stringify({ mode: 'personal', from_turn: 4 }),
+    `RP2. "Replay from here" on turn 4 restores turns 1-3 (no request), shows the revealed strategy from the start, and saves a v6 snapshot naming the original ${JSON.stringify({ ...restored, snap: restored.snap && { v: restored.snap.v, t: restored.snap.turnNumber, replay: restored.snap.replay && { ...restored.snap.replay, beforeLevels: undefined }, macs: restored.snap.replyMacs.length } , startedEvent })}`);
+  await check('replay / restored at turn 4'); await shot('14b-replay-restored');
+
+  // Play turns 4-6 again; turn 4 answers the objection
+  let watcher = null;
+  for (let t = 4; t <= 6; t++) {
+    await page.locator('textarea').last().fill(`Replay turn ${t}: I hear the freeze. If base is fixed this cycle, then 170K from January works for me.`);
+    await page.keyboard.press('Enter');
+    if (t === 6) watcher = watchReveal();
+    await page.waitForTimeout(850);
+  }
+  const rv = await watcher;
+  await page.getByTestId('replay-comparison').waitFor({ timeout: 8000 }); await page.waitForTimeout(400);
+  const sent = allApiBodies.slice(bodiesBefore);
+  const turns = sent.filter(b => b.type === 'turn');
+  const debriefs = sent.filter(b => b.type === 'debrief');
+  assert(turns.map(b => b.turnNumber).join(',') === '4,5,6' && turns.every(b => b.sessionToken === originalToken && b.replyMacs.length === b.turnNumber - 1 && !('strategyId' in b) && !('mode' in b))
+      && turns[0].messages.length === 7 && turns[0].messages[5].content === sentByTurn[3]?.them,
+    `RP3. the replay sends turns 4-6 in the same sealed session (the original token, one MAC per earlier turn), no new session ${JSON.stringify(turns.map(b => ({ n: b.turnNumber, macs: b.replyMacs.length, m: b.messages.length })))}`);
+  assert(rv && !rv.question && debriefs.length === 1 && !('guess' in debriefs[0]),
+    `RP4. a replay of a Random game never shows the guess and never sends one ${JSON.stringify({ question: rv && rv.question, debriefKeys: debriefs.map(b => Object.keys(b).sort().join('|')) })}`);
+  const cmp = await page.evaluate(() => ({
+    before: document.querySelector('[data-testid="replay-before-line"]')?.textContent || '',
+    after: document.querySelector('[data-testid="replay-after-line"]')?.textContent || '',
+    changes: [...document.querySelectorAll('[data-testid="replay-change"]')].map(li => li.textContent.trim()),
+    top: Math.round(document.querySelector('[data-testid="replay-comparison"]').getBoundingClientRect().top + scrollY),
+    strip: Math.round(document.querySelector('[data-testid="competency-strip"]').getBoundingClientRect().top + scrollY),
+    share: [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Share result'),
+    guessLine: !!document.querySelector('[data-testid="guess-result"]'),
+  }));
+  assert(cmp.before === originalTurn4 && /^Replay turn 4: I hear the freeze\./.test(cmp.after) && JSON.stringify(cmp.changes) === JSON.stringify(['Handling objections: Weak → Competent'])
+      && cmp.top < cmp.strip && !cmp.share && !cmp.guessLine,
+    `RP5. the replay's review opens with the turn-4 line before and now, and the one competency that changed (neutral copy); no share card or guess line ${JSON.stringify(cmp)}`);
+  const saved = await latestSession();
+  const count = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
+  const completedEvent = eventBodies.slice(ev0).find(e => e.e === 'replay_completed');
+  assert(saved.id !== original.id && saved.replayOf === original.id && saved.replayFromTurn === 4 && saved.schemaVersion === 3 && !saved.strategyGuess && count === sessionsBefore + 1
+      && completedEvent && JSON.stringify(completedEvent.p) === JSON.stringify({ mode: 'personal', from_turn: 4 }),
+    `RP6. the replay is saved as its own session (replayOf the original, from turn 4, schema 3, no guess); replay_completed carries the mode and turn only ${JSON.stringify({ replayOf: saved.replayOf, from: saved.replayFromTurn, v: saved.schemaVersion, count, sessionsBefore, completedEvent })}`);
+  await check('replay / review with comparison'); await shot('14c-replay-review');
+
+  // "Try this line": replays from the rewrite's turn with the stronger line in the composer
+  const rewriteBetter = await page.evaluate(() => {
+    const r = document.querySelector('[data-testid="rewrite"]');
+    return r ? r.querySelectorAll('p')[1].textContent : '';
+  });
+  await page.getByTestId('try-line').first().click(); await page.waitForTimeout(500);
+  const tried = { input: await page.locator('textarea').last().inputValue(), banner: ((await page.getByTestId('replay-banner').textContent().catch(() => '')) || '').replace(/\s+/g, ' '),
+    users: await page.getByTestId('bubble-user').count(), snap: await page.evaluate(() => JSON.parse(sessionStorage.getItem('tablestakes-inprogress') || 'null')) };
+  assert(rewriteBetter && tried.input === rewriteBetter && /Replay from turn 4/.test(tried.banner) && tried.users === 3 && tried.snap && tried.snap.replay && tried.snap.replay.of === original.id,
+    `RP7. "Try this line" replays from the rewrite's turn with the stronger line ready to edit; a replay of a replay names the same original ${JSON.stringify({ rewriteBetter, input: tried.input, banner: tried.banner.slice(0, 60), users: tried.users, of: tried.snap && tried.snap.replay && tried.snap.replay.of })}`);
+  await check('replay / try this line'); await shot('14d-try-this-line');
+
+  // A session past the server's 24 hours: the replay says so, with no Retry
+  expireTurns = true; expectStubFailures = true;
+  await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+  const stale = { alert: ((await page.getByRole('alert').first().textContent().catch(() => '')) || '').trim(), retry: await page.getByRole('button', { name: 'Retry', exact: true }).count(),
+    input: await page.locator('textarea').last().inputValue(), users: await page.getByTestId('bubble-user').count() };
+  assert(stale.alert === 'This session is too old to replay. Start a new one.' && stale.retry === 0 && stale.input === rewriteBetter && stale.users === 3,
+    `RP8. a replay whose session has expired says "This session is too old to replay. Start a new one." with no Retry, and keeps the line ${JSON.stringify(stale)}`);
+  await check('replay / too old'); await shot('14e-replay-too-old');
+  expireTurns = false;
+
+  // The session expires before the replay's analysis: the same message, no Retry, nothing saved
+  {
+    const storedBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
+    debriefStatuses = ['expired'];
+    await page.keyboard.press('Enter'); await page.waitForTimeout(850);
+    for (let t = 5; t <= 6; t++) {
+      await page.locator('textarea').last().fill(`Replay turn ${t}: base fixed this cycle, 170K from January.`);
+      await page.keyboard.press('Enter'); await page.waitForTimeout(850);
+    }
+    const card = page.getByTestId('debrief-failure');
+    await card.waitFor({ timeout: 8000 });
+    const expiredCard = { failure: await card.getAttribute('data-failure'), alert: ((await card.getByRole('alert').textContent().catch(() => '')) || '').trim(),
+      retry: await card.getByRole('button', { name: 'Retry analysis' }).count(), startOver: await card.getByRole('button', { name: 'Start over' }).count(),
+      stored: await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length) };
+    assert(expiredCard.failure === 'expired' && expiredCard.alert === 'This session is too old to replay. Start a new one.' && expiredCard.retry === 0
+        && expiredCard.startOver === 1 && expiredCard.stored === storedBefore,
+      `RP10. a replay whose session expires before its analysis says "This session is too old to replay. Start a new one." with no Retry analysis, and saves nothing ${JSON.stringify(expiredCard)}`);
+    await check('replay / analysis too old'); await shot('14e2-replay-analysis-too-old');
+    debriefStatuses = [];
+  }
+  expectStubFailures = false;
+  await reset();
+
+  // Setup reads games only: the History badge and "Last time" ignore the replay saved last
+  {
+    const back = await page.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]');
+      const games = all.filter(s => typeof s.replayFromTurn !== 'number');
+      const badge = [...document.querySelectorAll('header button')].map(b => b.textContent.trim()).find(t => /^History\d*$/.test(t)) || '';
+      return { all: all.length, games: games.length, newestIsReplay: typeof all[0]?.replayFromTurn === 'number', firstGameScore: games[0]?.score ?? null,
+        replayScore: all[0]?.score ?? null, badge, strip: (document.querySelector('[data-testid="return-strip"] p')?.textContent || '').trim() };
+    });
+    assert(back.newestIsReplay && back.all === back.games + 1 && back.badge === `History${back.games}`
+        && back.firstGameScore !== null && back.strip.startsWith(`Last time: ${back.firstGameScore} vs `),
+      `RP11. after a replay, setup's History badge counts games only and "Last time" names the last game, not the replay ${JSON.stringify(back)}`);
+  }
+
+  // History: the replay is nested under its original and kept out of the stats
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(700);
+  await page.getByTestId('history-mode').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(300);
+  const hist = await page.evaluate((origId) => {
+    const all = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]');
+    const personalGames = all.filter(s => (s.mode ?? 'personal') === 'personal' && typeof s.replayFromTurn !== 'number').length;
+    const group = document.querySelector('[data-testid="replay-group"]');
+    const prev = group && group.previousElementSibling;
+    const stats = [...document.querySelectorAll('.grid.grid-cols-3 > div')].map(d => d.innerText.replace(/\s+/g, ' ').trim());
+    return { groups: document.querySelectorAll('[data-testid="replay-group"]').length,
+      tags: group ? [...group.querySelectorAll('[data-testid="replay-tag"]')].map(t => t.textContent.trim()) : [],
+      parentIsCard: !!(prev && prev.classList.contains('session-card-enter')), parentTagged: !!(prev && prev.querySelector('[data-testid="replay-tag"]')),
+      note: (document.querySelector('[data-testid="history-replay-note"]')?.textContent || '').trim(), stats, personalGames,
+      origId, firstListed: document.querySelectorAll('.session-card-enter').length };
+  }, original.id);
+  assert(hist.groups === 1 && JSON.stringify(hist.tags) === JSON.stringify(['Replay from turn 4']) && hist.parentIsCard && !hist.parentTagged
+      && /^Replays are practice: listed under their original, and left out of the trend, averages and patterns\.$/.test(hist.note)
+      && hist.stats[0].toLowerCase() === `${hist.personalGames} sessions`,
+    `RP9. History nests the replay under its original game, says replays are left out, and counts games only ${JSON.stringify(hist)}`);
+  await page.locator('[data-testid="replay-group"]').scrollIntoViewIfNeeded();
+  await check('replay / history nesting'); await shot('14f-history-replay');
+  await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
 }
 
 // ── F8: a resumed game's next turn passes the real route's validation ──

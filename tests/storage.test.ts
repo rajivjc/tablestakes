@@ -30,6 +30,7 @@ import {
   currentMethodSessions,
   earlierScoringSessions,
   gameSessions,
+  capSessions,
   isReplay,
   SESSION_SCHEMA_VERSION,
   type DrillResult,
@@ -1201,6 +1202,51 @@ describe("replays (schemaVersion 3)", () => {
     delete g.replayFromTurn;
     const r = replaySession("r");
     expect(gameSessions([r, g]).map((s) => s.id)).toEqual(["g"]);
+  });
+
+  it("capSessions drops the oldest replays before any game, and never the newest", () => {
+    type Entry = { id: string; replayFromTurn?: number };
+    const g = (id: string): Entry => ({ id });
+    const r = (id: string): Entry => ({ id, replayFromTurn: 3 });
+    const list = [r("r-new"), g("g1"), r("r-mid"), g("g2"), r("r-old"), g("g3")];
+    expect(capSessions(list, 6).map((s) => s.id)).toEqual(list.map((s) => s.id));
+    expect(capSessions(list, 5).map((s) => s.id)).toEqual(["r-new", "g1", "r-mid", "g2", "g3"]);
+    expect(capSessions(list, 4).map((s) => s.id)).toEqual(["r-new", "g1", "g2", "g3"]);
+    // Only the newest replay is left: the oldest games go next
+    expect(capSessions(list, 3).map((s) => s.id)).toEqual(["r-new", "g1", "g2"]);
+    expect(capSessions([r("only"), g("a"), g("b")], 2).map((s) => s.id)).toEqual(["only", "a"]);
+  });
+
+  it("saving past the cap pushes out the oldest replay, not a game", () => {
+    saveSession(replaySession("r-old", { timestamp: "2026-12-01T00:00:00.000Z" }));
+    for (let i = 0; i < 49; i++) saveSession(session(`g${i}`));
+    expect(getSessions()).toHaveLength(50);
+    saveSession(session("g-new"));
+    const ids = getSessions().map((s) => s.id);
+    expect(ids).toHaveLength(50);
+    expect(ids).not.toContain("r-old");
+    expect(ids).toContain("g0");
+    expect(ids[0]).toBe("g-new");
+  });
+
+  it("a replay saved onto a full history of games is kept; the oldest game goes", () => {
+    for (let i = 0; i < 50; i++) saveSession(session(`g${i}`));
+    saveSession(replaySession("r-new"));
+    const ids = getSessions().map((s) => s.id);
+    expect(ids).toHaveLength(50);
+    expect(ids[0]).toBe("r-new");
+    expect(ids).not.toContain("g0");
+  });
+
+  it("an import past the cap drops the oldest replays before any game", () => {
+    const games = Array.from({ length: 50 }, (_, i) =>
+      sessionAt(`g${i}`, new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString())
+    );
+    const replays = [replaySession("r1", { timestamp: "2026-01-10T12:00:00.000Z" }), replaySession("r2", { timestamp: "2026-01-11T12:00:00.000Z" })];
+    expect(importHistory(exportText([...games, ...replays], []))).toMatchObject({ ok: true, sessions: 50, skipped: 2 });
+    const ids = getSessions().map((s) => s.id);
+    expect(ids).toHaveLength(50);
+    expect(ids.filter((id) => id.startsWith("r"))).toEqual([]);
   });
 
   it("saves, reads, exports and imports a replay with its original unchanged", () => {

@@ -235,14 +235,28 @@ export function isStorageAvailable(): boolean {
   }
 }
 
+/**
+ * Keep at most `cap` sessions (newest first). Over the cap the oldest replays go first, so
+ * practice retries never push a game out of history; then the oldest games. The newest session
+ * (the one just saved) is always kept.
+ */
+export function capSessions<T extends Pick<SessionResult, "replayFromTurn">>(sessions: readonly T[], cap = MAX_SESSIONS): T[] {
+  let excess = sessions.length - cap;
+  if (excess <= 0) return [...sessions];
+  const drop = new Set<number>();
+  for (let i = sessions.length - 1; i > 0 && excess > 0; i--) {
+    if (sessions[i] && isReplay(sessions[i])) {
+      drop.add(i);
+      excess--;
+    }
+  }
+  return sessions.filter((_, i) => !drop.has(i)).slice(0, cap);
+}
+
 export function saveSession(result: SessionResult): void {
   try {
     if (!isStorageAvailable()) return;
-    const sessions = getSessions();
-    sessions.unshift(result);
-    if (sessions.length > MAX_SESSIONS) {
-      sessions.length = MAX_SESSIONS;
-    }
+    const sessions = capSessions([result, ...getSessions()]);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
   } catch {
     // Fail silently
@@ -635,7 +649,7 @@ function mergeById<T extends { id: string }>(
   incoming: unknown[],
   sanitize: (raw: unknown) => T | null,
   time: (item: T) => number,
-  cap: number
+  cap: (sorted: T[]) => T[]
 ): { merged: T[]; added: number } {
   const seen = new Set(existing.map((item) => item?.id));
   const fresh: T[] = [];
@@ -645,7 +659,7 @@ function mergeById<T extends { id: string }>(
     seen.add(item.id);
     fresh.push(item);
   }
-  const merged = [...existing, ...fresh].sort((a, b) => time(b) - time(a)).slice(0, cap);
+  const merged = cap([...existing, ...fresh].sort((a, b) => time(b) - time(a)));
   const kept = new Set(merged);
   return { merged, added: fresh.filter((item) => kept.has(item)).length };
 }
@@ -669,8 +683,8 @@ export function importHistory(text: string): ImportResult {
   }
   if (!isStorageAvailable()) return { ok: false, error: IMPORT_SAVE_FAILED_MESSAGE };
 
-  const sessions = mergeById(getSessions(), data.sessions, sanitizeSession, sessionTime, MAX_SESSIONS);
-  const drills = mergeById(getDrillResults(), data.drills, sanitizeDrill, drillTime, MAX_DRILLS);
+  const sessions = mergeById(getSessions(), data.sessions, sanitizeSession, sessionTime, (s) => capSessions(s));
+  const drills = mergeById(getDrillResults(), data.drills, sanitizeDrill, drillTime, (d) => d.slice(0, MAX_DRILLS));
 
   // Write both or neither
   const previousSessions = localStorage.getItem(STORAGE_KEY);

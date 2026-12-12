@@ -205,6 +205,8 @@ await page.route('**/api/negotiate', async route => {
     apiCalls.push(`debrief prepPlan=${b.prepPlan ? 'YES' : '-'} guess=${'guess' in b ? b.guess : '-'} delay=${debriefDelay}${macsOk ? '' : ' -> 400 (session)'}${forced ? ' -> ' + forced : ''}`);
     if (!macsOk) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: SESSION_INVALID }) });
     await new Promise(r => setTimeout(r, debriefDelay));
+    // 'expired': the real route's answer for a session past its 24 hours
+    if (forced === 'expired') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'This session has expired. Start a new session.', code: 'session_expired' }) });
     if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     // Reveal the sealed strategy (and curveball), and score a Random game's guess, as the real route does
     if (sess.mode === 'client' && 'guess' in b) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Invalid guess' }) });
@@ -1790,8 +1792,44 @@ rec('── 14. Replay from a turn ──');
   assert(stale.alert === 'This session is too old to replay. Start a new one.' && stale.retry === 0 && stale.input === rewriteBetter && stale.users === 3,
     `RP8. a replay whose session has expired says "This session is too old to replay. Start a new one." with no Retry, and keeps the line ${JSON.stringify(stale)}`);
   await check('replay / too old'); await shot('14e-replay-too-old');
-  expireTurns = false; expectStubFailures = false;
+  expireTurns = false;
+
+  // The session expires before the replay's analysis: the same message, no Retry, nothing saved
+  {
+    const storedBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
+    debriefStatuses = ['expired'];
+    await page.keyboard.press('Enter'); await page.waitForTimeout(850);
+    for (let t = 5; t <= 6; t++) {
+      await page.locator('textarea').last().fill(`Replay turn ${t}: base fixed this cycle, 170K from January.`);
+      await page.keyboard.press('Enter'); await page.waitForTimeout(850);
+    }
+    const card = page.getByTestId('debrief-failure');
+    await card.waitFor({ timeout: 8000 });
+    const expiredCard = { failure: await card.getAttribute('data-failure'), alert: ((await card.getByRole('alert').textContent().catch(() => '')) || '').trim(),
+      retry: await card.getByRole('button', { name: 'Retry analysis' }).count(), startOver: await card.getByRole('button', { name: 'Start over' }).count(),
+      stored: await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length) };
+    assert(expiredCard.failure === 'expired' && expiredCard.alert === 'This session is too old to replay. Start a new one.' && expiredCard.retry === 0
+        && expiredCard.startOver === 1 && expiredCard.stored === storedBefore,
+      `RP10. a replay whose session expires before its analysis says "This session is too old to replay. Start a new one." with no Retry analysis, and saves nothing ${JSON.stringify(expiredCard)}`);
+    await check('replay / analysis too old'); await shot('14e2-replay-analysis-too-old');
+    debriefStatuses = [];
+  }
+  expectStubFailures = false;
   await reset();
+
+  // Setup reads games only: the History badge and "Last time" ignore the replay saved last
+  {
+    const back = await page.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]');
+      const games = all.filter(s => typeof s.replayFromTurn !== 'number');
+      const badge = [...document.querySelectorAll('header button')].map(b => b.textContent.trim()).find(t => /^History\d*$/.test(t)) || '';
+      return { all: all.length, games: games.length, newestIsReplay: typeof all[0]?.replayFromTurn === 'number', firstGameScore: games[0]?.score ?? null,
+        replayScore: all[0]?.score ?? null, badge, strip: (document.querySelector('[data-testid="return-strip"] p')?.textContent || '').trim() };
+    });
+    assert(back.newestIsReplay && back.all === back.games + 1 && back.badge === `History${back.games}`
+        && back.firstGameScore !== null && back.strip.startsWith(`Last time: ${back.firstGameScore} vs `),
+      `RP11. after a replay, setup's History badge counts games only and "Last time" names the last game, not the replay ${JSON.stringify(back)}`);
+  }
 
   // History: the replay is nested under its original and kept out of the stats
   await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(700);

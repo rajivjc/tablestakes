@@ -8,7 +8,8 @@ import StatsRow from "@/components/StatsRow";
 import type { SessionResult } from "@/lib/storage";
 import type { Rewrite } from "@/lib/scorecard";
 import { COMPETENCY_IDS, type CompetencyId } from "@/lib/rubric";
-import { levelsOf } from "@/lib/replay";
+import { levelsOf, REPLAY_TOO_OLD, REPLAY_UNAVAILABLE } from "@/lib/replay";
+import DebriefFailureCard from "@/components/DebriefFailureCard";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -157,5 +158,39 @@ describe("History: replays", () => {
     expect(t).toContain("1 Sessions");
     expect(t).toContain("40 Avg Score");
     expect(t).toContain("40 Best Score");
+  });
+});
+
+describe("DebriefFailureCard", () => {
+  it("a failed analysis offers Retry and Start over", () => {
+    const html = renderToStaticMarkup(
+      <DebriefFailureCard failure="failed" isClient={false} isAnalyzing={false} onRetry={noop} onStartOver={noop} />
+    );
+    expect(text(html)).toContain("The analysis didn't come back.");
+    expect(text(html)).toContain("Your six moves are kept. Nothing has been saved to history yet.");
+    expect(html).toContain("Retry analysis");
+    expect(html).toContain("Start over");
+  });
+
+  it("client wording counts replies", () => {
+    const html = renderToStaticMarkup(
+      <DebriefFailureCard failure="failed" isClient isAnalyzing={false} onRetry={noop} onStartOver={noop} />
+    );
+    expect(text(html)).toContain("Your six replies are kept.");
+  });
+
+  it("an expired replay shows the replay message and no Retry", () => {
+    const html = renderToStaticMarkup(
+      <DebriefFailureCard failure="expired" isClient={false} isAnalyzing={false} onRetry={noop} onStartOver={noop} />
+    );
+    expect(text(html)).toContain(REPLAY_TOO_OLD);
+    expect(html).not.toContain("Retry analysis");
+    expect(html).not.toContain("didn&#x27;t come back");
+    expect(html).toContain("Start over");
+    expect(html).toContain('data-failure="expired"');
+  });
+
+  it("the unavailable message points to a new game", () => {
+    expect(REPLAY_UNAVAILABLE).toBe("This game can't be replayed. Start a new one.");
   });
 });

@@ -25,6 +25,9 @@ import type { Mode } from "./modes";
 /** Shown when the session behind a review is too old for the server to continue. */
 export const REPLAY_TOO_OLD = "This session is too old to replay. Start a new one.";
 
+/** Shown when the finished game cannot be put back together for a replay (an inconsistent game). */
+export const REPLAY_UNAVAILABLE = "This game can't be replayed. Start a new one.";
+
 /** The server's session lifetime (lib/server/sessionSeal.ts SESSION_TTL_MS). */
 export const REPLAY_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /**

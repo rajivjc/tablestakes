@@ -14,6 +14,7 @@ import {
   isStorageAvailable,
   getSessions,
   getDrillResults,
+  gameSessions,
   type SessionResult,
   type Annotation,
   SESSION_SCHEMA_VERSION,
@@ -27,6 +28,7 @@ import { IN_PROGRESS_VERSION, clearInProgress, loadInProgress, saveInProgress, t
 import { requestOpening, splitOpening, wireMacs, wireMessages, type Opening } from "@/lib/opening";
 import {
   REPLAY_TOO_OLD,
+  REPLAY_UNAVAILABLE,
   asksStrategyGuess,
   canReplayFrom,
   firstReplayTurn,
@@ -37,6 +39,7 @@ import {
   type ReplayOrigin,
 } from "@/lib/replay";
 import ReplayComparison, { ReplayBanner } from "@/components/ReplayComparison";
+import DebriefFailureCard, { type DebriefFailure } from "@/components/DebriefFailureCard";
 import MomentumMeter from "@/components/MomentumMeter";
 import { TypingIndicator } from "@/components/ChatBubble";
 import ChatTranscript from "@/components/ChatTranscript";
@@ -314,7 +317,8 @@ export default function Home() {
   const [expandedTurns, setExpandedTurns] = useState<number[]>([]);
 
   // Failure and limit states
-  const [debriefFailed, setDebriefFailed] = useState(false);
+  // Why the debrief request failed: "failed" (Retry offered) or "expired" (a replay past 24 hours)
+  const [debriefFailed, setDebriefFailed] = useState<DebriefFailure | null>(null);
   const [limitMessage, setLimitMessage] = useState<string | null>(null);
   const [failedTurnText, setFailedTurnText] = useState<string | null>(null);
   const failureCardRef = useRef<HTMLDivElement>(null);
@@ -412,7 +416,8 @@ export default function Home() {
   // current after a Clear or Import in History (no reload needed).
   useEffect(() => {
     if (screen !== "setup" || !storageAvailable) return;
-    const sessions = getSessions();
+    // Games only: a replay is practice and never the "last time", the badge count or a pattern
+    const sessions = gameSessions(getSessions());
     const drills = getDrillResults();
     setSessionCount(sessions.length);
     setLastGame(
@@ -584,7 +589,7 @@ export default function Home() {
     setMomentumHistory([50]);
     setStanceReasons([]);
     setError(null);
-    setDebriefFailed(false);
+    setDebriefFailed(null);
     setLimitMessage(null);
     setFailedTurnText(null);
     sessionSavedRef.current = false;
@@ -729,7 +734,7 @@ export default function Home() {
 
       saveSession(result);
       savedSessionIdRef.current = result.id;
-      setSessionCount((prev) => prev + 1);
+      if (!replayOrigin) setSessionCount((prev) => prev + 1);
       setShowToast(true);
     },
     [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan, mode, opening, replayOrigin]
@@ -873,7 +878,8 @@ export default function Home() {
   const requestDebrief = async (finalMessages: Message[], macs: string[], token: string | null = sessionToken) => {
     if (!token) return;
     setIsAnalyzing(true);
-    setDebriefFailed(false);
+    setDebriefFailed(null);
+    let failure: DebriefFailure = "failed";
     const analyzingSince = Date.now();
     // Keep the overlay up for at least ANALYZING_MIN_MS so it never just flickers.
     const holdOverlay = () =>
@@ -895,8 +901,12 @@ export default function Home() {
         }),
       });
 
-      if (!res.ok) trackApiFailure("debrief", res.status);
-      if (!res.ok) throw new Error("Analysis failed");
+      if (!res.ok) {
+        trackApiFailure("debrief", res.status);
+        // A replay whose session has passed the server's 24 hours: no Retry, it cannot succeed
+        if (replayOrigin && replayExpiredMessage(res.status, await res.json().catch(() => ({})))) failure = "expired";
+        throw new Error("Analysis failed");
+      }
 
       const data = readDebrief(await res.json(), finalMessages, mode, activePack?.id ?? null);
       if (!data) throw new Error("Analysis failed");
@@ -905,7 +915,7 @@ export default function Home() {
     } catch {
       track("debrief_failed", {});
       await holdOverlay();
-      setDebriefFailed(true);
+      setDebriefFailed(failure);
     } finally {
       setIsAnalyzing(false);
     }
@@ -1036,7 +1046,11 @@ export default function Home() {
       fromTurn,
       opened
     );
-    if (!restored) return;
+    if (!restored) {
+      setReplayError(REPLAY_UNAVAILABLE);
+      requestAnimationFrame(() => replayErrorRef.current?.scrollIntoView({ block: "center" }));
+      return;
+    }
     const revealed = mode === "personal" && STRATEGIES.some((s) => s.id === debrief.strategy) ? debrief.strategy ?? null : null;
     setReplayOrigin({
       // A replay of a replay names the same original game
@@ -1060,7 +1074,7 @@ export default function Home() {
     setCurveballTurn(restored.curveball ? restored.curveball.turn : null);
     setDebrief(null);
     setError(null);
-    setDebriefFailed(false);
+    setDebriefFailed(null);
     setLimitMessage(null);
     setFailedTurnText(null);
     setReplayError(null);
@@ -1080,7 +1094,9 @@ export default function Home() {
   // a Random opponent and a Hard curveball are picked again), optionally with a line ready.
   const startOver = (prefill?: string) => {
     if (!scenario.trim()) return;
-    track("start", { mode: "skip" });
+    // The plan is kept (and graded again), so a planned game starts over as a planned one
+    const startMode = prepPlan ? "prep" : "skip";
+    track("start", { mode: startMode });
     setExpandedTurns([]);
     setShowToast(false);
     startNegotiation();
@@ -1132,7 +1148,7 @@ export default function Home() {
     setCurveballTurn(g.curveballId ? g.curveballTurn : null);
     setDebrief(null);
     setError(null);
-    setDebriefFailed(false);
+    setDebriefFailed(null);
     setLimitMessage(null);
     setFailedTurnText(null);
     setUserInput("");
@@ -1283,7 +1299,7 @@ export default function Home() {
     setCurveballTurn(null);
     setError(null);
     setUserInput("");
-    setDebriefFailed(false);
+    setDebriefFailed(null);
     setLimitMessage(null);
     setFailedTurnText(null);
     sessionSavedRef.current = false;
@@ -1967,33 +1983,14 @@ export default function Home() {
 
               {/* Debrief request failed after the last turn */}
               {!isAnalyzing && debriefFailed && (
-                <div
-                  ref={failureCardRef}
-                  data-testid="debrief-failure"
-                  className="mt-4 bg-surface-raised border border-danger/30 rounded-lg p-4 space-y-3"
-                >
-                  <p role="alert" className="text-sm text-gray-200">
-                    The analysis didn&apos;t come back.
-                  </p>
-                  <p className="text-xs text-muted">
-                    {isClient ? "Your six replies are kept." : "Your six moves are kept."} Nothing has been saved to history yet.
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => requestDebrief(messages, replyMacs)}
-                      disabled={isAnalyzing}
-                      className="btn-primary flex-1 min-h-[44px] rounded-lg text-sm"
-                    >
-                      Retry analysis
-                    </button>
-                    <button
-                      onClick={requestNewGame}
-                      className="flex-1 min-h-[44px] rounded-lg text-sm text-muted border border-subtle hover:border-muted hover:text-gray-200 transition-colors"
-                    >
-                      Start over
-                    </button>
-                  </div>
-                </div>
+                <DebriefFailureCard
+                  cardRef={failureCardRef}
+                  failure={debriefFailed}
+                  isClient={isClient}
+                  isAnalyzing={isAnalyzing}
+                  onRetry={() => requestDebrief(messages, replyMacs)}
+                  onStartOver={requestNewGame}
+                />
               )}
 
               <div ref={chatEndRef} />

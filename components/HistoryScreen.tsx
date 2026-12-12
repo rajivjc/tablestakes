@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, type ChangeEvent } from "react";
 import {
   getSessions,
+  getDrillResults,
   clearSessions,
   exportHistory,
   importHistory,
@@ -10,7 +11,10 @@ import {
   IMPORT_NOT_EXPORT_MESSAGE,
   IMPORT_TOO_LARGE_MESSAGE,
   type SessionResult,
+  type DrillResult,
 } from "@/lib/storage";
+import { skillProfile, hasSkillEvidence } from "@/lib/skills";
+import SkillRadar from "./SkillRadar";
 import { detectPatterns } from "@/lib/patterns";
 import ScoreTrend from "./ScoreTrend";
 import StatsRow from "./StatsRow";
@@ -34,6 +38,8 @@ function plural(n: number, one: string, many: string): string {
 
 export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenProps) {
   const [sessions, setSessions] = useState<SessionResult[]>([]);
+  // Read for the skill radar only; DrillHistory keeps its own list
+  const [drills, setDrills] = useState<DrillResult[]>([]);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [activeTab, setActiveTab] = useState<HistoryTab>("negotiations");
   const [transferStatus, setTransferStatus] = useState<TransferStatus>(null);
@@ -43,6 +49,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
 
   useEffect(() => {
     setSessions(getSessions());
+    setDrills(getDrillResults());
   }, []);
 
   // Once per mount; the ref keeps StrictMode's double effect from logging twice
@@ -87,6 +94,7 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
       return;
     }
     setSessions(getSessions());
+    setDrills(getDrillResults());
     setDrillsVersion((v) => v + 1);
     setTransferStatus({
       kind: "ok",
@@ -141,6 +149,9 @@ export default function HistoryScreen({ onBack, onNewSession }: HistoryScreenPro
           Drills
         </button>
       </div>
+
+      {/* Skill radar: both tabs, once there is enough history */}
+      {hasSkillEvidence(sessions.length, drills.length) && <SkillRadar profile={skillProfile(sessions, drills)} />}
 
       {/* Tab content */}
       {activeTab === "negotiations" && (

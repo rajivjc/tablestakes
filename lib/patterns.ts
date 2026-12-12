@@ -164,8 +164,8 @@ export const RECOMMENDATION_WINDOW = 5;
 
 const DRILL_ORDER: DrillType[] = DRILL_TYPES.map((d) => d.type);
 
-/** Keywords that tie free-text debrief lines to a drill type. Checked case-insensitively. */
-const SKILL_KEYWORDS: Record<DrillType, RegExp> = {
+/** Keywords that tie free-text debrief lines to a drill type. Checked case-insensitively. Shared with lib/skills.ts. */
+export const SKILL_KEYWORDS: Record<DrillType, RegExp> = {
   anchoring: /\banchor|opening (offer|number|ask|move|position)|first (number|offer)|name[sd]? a (number|figure|price)|specific (number|figure|ask)/i,
   countering: /\bcounter|concession|conced|gave (ground|in|away)|caved|push(ed|ing)? back|trade[sd]?\b|trading|in return|reciproc/i,
   'walking-away': /walk[- ]?away|\bbatna\b|alternative|\bfloor\b|bottom line|\bleave\b|\bleaving\b|competing offer|other options?/i,

@@ -1,0 +1,13 @@
+import { ImageResponse } from "next/og";
+import { IconMark, loadIconFont } from "@/lib/ogCard";
+
+// PWA icon for app/manifest.ts, prerendered at build time.
+export const dynamic = "force-static";
+
+export async function GET() {
+  return new ImageResponse(<IconMark size={512} glyph={0.9} />, {
+    width: 512,
+    height: 512,
+    fonts: await loadIconFont(),
+  });
+}

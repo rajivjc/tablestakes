@@ -23,6 +23,7 @@ import HistoryScreen from "@/components/HistoryScreen";
 import DrillPicker from "@/components/DrillPicker";
 import DrillActive from "@/components/DrillActive";
 import PrepScreen, { type PrepPlan } from "@/components/PrepScreen";
+import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
 
 const TOTAL_TURNS = 6;
 const ANALYZING_MIN_MS = 800;
@@ -146,6 +147,7 @@ export default function Home() {
 
   // Check localStorage availability on mount
   useEffect(() => {
+    trackLandingView();
     const available = isStorageAvailable();
     setStorageAvailable(available);
     if (available) {
@@ -192,10 +194,12 @@ export default function Home() {
       setSelectedPreset(id);
       setScenario(s.briefing);
       setIsCustomScenario(false);
+      track("scenario_selected", { kind: "preset" });
     }
   };
 
   const selectCustom = () => {
+    if (!isCustomScenario) track("scenario_selected", { kind: "custom" });
     setSelectedPreset(null);
     setScenario("");
     setIsCustomScenario(true);
@@ -205,6 +209,7 @@ export default function Home() {
   // Primary CTA: plan first routes to prep, otherwise straight into the negotiation
   const startFromSetup = () => {
     if (!scenario.trim()) return;
+    track("start", { mode: planFirst ? "prep" : "skip" });
     if (planFirst) {
       setScreen("prep");
     } else {
@@ -221,6 +226,7 @@ export default function Home() {
       setSelectedPreset(match.id);
       setIsCustomScenario(false);
     } else {
+      if (!isCustomScenario) track("scenario_selected", { kind: "custom" });
       setSelectedPreset(null);
       setIsCustomScenario(true);
     }
@@ -352,6 +358,7 @@ export default function Home() {
     setTurnNumber(currentTurn);
     setIsLoading(true);
     setError(null);
+    track("turn_sent", { n: currentTurn });
 
     try {
       const res = await fetch("/api/negotiate", {
@@ -371,6 +378,7 @@ export default function Home() {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        trackApiFailure("turn", res.status);
         throw new Error(data.error || "Request failed");
       }
 
@@ -425,6 +433,7 @@ export default function Home() {
         }),
       });
 
+      if (!res.ok) trackApiFailure("debrief", res.status);
       if (!res.ok) throw new Error("Analysis failed");
 
       const data: DebriefData = await res.json();
@@ -433,6 +442,7 @@ export default function Home() {
       setRevealStage(0);
       setDebrief(data);
       setScreen("debrief");
+      track("debrief_viewed", { score_bucket: scoreBucket(data.overallScore), difficulty });
 
       // Save session to localStorage
       // Use current momentumHistory + capture at this point
@@ -441,6 +451,7 @@ export default function Home() {
         return prev;
       });
     } catch {
+      track("debrief_failed", {});
       await holdOverlay();
       setError("Failed to analyze your negotiation. Refresh and try again.");
     } finally {
@@ -480,6 +491,7 @@ export default function Home() {
     : "";
 
   const handleShare = async (platform: "linkedin" | "x" | "copy") => {
+    track("share_clicked", { platform: platform === "linkedin" ? "li" : platform });
     if (platform === "copy") {
       await navigator.clipboard.writeText(shareText);
       setCopied(true);
@@ -496,6 +508,7 @@ export default function Home() {
 
   const handleDownload = async () => {
     if (!debriefRef.current || isSaving) return;
+    track("share_clicked", { platform: "download" });
     setIsSaving(true);
     try {
       const html2canvas = (await import("html2canvas")).default;
@@ -540,10 +553,12 @@ export default function Home() {
 
   // Drill navigation
   const startDrillPicker = () => {
+    track("start", { mode: "drill" });
     setScreen("drill-picker");
   };
 
   const startDrill = (type: DrillType) => {
+    track("drill_started", { type });
     setActiveDrillType(type);
     setScreen("drill-active");
   };

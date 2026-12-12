@@ -60,6 +60,8 @@ const page = await ctx.newPage();
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 page.on('pageerror', (e) => consoleErrors.push('pageerror: ' + e.message));
 page.on('dialog', async (d) => { dialogs.push(d.message()); await d.dismiss(); });
+const analyticsLogs = [];
+page.on('console', (m) => { if (m.text().startsWith('[analytics]')) analyticsLogs.push(m.text()); });
 // Imported data must never be sent anywhere: record any API call and fail it
 await page.route('**/api/**', (route) => { apiCalls.push(route.request().url()); return route.fulfill({ status: 500, body: '{}' }); });
 
@@ -83,7 +85,8 @@ async function importFile(name, contents, mimeType = 'application/json') {
 
 // ── Seed and open History ──
 rec('── 0. Seed 3 sessions + 2 drills, open History ──');
-await page.goto(BASE, { waitUntil: 'networkidle' });
+// debug_analytics=1 so the export event can be checked (ANL-1); it only adds console.debug lines
+await page.goto(`${BASE}/?debug_analytics=1`, { waitUntil: 'networkidle' });
 await page.evaluate(([sk, dk, s, d]) => { localStorage.setItem(sk, s); localStorage.setItem(dk, d); },
   [SESSIONS_KEY, DRILLS_KEY, JSON.stringify(seedSessions), JSON.stringify(seedDrills)]);
 await page.reload({ waitUntil: 'networkidle' });
@@ -107,6 +110,7 @@ const exportPath = path.join(OUT, download.suggestedFilename());
 await download.saveAs(exportPath);
 const exported = JSON.parse(fs.readFileSync(exportPath, 'utf8'));
 expectTrue('download filename is tablestakes-history-YYYY-MM-DD.json', /^tablestakes-history-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), download.suggestedFilename());
+expectTrue('Export logs history_exported once (no props)', analyticsLogs.filter((l) => l.startsWith('[analytics] history_exported')).join('|') === '[analytics] history_exported {}', analyticsLogs.join(' | '));
 expectTrue('export has version 1, exportedAt, 3 sessions and 2 drills',
   exported.version === 1 && typeof exported.exportedAt === 'string' && exported.sessions.length === 3 && exported.drills.length === 2,
   `version=${exported.version} sessions=${exported.sessions?.length} drills=${exported.drills?.length}`);

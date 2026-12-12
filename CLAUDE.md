@@ -16,10 +16,10 @@ Multi-turn negotiation simulator + targeted drill trainer. The user negotiates a
 - Vitest 5.1.2 — tests in `tests/`, config in `vitest.config.ts`; no network, SDK mocked
 - Playwright smoke scripts in `scripts/` (global Playwright, not a project dependency)
 - Vercel deployment at tablestakes-sage.vercel.app
-- No database, no auth, no cookies. localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game)
+- No accounts, no auth, no cookies, no database of games. Server-side state is only the daily rate-limit counters in Supabase (hashed IPs, ≤2 days). localStorage: `tablestakes_sessions` (cap 50), `tablestakes-drills` (cap 100), `tablestakes-prefs` (Plan first). sessionStorage: `tablestakes-inprogress` (refresh-safe game)
 
 ## Architecture
-`app/page.tsx` is a single-page app with state-driven screens: Setup → Prep (optional, "Plan first") → Negotiation → Debrief, plus History (Negotiations / Drills tabs) and Drill Picker → Drill. Static `/about` page.
+`app/page.tsx` is a single-page app with state-driven screens: Setup → Prep (optional, "Plan first") → Negotiation → Debrief, plus History (Negotiations / Drills tabs) and Drill Picker → Drill. Static `/about`, `/privacy` and `/terms` pages.
 
 One AI route, `POST /api/negotiate`, dispatches on `type`:
 - `"turn"` — 2 parallel calls: negotiator (opponent in character) + momentum evaluator (0–100). On Hard a curveball (one of 6) is injected on turn 3 or 4.
@@ -39,6 +39,7 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - `app/layout.tsx` — fonts via `next/font/local` from `app/fonts/` (vendored latin woff2, OFL; CSS variables used by Tailwind `fontFamily`), metadata, viewport, `appleWebApp`, WebApplication JSON-LD
 - `app/manifest.ts`, `app/icons/*/route.tsx`, `app/icon.tsx`, `app/apple-icon.tsx`, `app/opengraph-image.tsx`, `app/twitter-image.tsx`, `app/sitemap.ts` — PWA manifest and images
 - `app/about/page.tsx` — architecture, prompt design, safety and privacy explained
+- `app/privacy/page.tsx`, `app/terms/page.tsx` — legal pages; operator name, LinkedIn URL, contact email, governing law and minimum age live in `lib/legal.ts`
 - `lib/prompts.ts` — all system prompts (negotiator, momentum, debrief, drill)
 - `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `debrief` (model id, `max_tokens`, message shaping, shared with the eval). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
 - `lib/strategies.ts`, `lib/difficulty.ts`, `lib/scenarios.ts`, `lib/curveballs.ts`, `lib/drillScenarios.ts` — client-safe ids, labels and display text (4 strategies, 3 tiers, 3 presets with stake and counterpart role, 6 curveballs, 16 drills)

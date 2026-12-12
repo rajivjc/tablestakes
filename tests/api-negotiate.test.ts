@@ -1085,3 +1085,92 @@ describe("SDK failures", () => {
     expect(consoleError.mock.calls[0][0]).toBe("API error:");
   });
 });
+
+describe("shared rate-limit store (Supabase)", () => {
+  const STORE = "https://example-ref.supabase.co";
+  let storeFetch: ReturnType<typeof vi.fn>;
+
+  function storeAnswers(answer: unknown, status = 200) {
+    storeFetch.mockResolvedValue(new Response(JSON.stringify(answer), { status }));
+  }
+  function sentBody(call = 0): Record<string, unknown> {
+    return JSON.parse((storeFetch.mock.calls[call][1] as RequestInit).body as string);
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("SUPABASE_URL", STORE);
+    vi.stubEnv("SUPABASE_SECRET_KEY", "sb_secret_test_only");
+    storeFetch = vi.fn();
+    vi.stubGlobal("fetch", storeFetch);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("turn 1: one store call counting a new session, with a hashed IP; then the model is called", async () => {
+    storeAnswers("ok");
+    mockTurnReplies('{"message":"Make me an offer."}', '{"score":50}');
+    const res = await POST(makeRequest(turnBody(), { ip: "198.51.100.90" }));
+    expect(res.status).toBe(200);
+    expect(storeFetch).toHaveBeenCalledTimes(1);
+    expect(storeFetch.mock.calls[0][0]).toBe(`${STORE}/rest/v1/rpc/take_tokens`);
+    const body = sentBody();
+    expect(body.p_new_session).toBe(true);
+    expect(body.p_ip_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(body)).not.toContain("198.51.100.90");
+    expect(body).toMatchObject({
+      p_ip_session_limit: 15,
+      p_ip_request_limit: 100,
+      p_global_session_limit: 500,
+      p_global_request_limit: 3500,
+    });
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it("drill: counts a request, not a session", async () => {
+    storeAnswers("ok");
+    mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
+    expect((await POST(makeRequest(drillBody()))).status).toBe(200);
+    expect(sentBody().p_new_session).toBe(false);
+  });
+
+  it("maps each refusal to the existing 429 message and never calls the model", async () => {
+    const cases: [string, string][] = [
+      ["ip_sessions", "Daily session limit reached. Come back tomorrow."],
+      ["ip_requests", "Too many requests. Come back tomorrow."],
+      ["global_sessions", "Service is at capacity. Try again later."],
+      ["global_requests", "Service is at capacity. Try again later."],
+    ];
+    for (const [answer, message] of cases) {
+      storeAnswers(answer);
+      const res = await POST(makeRequest(turnBody()));
+      expect(res.status).toBe(429);
+      expect(await res.json()).toEqual({ error: message });
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the store errors, answers oddly or is unreachable", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const capacity = { error: "Service is at capacity. Try again later." };
+    storeAnswers({ message: "boom" }, 500);
+    let res = await POST(makeRequest(drillBody()));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual(capacity);
+    storeAnswers("something else");
+    res = await POST(makeRequest(debriefBody()));
+    expect(res.status).toBe(429);
+    storeFetch.mockRejectedValue(new TypeError("fetch failed"));
+    res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual(capacity);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("does not touch the store for a request that fails validation", async () => {
+    storeAnswers("ok");
+    const res = await POST(makeRequest(turnBody({ strategyId: "no-such-strategy" })));
+    expect(res.status).toBe(400);
+    expect(storeFetch).not.toHaveBeenCalled();
+  });
+});

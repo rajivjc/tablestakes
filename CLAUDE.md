@@ -43,7 +43,8 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - `lib/server/*` — server-only prompt data: `strategies` (behaviour fragments), `difficulty` (modifiers), `curveballs` (instructions), `drillGrading` (criteria), `debrief` (model id, `max_tokens`, message shaping, shared with the eval). Each imports `server-only`: a client import fails the build (Next resolves it; Vitest and the eval hook map it to an empty module)
 - `lib/strategies.ts`, `lib/difficulty.ts`, `lib/scenarios.ts`, `lib/curveballs.ts`, `lib/drillScenarios.ts` — client-safe ids, labels and display text (4 strategies, 3 tiers, 3 presets with stake and counterpart role, 6 curveballs, 16 drills)
 - `lib/security.ts` — injection detection, PII redaction, input validation
-- `lib/rateLimit.ts` — sessions: IP 15/day + global 500/day; requests: IP 100/day + global 3,500/day, counted only after validation; separate `/card` bucket: 60 renders/hour per IP
+- `lib/rateLimit.ts` — limits and the in-memory fallback: sessions IP 15/day + global 500/day; requests IP 100/day + global 3,500/day, counted only after validation; separate `/card` bucket: 60 renders/hour per IP
+- `lib/server/sharedRateLimit.ts` — `takeUsage(ip, newSession)`: with `SUPABASE_URL` + `SUPABASE_SECRET_KEY` set, one call per valid request to the Supabase function `public.take_tokens` (atomic, UTC days, HMAC'd IP, rows kept ≤2 days, service role only); fails closed (429) if the store is unreachable; without the variables it uses the in-memory counters
 - `lib/parseResponse.ts` — JSON parsers with safe fallbacks (negotiator, debrief, drill)
 - `lib/storage.ts` — localStorage history; every read and import goes through `sanitizeSession`/`sanitizeDrill`; export/import; `readAccuracy`
 - `lib/inProgress.ts` — refresh-safe game snapshot in sessionStorage, validated on read
@@ -71,7 +72,7 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 - Origin validation on the API route
 - Regex injection detection on all user inputs; input wrapped in XML tags in prompts
 - Hardened request validation: turn number, every message, transcript shape, prep plan types; 50KB limit on bytes read
-- Rate limiting (IP + global, counted only after validation); separate per-IP cap on `/card` renders
+- Rate limiting (IP + global, counted only after validation), shared across instances in Supabase when configured, failing closed; separate per-IP cap on `/card` renders
 - PII redaction on AI outputs; error sanitisation (generic JSON errors, no stack traces)
 - CSP and security headers in `next.config.ts` (self-hosted fonts, no third-party hosts)
 - Strategies, difficulties, curveballs and drill scenarios resolved server-side by id; prompt material only in `lib/server/*`, guarded by `server-only`
@@ -81,7 +82,7 @@ Client-side features (no model calls): history dashboard, pattern insights, dril
 
 ## Commands
 ```bash
-npm run dev    # local development (needs ANTHROPIC_API_KEY in .env.local for real AI calls)
+npm run dev    # local development (needs ANTHROPIC_API_KEY in .env.local for real AI calls; SUPABASE_* optional, see .env.example)
 npm run build  # production build
 npm start      # serve the production build (next start)
 npm run lint   # eslint (flat config) over app, components, lib, tests, vitest.config.ts

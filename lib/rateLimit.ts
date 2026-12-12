@@ -1,5 +1,6 @@
 /**
- * In-memory rate limiter. Resets on cold start (acceptable for MVP).
+ * In-memory rate limiter: the fallback when no shared store is configured (see
+ * lib/server/sharedRateLimit.ts). Per serverless instance; resets on cold start.
  * Four tiers:
  *   - Per-IP sessions (15/day) — checked on turn 1 only
  *   - Per-IP requests (100/day) — checked on every API call
@@ -25,9 +26,9 @@ let globalRequestLimit: RateLimitEntry = {
   resetAt: Date.now() + 86_400_000,
 };
 
-const IP_SESSION_LIMIT = 15; // sessions per IP per day
-const IP_REQUEST_LIMIT = 100; // API calls per IP per day
-const GLOBAL_LIMIT = 500; // total sessions per day
+export const IP_SESSION_LIMIT = 15; // sessions per IP per day
+export const IP_REQUEST_LIMIT = 100; // API calls per IP per day
+export const GLOBAL_LIMIT = 500; // total sessions per day
 export const GLOBAL_REQUEST_LIMIT = 3_500; // total API calls per day (500 games x 7 requests)
 
 function cleanup() {

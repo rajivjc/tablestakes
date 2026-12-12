@@ -54,10 +54,10 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
         </button>
         <div>
           <h2 className="font-display text-xl text-gray-100 italic">
-            Quick Drills
+            Practice one moment
           </h2>
           <p className="text-sm text-muted">
-            One turn. One skill. Instant feedback.
+            One line from the other side. One reply. A scored review.
           </p>
         </div>
       </div>
@@ -81,7 +81,7 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <p className="text-sm font-medium text-gray-200 group-hover:text-accent transition-colors">
-                      {drill.label}
+                      {drill.moment}
                     </p>
                     {recommended && (
                       <span
@@ -92,7 +92,8 @@ export default function DrillPicker({ onSelect, onBack }: DrillPickerProps) {
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-muted">{drill.description}</p>
+                  <p className="text-xs text-muted">{drill.momentLine}</p>
+                  <p className="text-[10px] font-mono text-muted tracking-wider uppercase mt-1">{drill.label}</p>
                   {recommended && recommendation && (
                     <p className="text-xs text-muted mt-1" data-testid="drill-recommended-reason">
                       {recommendation.reason}

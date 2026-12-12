@@ -38,7 +38,7 @@ const jetbrainsMono = localFont({
 
 const SITE_URL = "https://tablestakes-sage.vercel.app";
 const DESCRIPTION =
-  "Practice tough conversations before they happen. Negotiate against AI opponents with different strategies, get scored, and improve your skills.";
+  "Rehearse the client conversation before it happens. Renewals, fee pushback and objections against an AI client, with a scored review after six exchanges.";
 
 const jsonLd = {
   "@context": "https://schema.org",
@@ -52,12 +52,12 @@ const jsonLd = {
 export const metadata: Metadata = {
   title: "TableStakes — Practice Negotiations Against AI",
   description:
-    "Practice tough conversations before they happen. Negotiate against AI opponents with different strategies, get scored, and improve your skills.",
+    "Rehearse the client conversation before it happens. Renewals, fee pushback and objections against an AI client, with a scored review after six exchanges.",
   metadataBase: new URL("https://tablestakes-sage.vercel.app"),
   openGraph: {
     title: "TableStakes — Practice Negotiations Against AI",
     description:
-      "Practice tough conversations before they happen. Negotiate against AI opponents with different strategies, get scored, and improve your skills.",
+      "Rehearse the client conversation before it happens. Renewals, fee pushback and objections against an AI client, with a scored review after six exchanges.",
     url: "https://tablestakes-sage.vercel.app",
     siteName: "TableStakes",
     type: "website",
@@ -67,7 +67,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "TableStakes — Practice Negotiations Against AI",
     description:
-      "Practice tough conversations before they happen. Negotiate against AI opponents with different strategies, get scored, and improve your skills.",
+      "Rehearse the client conversation before it happens. Renewals, fee pushback and objections against an AI client, with a scored review after six exchanges.",
   },
   robots: {
     index: true,

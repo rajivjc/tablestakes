@@ -44,7 +44,7 @@ const VALID: { [E in EventName]: EventProps[E] } = {
   scenario_selected: { kind: "custom" },
   start: { mode: "skip" },
   turn_sent: { n: 6 },
-  debrief_viewed: { score_bucket: "60-79", difficulty: "hard" },
+  debrief_viewed: { score_bucket: "60-79", difficulty: "hard", mode: "client" },
   debrief_failed: {},
   share_clicked: { platform: "download" },
   history_opened: {},
@@ -106,8 +106,12 @@ describe("isValidEvent", () => {
     expect(isValidEvent(event, props)).toBe(true);
   });
 
+  it("accepts a client pack as a scenario kind", () => {
+    expect(isValidEvent("scenario_selected", { kind: "pack" })).toBe(true);
+  });
+
   it("accepts a debrief with no overall score as bucket none, and only for the debrief", () => {
-    expect(isValidEvent("debrief_viewed", { score_bucket: "none", difficulty: "medium" })).toBe(true);
+    expect(isValidEvent("debrief_viewed", { score_bucket: "none", difficulty: "medium", mode: "personal" })).toBe(true);
     expect(isValidEvent("drill_completed", { type: "anchoring", score_bucket: "none" })).toBe(false);
   });
 
@@ -118,6 +122,8 @@ describe("isValidEvent", () => {
     ["extra key on an empty event", "debrief_failed", { message: "Server error" }],
     ["extra key", "start", { mode: "skip", scenario: "zzqq" }],
     ["missing key", "debrief_viewed", { score_bucket: "60-79" }],
+    ["debrief without a mode", "debrief_viewed", { score_bucket: "60-79", difficulty: "hard" }],
+    ["unknown mode", "debrief_viewed", { score_bucket: "60-79", difficulty: "hard", mode: "game" }],
     ["free text in an enum", "scenario_selected", { kind: "I want a raise" }],
     ["wrong enum value", "share_clicked", { platform: "facebook" }],
     ["turn 0", "turn_sent", { n: 0 }],
@@ -147,10 +153,10 @@ describe("track", () => {
   it("logs `[analytics] event props` with ?debug_analytics=1", () => {
     withSearch("?debug_analytics=1");
     track("turn_sent", { n: 3 });
-    track("debrief_viewed", { score_bucket: "40-59", difficulty: "medium" });
+    track("debrief_viewed", { score_bucket: "40-59", difficulty: "medium", mode: "client" });
     expect(logs()).toEqual([
       '[analytics] turn_sent {"n":3}',
-      '[analytics] debrief_viewed {"score_bucket":"40-59","difficulty":"medium"}',
+      '[analytics] debrief_viewed {"score_bucket":"40-59","difficulty":"medium","mode":"client"}',
     ]);
   });
 

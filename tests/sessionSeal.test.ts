@@ -6,9 +6,11 @@ import {
   SESSION_TTL_MS,
   newSessionClaims,
   openSession,
+  packScenarioRef,
   replyMac,
   scenarioRef,
   sealSession,
+  sessionMode,
   sessionsAvailable,
   verifyReplyMacs,
   type SessionClaims,
@@ -177,7 +179,7 @@ describe("new sessions", () => {
   it("picks every strategy for Random, and marks it hidden", () => {
     const seen = new Set<string>();
     for (let i = 0; i < 400; i++) {
-      const c = newSessionClaims("random", "medium", SCENARIO);
+      const c = newSessionClaims({ mode: "personal", strategyChoice: "random" }, "medium", SCENARIO);
       expect(c?.hidden).toBe(true);
       seen.add(c?.strategyId as string);
     }
@@ -185,15 +187,15 @@ describe("new sessions", () => {
   });
 
   it("keeps a named strategy, visible", () => {
-    const c = newSessionClaims("hardball", "easy", SCENARIO);
-    expect(c).toMatchObject({ strategyId: "hardball", hidden: false, difficulty: "easy" });
+    const c = newSessionClaims({ mode: "personal", strategyChoice: "hardball" }, "easy", SCENARIO);
+    expect(c).toMatchObject({ mode: "personal", strategyId: "hardball", hidden: false, difficulty: "easy" });
     expect(c?.curveballId).toBeUndefined();
     expect(c?.curveballTurn).toBeUndefined();
   });
 
   it("rejects anything but random or a strategy id", () => {
     for (const choice of [undefined, null, "", "Hardball", "nope", 3, {}]) {
-      expect(newSessionClaims(choice, "medium", SCENARIO)).toBeNull();
+      expect(newSessionClaims({ mode: "personal", strategyChoice: choice }, "medium", SCENARIO)).toBeNull();
     }
   });
 
@@ -201,22 +203,83 @@ describe("new sessions", () => {
     const turns = new Set<number>();
     const ids = new Set<string>();
     for (let i = 0; i < 400; i++) {
-      const c = newSessionClaims("random", "hard", SCENARIO) as SessionClaims;
+      const c = newSessionClaims({ mode: "personal", strategyChoice: "random" }, "hard", SCENARIO) as SessionClaims;
       turns.add(c.curveballTurn as number);
       ids.add(c.curveballId as string);
     }
     expect([...turns].sort()).toEqual([3, 4]);
     expect([...ids].sort()).toEqual(CURVEBALLS.map((c) => c.id).sort());
-    expect(newSessionClaims("random", "medium", SCENARIO)?.curveballId).toBeUndefined();
+    expect(newSessionClaims({ mode: "personal", strategyChoice: "random" }, "medium", SCENARIO)?.curveballId).toBeUndefined();
   });
 
   it("gives every session its own id and binds the scenario", () => {
-    const a = newSessionClaims("random", "medium", SCENARIO) as SessionClaims;
-    const b = newSessionClaims("random", "medium", SCENARIO) as SessionClaims;
+    const a = newSessionClaims({ mode: "personal", strategyChoice: "random" }, "medium", SCENARIO) as SessionClaims;
+    const b = newSessionClaims({ mode: "personal", strategyChoice: "random" }, "medium", SCENARIO) as SessionClaims;
     expect(a.sid).not.toBe(b.sid);
     expect(a.sid).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(a.scenarioRef).toBe(scenarioRef(SCENARIO));
     expect(scenarioRef(SCENARIO + " ")).not.toBe(a.scenarioRef);
+  });
+});
+
+describe("client conversations", () => {
+  it("binds a pack: no strategy, hidden, pack id as the scenario binding", () => {
+    const c = newSessionClaims({ mode: "client", packId: "fee-objection" }, "medium", "ignored") as SessionClaims;
+    expect(c).toMatchObject({ mode: "client", packId: "fee-objection", hidden: true });
+    expect(c.strategyId).toBeUndefined();
+    expect(c.scenarioRef).toBe(packScenarioRef("fee-objection"));
+    expect(c.scenarioRef).not.toBe(scenarioRef("ignored"));
+    expect(openSession(sealSession(c))).toMatchObject({ ok: true, claims: { packId: "fee-objection", mode: "client" } });
+  });
+
+  it("picks a hidden strategy for a custom client scenario", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 400; i++) {
+      const c = newSessionClaims({ mode: "client" }, "medium", SCENARIO) as SessionClaims;
+      expect(c).toMatchObject({ mode: "client", hidden: true, scenarioRef: scenarioRef(SCENARIO) });
+      expect(c.packId).toBeUndefined();
+      seen.add(c.strategyId as string);
+    }
+    expect([...seen].sort()).toEqual(STRATEGIES.map((s) => s.id).sort());
+  });
+
+  it("picks a curveball on Hard in client mode too", () => {
+    const c = newSessionClaims({ mode: "client", packId: "scope-creep" }, "hard", "") as SessionClaims;
+    expect([3, 4]).toContain(c.curveballTurn);
+    expect(CURVEBALLS.map((x) => x.id)).toContain(c.curveballId);
+  });
+
+  it("refuses a strategy in client mode, a pack in personal mode, an unknown pack or mode", () => {
+    expect(newSessionClaims({ mode: "client", strategyChoice: "random" }, "medium", SCENARIO)).toBeNull();
+    expect(newSessionClaims({ mode: "client", strategyChoice: "hardball", packId: "fee-objection" }, "medium", SCENARIO)).toBeNull();
+    expect(newSessionClaims({ mode: "personal", strategyChoice: "random", packId: "fee-objection" }, "medium", SCENARIO)).toBeNull();
+    for (const packId of [null, "", "nope", 3, {}]) {
+      expect(newSessionClaims({ mode: "client", packId }, "medium", SCENARIO)).toBeNull();
+    }
+    expect(newSessionClaims({ mode: "game" as never, strategyChoice: "random" }, "medium", SCENARIO)).toBeNull();
+  });
+
+  it("opens a token from before modes as personal", () => {
+    const legacy = claims();
+    delete (legacy as Partial<SessionClaims>).mode;
+    const opened = openSession(sealSession(legacy));
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(sessionMode(opened.claims)).toBe("personal");
+  });
+
+  it("refuses malformed mode and pack claims", () => {
+    const bad: Partial<SessionClaims>[] = [
+      { mode: "game" as never },
+      { mode: "client", hidden: false },
+      { mode: "personal", packId: "fee-objection", strategyId: undefined, hidden: true },
+      { mode: "client", packId: "fee-objection", hidden: true },
+      { mode: "client", packId: "nope", strategyId: undefined, hidden: true },
+      { mode: "client", packId: "fee-objection", strategyId: undefined, hidden: false },
+    ];
+    for (const over of bad) {
+      expect(openSession(sealSession(claims(over))).ok).toBe(false);
+    }
+    expect(openSession(sealSession(claims({ mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true }))).ok).toBe(true);
   });
 });
 

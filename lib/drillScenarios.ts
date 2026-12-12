@@ -16,11 +16,50 @@ export interface DrillScenario {
   batna?: string;
 }
 
-export const DRILL_TYPES: { type: DrillType; label: string; description: string; code: string }[] = [
-  { type: "anchoring", label: "Anchoring", description: "Set the opening frame", code: "01" },
-  { type: "countering", label: "Countering", description: "Push back on a tough offer", code: "02" },
-  { type: "walking-away", label: "Walking Away", description: "Know when to leave", code: "03" },
-  { type: "reframing", label: "Reframing", description: "Shift the conversation", code: "04" },
+/**
+ * Drill types. `label` is the skill (history, the skill radar); the picker leads with
+ * `moment`, the moment in a conversation the drill practises, and `momentLine`.
+ */
+export const DRILL_TYPES: {
+  type: DrillType;
+  label: string;
+  description: string;
+  moment: string;
+  momentLine: string;
+  code: string;
+}[] = [
+  {
+    type: "anchoring",
+    label: "Anchoring",
+    description: "Set the opening frame",
+    moment: "Stating your number",
+    momentLine: "Say the figure and the reason, then stop.",
+    code: "01",
+  },
+  {
+    type: "countering",
+    label: "Countering",
+    description: "Push back on a tough offer",
+    moment: "Answering a number that doesn\u2019t work",
+    momentLine: "Hold your value before you move.",
+    code: "02",
+  },
+  {
+    type: "walking-away",
+    label: "Walking Away",
+    description: "Know when to leave",
+    moment: "Saying no",
+    momentLine: "Decline a bad deal and keep the door open.",
+    code: "03",
+  },
+  {
+    type: "reframing",
+    label: "Reframing",
+    description: "Shift the conversation",
+    moment: "Moving the talk off price",
+    momentLine: "Bring in what the deal is really about.",
+    code: "04",
+  },
 ];
 
 export const DRILL_SCENARIOS: DrillScenario[] = [

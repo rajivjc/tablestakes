@@ -41,7 +41,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const debriefRef = useRef<HTMLDivElement>(null);
 
-  const drillLabel = DRILL_TYPES.find((d) => d.type === drillType)?.label || drillType;
+  const drillInfo = DRILL_TYPES.find((d) => d.type === drillType);
 
   useEffect(() => {
     if (!submitted) {
@@ -145,9 +145,14 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
         >
           &larr;
         </button>
-        <h2 className="font-display text-xl text-gray-100 italic">
-          {drillLabel}
-        </h2>
+        <div className="min-w-0">
+          <h2 className="font-display text-xl text-gray-100 italic">
+            {drillInfo?.moment ?? drillType}
+          </h2>
+          {drillInfo && (
+            <p className="text-[11px] font-mono text-muted tracking-wider uppercase">{drillInfo.label}</p>
+          )}
+        </div>
       </div>
 
       <div key={attemptKey} className="space-y-6">
@@ -166,11 +171,11 @@ export default function DrillActive({ drillType, onBack, onBackToDrills }: Drill
         )}
       </div>
 
-      {/* Opponent statement */}
+      {/* The other side's line */}
       <ChatBubble
         role="assistant"
         content={scenario.opponentStatement}
-        turnLabel="Opponent"
+        turnLabel="Counterpart"
       />
 
       {/* User response (shown after submit) */}

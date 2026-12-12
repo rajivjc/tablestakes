@@ -103,7 +103,7 @@ describe("2. declining trend", () => {
 describe("3. strategy weakness", () => {
   it("fires when 3+ sessions against one strategy average under 45", () => {
     expect(detectPatterns(sessions([44, 44, 44], HARDBALL))).toEqual([
-      { type: "weakness", message: "You tend to struggle against Hardball opponents. Practice more against this style." },
+      { type: "weakness", message: "You tend to struggle against Hardball counterparts. Practice more against this style." },
     ]);
   });
 
@@ -121,7 +121,7 @@ describe("4. strategy strength", () => {
   it("fires when 3+ sessions against one strategy average over 70, with a rounded average", () => {
     // avg 73.33 -> 73; no trend and no streak.
     expect(detectPatterns(sessions([90, 60, 70], HARDBALL))).toEqual([
-      { type: "strength", message: "You handle Hardball opponents well — avg score 73." },
+      { type: "strength", message: "You handle Hardball counterparts well — avg score 73." },
     ]);
   });
 

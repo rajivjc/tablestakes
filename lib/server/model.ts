@@ -15,12 +15,12 @@ export const MODEL_ID = "claude-haiku-4-5-20251001";
  * (the user gets the retryable error). Only tokens generated are billed.
  */
 export const MAX_TOKENS = {
-  /** Opponent reply: 2-3 sentences, under 60 words, as {"message": ...}. */
+  /** The other side's reply (opponent or client): 2-3 sentences, under 60 words, as {"message": ...}. */
   negotiator: 160,
   /** Opponent reply on a curveball turn, which may run to 80 words. */
   negotiatorCurveball: 200,
-  /** Momentum score: {"score": n}. */
-  momentum: 50,
+  /** Momentum or stance score and a reason of at most 12 words: {"score": n, "reason": "..."}. */
+  momentum: 80,
   /**
    * Full debrief JSON: six competency ratings with quotes, up to 3 rewrites, the next-time line,
    * language flags, 6 annotations and plan adherence. A realistic full reply is about 900

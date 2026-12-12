@@ -7,6 +7,8 @@ import { type Difficulty } from "@/lib/difficulty";
 import { STRATEGIES } from "@/lib/strategies";
 import { RUBRIC_VERSION, overallFromLevels } from "@/lib/rubric";
 import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
+import { isMode, type Mode } from "@/lib/modes";
+import { getPackById } from "@/lib/packs";
 
 /**
  * Session record versions. 1 (or absent): the legacy debrief, a model-given 0–100 score plus
@@ -44,11 +46,19 @@ export interface SessionResult {
   schemaVersion?: 1 | 2;
   id: string;
   timestamp: string;
+  /** The practice mode. Absent on sessions saved before modes existed (all Personal). */
+  mode?: Mode;
+  /** Client conversations: the pack played. Absent for custom scenarios and Personal sessions. */
+  packId?: string;
   scenario: {
     title: string;
     description: string;
     isCustom: boolean;
   };
+  /**
+   * Who played the other side. Personal: the strategy id and label. Client conversations: the
+   * pack id (or, for a custom scenario, the strategy id) and the client profile's label.
+   */
   strategy: {
     id: string;
     name: string;
@@ -357,6 +367,11 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   if (DIFFICULTY_VALUES.includes(raw.difficulty as Difficulty)) {
     result.difficulty = raw.difficulty as Difficulty;
   }
+  if (isMode(raw.mode)) {
+    result.mode = raw.mode;
+    // A pack id is kept only on a client session and only when it names a known pack
+    if (raw.mode === "client" && getPackById(raw.packId)) result.packId = raw.packId as string;
+  }
   if (isObj(raw.prepPlan)) {
     result.prepPlan = {
       batna: str(raw.prepPlan.batna),
@@ -378,7 +393,8 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   if (typeof raw.curveballTurn === "number" && Number.isFinite(raw.curveballTurn)) {
     result.curveballTurn = raw.curveballTurn;
   }
-  const guess = sanitizeStrategyGuess(raw.strategyGuess, result.strategy.id);
+  // The strategy guess exists in Personal mode only
+  const guess = result.mode === "client" ? null : sanitizeStrategyGuess(raw.strategyGuess, result.strategy.id);
   if (guess) result.strategyGuess = guess;
   return result;
 }

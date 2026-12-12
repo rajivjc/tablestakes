@@ -124,7 +124,7 @@ function contextClause(
 ): string {
   if (missedSkill) return `You missed ${MISSED_SKILL_NAME[missedSkill]} both times.`;
   if (sharedMiss) return "Same miss both times.";
-  const opponent = strategySame ? "Same opponent" : "Different opponent";
+  const opponent = strategySame ? "Same counterpart" : "Different counterpart";
   if (change === "unknown") return `${opponent}.`;
   const level = change === "same" ? "same difficulty" : `${change} difficulty`;
   return `${opponent}, ${level}.`;

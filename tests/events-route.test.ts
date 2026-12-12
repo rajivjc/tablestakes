@@ -40,7 +40,7 @@ afterEach(() => {
 
 describe("POST /api/events", () => {
   it("stores a valid event as (event, sorted props) and answers 204 with no body", async () => {
-    const res = await route.POST(req({ e: "debrief_viewed", p: { score_bucket: "60-79", difficulty: "hard" } }));
+    const res = await route.POST(req({ e: "debrief_viewed", p: { score_bucket: "60-79", difficulty: "hard", mode: "client" } }));
     expect(res.status).toBe(204);
     expect(await res.text()).toBe("");
     expect(storeFetch).toHaveBeenCalledTimes(1);
@@ -50,7 +50,7 @@ describe("POST /api/events", () => {
     expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
     expect(JSON.parse(String(init.body))).toEqual({
       p_event: "debrief_viewed",
-      p_props: '{"difficulty":"hard","score_bucket":"60-79"}',
+      p_props: '{"difficulty":"hard","mode":"client","score_bucket":"60-79"}',
     });
   });
 

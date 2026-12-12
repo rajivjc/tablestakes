@@ -44,7 +44,7 @@ describe("lib/config and lib/server/model", () => {
   it("keep the production values", () => {
     expect(TOTAL_TURNS).toBe(6);
     expect(MODEL_ID).toBe("claude-haiku-4-5-20251001");
-    expect(MAX_TOKENS).toEqual({ negotiator: 160, negotiatorCurveball: 200, momentum: 50, debrief: 3000, drill: 300 });
+    expect(MAX_TOKENS).toEqual({ negotiator: 160, negotiatorCurveball: 200, momentum: 80, debrief: 3000, drill: 300 });
     expect(DEBRIEF_TEMPERATURE).toBe(0);
     expect(MODEL_TIMEOUT_MS).toEqual({ turn: 12_000, debrief: 25_000, drill: 12_000 });
     expect(MODEL_MAX_RETRIES).toBe(1);

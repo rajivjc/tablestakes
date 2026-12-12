@@ -6,7 +6,7 @@ interface ChatBubbleProps {
   role: "user" | "assistant";
   content: string;
   turnLabel?: string;
-  /** Opponent's role (e.g. "Engineering manager"): shown with a monogram circle. */
+  /** The other side's role (e.g. "Engineering manager", or a client's name and role): shown with a monogram circle. */
   counterpartRole?: string;
 }
 

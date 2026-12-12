@@ -88,8 +88,8 @@ export default function PrivacyPage() {
             <SectionLabel index="02">What stays in your browser</SectionLabel>
             <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
               <p>
-                Your game history (up to 50 games), drill results (up to 100) and the Plan first
-                setting are saved in this browser&apos;s localStorage under{" "}
+                Your game history (up to 50 games), drill results (up to 100) and your setup choices (Plan first, and
+                Client conversations or Personal mode) are saved in this browser&apos;s localStorage under{" "}
                 <Code>tablestakes_sessions</Code>, <Code>tablestakes-drills</Code> and{" "}
                 <Code>tablestakes-prefs</Code>. A game in progress is kept in this tab&apos;s
                 sessionStorage under <Code>tablestakes-inprogress</Code> so a reload can resume it.
@@ -159,7 +159,7 @@ export default function PrivacyPage() {
           <section className="space-y-3">
             <SectionLabel index="06">Share images</SectionLabel>
             <p className="text-sm text-gray-400 leading-relaxed">
-              Share result builds a link to an image from ids and numbers only: score, opponent,
+              Share result (Personal mode only) builds a link to an image from ids and numbers only: score, opponent,
               difficulty, scenario type, momentum, whether a curveball was played and, on Random
               games, whether you read the opponent&apos;s strategy. Nothing you typed is in the link or the image.
             </p>
@@ -172,7 +172,7 @@ export default function PrivacyPage() {
               We count how the app is used, as anonymous daily totals. When you do certain things,
               such as finishing a game, opening history or pressing a button on the debrief, your
               browser sends our own server the name of that event and a few fixed labels (for
-              example the difficulty, or a score band like 60-79). The server adds one to that
+              example the difficulty, the mode, or a score band like 60-79). The server adds one to that
               day&apos;s total in the Supabase database and stores nothing else: no IP address, no
               cookie or id, no time of day and nothing you typed or the AI wrote. Totals are deleted
               after 13 months.
@@ -182,7 +182,7 @@ export default function PrivacyPage() {
               third-party analytics or advertising tools are used.
             </p>
             <p className="text-sm text-gray-400 leading-relaxed">
-              The debrief shows an offer for a paid Week Pass. It does not exist yet: we count how
+              In Personal mode, the debrief shows an offer for a paid Week Pass. It does not exist yet: we count how
               many people see it and press it to decide whether to build it. Pressing it charges
               nothing and records nothing about you.
             </p>

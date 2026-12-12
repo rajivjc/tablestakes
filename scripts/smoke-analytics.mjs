@@ -33,9 +33,13 @@ function debriefPayload(messages) {
 const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specific number'], whatToImprove: ['Pause after the number'] };
 
 /** Run the main flow; returns analytics logs, all requests, console errors. */
-async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false } = {}) {
+// client: play a Client conversations pack; otherwise Personal mode (set in tablestakes-prefs before load).
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript((mode) => {
+    if (!localStorage.getItem('tablestakes-prefs')) localStorage.setItem('tablestakes-prefs', JSON.stringify({ planFirst: false, mode }));
+  }, client ? 'client' : 'personal');
   if (gpc) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true }));
   const page = await ctx.newPage();
   const analytics = [], requests = [], errors = [], events = [];
@@ -68,7 +72,10 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
     // The debrief reveals the sealed strategy (Hardball in this stub) and scores the guess
     if (b.type === 'debrief') return debriefFail
       ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong. Try again.' }) })
-      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...debriefPayload(b.messages), strategy: 'hardball', strategyLabel: 'Hardball',
+      : b.packId
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...debriefPayload(b.messages), mode: 'client', packId: b.packId,
+          clientProfile: { label: 'Risk-averse', summary: 'Stub profile.' } }) })
+        : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...debriefPayload(b.messages), mode: 'personal', strategy: 'hardball', strategyLabel: 'Hardball',
         ...(typeof b.guess === 'string' ? { guess: { guessedId: b.guess, correct: b.guess === 'hardball' } } : {}) }) });
     if (b.type === 'drill') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(drillPayload) });
     return route.fulfill({ status: 400, body: '{}' });
@@ -82,10 +89,11 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
     await page.getByRole('button', { name: /Submit|Grade|Send/i }).first().click();
     await page.waitForTimeout(1500);
   } else {
-    await page.locator('textarea').first().fill(`Custom scenario ${TOKEN}: renegotiating a lease with a landlord.`);
+    if (client) await page.getByRole('button', { name: /too expensive/ }).click();
+    else await page.locator('textarea').first().fill(`Custom scenario ${TOKEN}: renegotiating a lease with a landlord.`);
     // SETUP-1: one CTA; the Plan first switch decides prep vs straight in
     if (planFirst) await page.getByRole('switch').click();
-    await page.getByRole('button', { name: 'Start negotiation', exact: true }).click(); await page.waitForTimeout(700);
+    await page.getByRole('button', { name: client ? 'Start conversation' : 'Start negotiation', exact: true }).click(); await page.waitForTimeout(700);
     if (planFirst) {
       await page.getByRole('button', { name: 'Start Negotiation', exact: true }).click(); await page.waitForTimeout(700);
     }
@@ -141,7 +149,7 @@ expectTrue('scenario_selected is custom', a.analytics.includes('[analytics] scen
 expectTrue('start mode skip', a.analytics.includes('[analytics] start {"mode":"skip"}'));
 const turns = a.analytics.filter((l) => l.startsWith('[analytics] turn_sent')).map((l) => JSON.parse(l.slice(l.indexOf('{'))).n);
 expectTrue('turn_sent n = 1..6', JSON.stringify(turns) === '[1,2,3,4,5,6]', JSON.stringify(turns));
-expectTrue('debrief_viewed has score_bucket 60-79 and difficulty', a.analytics.includes('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium"}'));
+expectTrue('debrief_viewed has score_bucket 60-79 and difficulty', a.analytics.includes('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium","mode":"personal"}'));
 expectTrue('history_opened logged once', a.analytics.filter((l) => l === '[analytics] history_opened {}').length === 1);
 expectTrue(`token "${TOKEN}" never appears in an analytics log`, !a.analytics.some((l) => l.includes(TOKEN)));
 expectTrue('no invalid events dropped', !a.analytics.some((l) => l.includes('dropped invalid')));
@@ -193,10 +201,27 @@ expectTrue('GUESS-1: Skip sends nothing', !a.analytics.some((l) => l.includes('s
 expectTrue('PASS-1: pass_offer_viewed then pass_offer_clicked, once each, after debrief_viewed',
   a.analytics.filter((l) => l === '[analytics] pass_offer_viewed {}').length === 1 &&
   a.analytics.filter((l) => l === '[analytics] pass_offer_clicked {}').length === 1 &&
-  a.analytics.indexOf('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium"}') < a.analytics.indexOf('[analytics] pass_offer_viewed {}') &&
+  a.analytics.indexOf('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium","mode":"personal"}') < a.analytics.indexOf('[analytics] pass_offer_viewed {}') &&
   a.analytics.indexOf('[analytics] pass_offer_viewed {}') < a.analytics.indexOf('[analytics] pass_offer_clicked {}'),
   a.analytics.filter((l) => l.includes('pass_offer')).join(' | '));
 expectTrue('PASS-1: pressing the pass shows the "not available yet" note', a.offerNoteVisible);
+
+// Sent bodies of a run, and the debug-log form of a body
+const sent = (run) => run.events.map((b) => { try { return JSON.parse(b); } catch { return null; } });
+const asLog = (b) => `[analytics] ${b.e} ${JSON.stringify(b.p)}`;
+
+// ── Client conversations (a pack) ──
+console.log('── Client conversations: a pack, no guess, no Week Pass ──');
+const c = await runFlow('?debug_analytics=1', { client: true });
+c.analytics.forEach((l) => console.log('    ' + l));
+const cflow = names(c.analytics).filter((x) => ['landing_view', 'scenario_selected', 'start', 'turn_sent', 'debrief_viewed'].includes(x));
+expectTrue('client: landing_view, scenario_selected, start, turn_sent x6, debrief_viewed',
+  JSON.stringify(cflow) === JSON.stringify(['landing_view', 'scenario_selected', 'start', ...Array(6).fill('turn_sent'), 'debrief_viewed']), cflow.join(', '));
+expectTrue('client: scenario_selected is a pack', c.analytics.includes('[analytics] scenario_selected {"kind":"pack"}'));
+expectTrue('client: debrief_viewed carries mode "client"', c.analytics.includes('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium","mode":"client"}'));
+expectTrue('client: no strategy guess, no Week Pass events', !c.analytics.some((l) => /strategy_guessed|pass_offer/.test(l)));
+expectTrue('client: sent events equal the logged events', JSON.stringify(sent(c).map(asLog)) === JSON.stringify(c.analytics));
+expectTrue('client: no console errors', c.errors.length === 0, c.errors.slice(0, 3).join(' | '));
 
 // ── 4 + 5: no debug ──
 console.log('── 4–5. Without debug_analytics ──');
@@ -211,8 +236,6 @@ expectTrue('no analytics-looking requests besides our own /api/events', analytic
 const eventRequests = [...a.requests, ...n.requests].filter((x) => x.includes('/api/events'));
 expectTrue('every /api/events request is a same-origin POST', eventRequests.length > 0 && eventRequests.every((x) => x === `POST ${ORIGIN}/api/events`), eventRequests.slice(0, 2).join(', '));
 // ANL-2: each sent body is exactly {e, p} with enum props, and the debug log and the sends match one for one
-const sent = (run) => run.events.map((b) => { try { return JSON.parse(b); } catch { return null; } });
-const asLog = (b) => `[analytics] ${b.e} ${JSON.stringify(b.p)}`;
 const allBodies = [...a.events, ...n.events, ...d.events];
 expectTrue(`token "${TOKEN}" never appears in a sent event`, allBodies.length > 0 && !allBodies.some((b) => b.includes(TOKEN)));
 expectTrue('every sent body is exactly {e, p}', [a, n, d].every((run) => sent(run).every((b) => b && JSON.stringify(Object.keys(b).sort()) === '["e","p"]')));

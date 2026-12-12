@@ -38,6 +38,16 @@ const CALL_FLOW: { when: string; calls: string; detail: string }[] = [
 
 const PROMPT_DESIGN: Item[] = [
   {
+    term: "Two modes",
+    detail:
+      "Client conversations is the default: six client packs (a renewal with a price rise, a fee objection, a discount request at signing, service recovery after a missed deadline, discovery in a quarterly review, scope creep mid-project) or your own scenario. Personal keeps the original presets, the strategy guess, the share image and the Week Pass offer.",
+  },
+  {
+    term: "The client has a brief you cannot see",
+    detail:
+      "Each pack has a fictional client with a hidden brief on the server: the real concern behind the stated one, limits, a budget or alternative, objections and when to raise them, what would move them and where they would walk away. The browser sends only the pack id. The client's profile is named after the review.",
+  },
+  {
     term: "Strategy is a behaviour, not a label",
     detail:
       "Each of the four opponents (Hardball, Collaborative, Evasive, Emotional) is a short list of behavioural rules, most with a hidden floor or goal it will not reveal. The negotiator is told how to act, not what to call itself. Pick Random and the strategy is only named in the debrief.",
@@ -55,7 +65,7 @@ const PROMPT_DESIGN: Item[] = [
   {
     term: "Momentum is not self-graded",
     detail:
-      "The opponent never scores its own performance. A second call with its own prompt reads the same transcript as a neutral analyst and returns a number from 0 to 100. It is told to reward leverage and punish free concessions, not to reward politeness.",
+      "The opponent never scores its own performance. A second call with its own prompt reads the same transcript as a neutral analyst and returns a number from 0 to 100 with a reason of at most 12 words, shown under the meter. In Personal mode the number is the balance of power. In Client conversations it is the client's stance, from Resistant to Receptive, with no winner or loser.",
   },
   {
     term: "Role assignment is explicit",
@@ -100,7 +110,7 @@ const PROMPT_DESIGN: Item[] = [
   {
     term: "Prompt content is resolved on the server",
     detail:
-      "The opponent's behavioural rules, the difficulty modifiers and the drill scenarios are picked by id and looked up on the server, so the request cannot rewrite them. A curveball is only used if it matches one of the six known events exactly.",
+      "The opponent's behavioural rules, the client packs' briefs, the difficulty modifiers and the drill scenarios are picked by id and looked up on the server, so the request cannot rewrite them. A curveball is only used if it matches one of the six known events exactly.",
   },
 ];
 

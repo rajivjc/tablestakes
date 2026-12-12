@@ -59,7 +59,7 @@ export function detectPatterns(allSessions: SessionResult[]): PatternInsight[] {
       if (avg < 45) {
         insights.push({
           type: 'weakness',
-          message: `You tend to struggle against ${group.name} opponents. Practice more against this style.`,
+          message: `You tend to struggle against ${group.name} counterparts. Practice more against this style.`,
         });
       }
     }
@@ -72,7 +72,7 @@ export function detectPatterns(allSessions: SessionResult[]): PatternInsight[] {
       if (avg > 70) {
         insights.push({
           type: 'strength',
-          message: `You handle ${group.name} opponents well — avg score ${avg}.`,
+          message: `You handle ${group.name} counterparts well — avg score ${avg}.`,
         });
       }
     }

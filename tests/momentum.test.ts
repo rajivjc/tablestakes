@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { formatDelta, momentumBand, momentumFill, monogram } from "@/lib/momentum";
+import {
+  STANCE_REASON_MAX_WORDS,
+  cleanStanceReason,
+  formatDelta,
+  momentumBand,
+  momentumFill,
+  monogram,
+  stanceBand,
+} from "@/lib/momentum";
 
 describe("momentumBand", () => {
   it.each([
@@ -45,5 +53,59 @@ describe("monogram", () => {
     expect(monogram("Account executive")).toBe("AE");
     expect(monogram("Client lead")).toBe("CL");
     expect(monogram("Counterpart")).toBe("C");
+  });
+});
+
+describe("stanceBand (Client conversations)", () => {
+  it.each([
+    [0, "Resistant", "them"],
+    [29, "Resistant", "them"],
+    [30, "Guarded", "them"],
+    [44, "Guarded", "them"],
+    [45, "Neutral", "even"],
+    [50, "Neutral", "even"],
+    [54, "Neutral", "even"],
+    [55, "Open", "you"],
+    [69, "Open", "you"],
+    [70, "Receptive", "you"],
+    [100, "Receptive", "you"],
+  ])("%i reads %s", (score, label, tone) => {
+    expect(stanceBand(score)).toMatchObject({ label, tone });
+  });
+
+  it("uses the same cut points as the momentum bands", () => {
+    for (let s = 0; s <= 100; s++) expect(stanceBand(s).tone).toBe(momentumBand(s).tone);
+  });
+});
+
+describe("cleanStanceReason", () => {
+  it("keeps a short reason as one line", () => {
+    expect(cleanStanceReason("  Client heard  the value\n but wants proof. ")).toBe("Client heard the value but wants proof.");
+  });
+
+  it(`cuts anything over ${STANCE_REASON_MAX_WORDS} words with an ellipsis`, () => {
+    const long = "one two three four five six seven eight nine ten eleven twelve, thirteen fourteen";
+    const out = cleanStanceReason(long)!;
+    expect(out).toBe("one two three four five six seven eight nine ten eleven twelve\u2026");
+    expect(out.replace("\u2026", "").split(" ").length).toBe(STANCE_REASON_MAX_WORDS);
+  });
+
+  it("keeps exactly twelve words untouched", () => {
+    const twelve = "a b c d e f g h i j k l";
+    expect(cleanStanceReason(twelve)).toBe(twelve);
+  });
+
+  it.each([
+    ["a number", 5],
+    ["null", null],
+    ["blank", "   "],
+    ["JSON", '{"score": 40}'],
+    ["markup", "<b>open</b>"],
+  ])("returns null for %s", (_label, raw) => {
+    expect(cleanStanceReason(raw)).toBeNull();
+  });
+
+  it("caps a very long single run of text", () => {
+    expect(cleanStanceReason("x".repeat(500))!.length).toBeLessThanOrEqual(120);
   });
 });

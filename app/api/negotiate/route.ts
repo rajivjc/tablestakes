@@ -7,7 +7,8 @@ import {
   getDrillSystemPrompt,
 } from "@/lib/prompts";
 import { parseResponse, parseDebriefResponse, parseDrillResponse } from "@/lib/parseResponse";
-import { checkRateLimit, incrementRateLimit, checkRequestRateLimit, incrementRequestRateLimit } from "@/lib/rateLimit";
+import { checkRateLimit, checkRequestRateLimit } from "@/lib/rateLimit";
+import { takeUsage } from "@/lib/server/sharedRateLimit";
 import { validateInput, redactPII } from "@/lib/security";
 import { type Difficulty } from "@/lib/difficulty";
 import { CURVEBALLS } from "@/lib/curveballs";
@@ -282,9 +283,11 @@ async function handleTurn(body: TurnRequest, ip: string) {
   const curveball = getServerCurveballById(body.curveballId);
   const validatedCurveballInstruction = curveball?.promptInstruction;
 
-  // Increment counters only after all validation passes
-  if (isNewSession) incrementRateLimit(ip);
-  incrementRequestRateLimit(ip);
+  // Count the request (and the session on turn 1) only after all validation passes
+  const usage = await takeUsage(ip, isNewSession);
+  if (!usage.allowed) {
+    return NextResponse.json({ error: usage.reason }, { status: 429 });
+  }
 
   // Build conversation history with input wrapping
   const wrappedMessages = body.messages.map((m) => ({
@@ -420,8 +423,11 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     validatedCurveballLabel = match ? match.label : undefined;
   }
 
-  // Increment counters only after all validation passes
-  incrementRequestRateLimit(ip);
+  // Count the request only after all validation passes
+  const usage = await takeUsage(ip, false);
+  if (!usage.allowed) {
+    return NextResponse.json({ error: usage.reason }, { status: 429 });
+  }
 
   // Determine if prep plan has content
   const hasPrepContent = prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim());
@@ -513,8 +519,11 @@ async function handleDrill(body: DrillRequest, ip: string) {
     return NextResponse.json({ error: responseCheck.reason }, { status: 400 });
   }
 
-  // Increment counters only after all validation passes
-  incrementRequestRateLimit(ip);
+  // Count the request only after all validation passes
+  const usage = await takeUsage(ip, false);
+  if (!usage.allowed) {
+    return NextResponse.json({ error: usage.reason }, { status: 429 });
+  }
 
   const systemPrompt = getDrillSystemPrompt(
     scenario.type,

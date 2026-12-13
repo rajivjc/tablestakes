@@ -244,7 +244,7 @@ about $2.35): `scope-strong` 89 on every run (3/3/2/2/3/3), every other fixture 
 verbatim 1,730/1,730; 0% inversions of 3,600 pairs; rho 0.892; minimal pairs 4/6; order within the
 pack 5 of 6 (`qbr` still ties at 42); no fixture without an overall. These are the figures on
 `/about`. An earlier re-run attempt stopped at 68 of 240 calls when the account's API credit ran
-out (STATUS row 65). Both runs predate the wrapped-up games: the live run on them is pending.
+out (STATUS row 65). **Third run, 13 December 2026, on 87e594f** (280 calls with the four wrapped-up games, 0 errors, 0 parse failures, about $2.76): the same level on every repeat run; rho 0.893; 0% inversions of 3,600 pairs; minimal pairs 4/6 (the qbr discovery and renewal value pairs still move nothing); order within the pack 5 of 6 (`qbr` ties at 42); `scope-strong` now 83 on every run (it was 89 in the second run, with the same prompt, fixture and parser); verbatim 1,990/2,010; wrapped-up games all on their tier's side of the pack's mediocre game, finer order not exact (STATUS #106). These are the figures on `/about`.
 
 ## Client packs with a curveball or a plan (`EVAL_SET=packs-context`)
 
@@ -252,8 +252,10 @@ The packs set grades plain pack games: no curveball, no plan. Two things a real 
 reach the judge prompt and nothing measured them: on Hard, the curveball's label ("An unexpected
 development (…) was introduced partway through"); with "Plan first", the user's plan (BATNA,
 walk-away point, opening strategy), which also makes the judge score plan adherence (0–100,
-`planAdherence`). This set measures both. No live run yet; the figures below are what a run
-reports.
+`planAdherence`). This set measures both. **Live run, 13 December 2026, on 87e594f** (60 calls, 0 errors, 0 parse
+failures, about $0.66): the same level on every repeat run; quotes 430/430 verbatim; Hard games
+strong 94 > mediocre 47 > weak 33; plan adherence follows 95 > mixed 72 > drifts 15 (overalls 94,
+61, 40); rho 0.928. See STATUS #92 for why this does not yet separate the plan from the play.
 
 `fixtures-packs-context/*.json`: 6 **synthetic** ranked transcripts, each opening with its
 pack's first opening line, like the packs set, plus:

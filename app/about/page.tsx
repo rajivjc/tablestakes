@@ -201,15 +201,26 @@ const JUDGE_MODES: { mode: string; stats: { value: string; label: string }[] }[]
  */
 const JUDGE_PACKS = {
   date: "13 December 2026",
-  calls: 240,
-  conversations: 24,
+  calls: 280,
+  conversations: 28,
   runsEach: 10,
   stats: [
     { value: "100%", label: "Same level on repeat runs" },
-    { value: "1,730 / 1,730", label: "Quotes passed the word check" },
+    { value: "1,990 / 2,010", label: "Quotes passed the word check" },
     { value: "0", label: "Weak scored above strong" },
     { value: "4 / 6", label: "Single-line changes moved" },
   ],
+};
+
+/**
+ * The live run of the packs-context set: three Hard pack games, each with its curveball, and three
+ * games with a prep plan (follows, mixed, drifts), synthetic and author-labelled.
+ */
+const JUDGE_PACKS_CONTEXT = {
+  date: "13 December 2026",
+  calls: 60,
+  conversations: 6,
+  runsEach: 10,
 };
 
 /**
@@ -537,13 +548,14 @@ export default function AboutPage() {
               <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
                 <p>
                   The run above uses the Personal presets. This one uses the six client packs: a
-                  strong, a mediocre and a weak conversation for each, and one single-line change per
-                  skill, each opening with a line from the client (the first of the pack&apos;s three
-                  opening lines), as a pack game does. The judge gave the same level on every repeat
-                  run, every quote passed the word check, it never quoted the client&apos;s opening as
-                  the player&apos;s words, and
-                  its ranking agreed with the author&apos;s order at a rank correlation of 0.89. The
-                  figures are from a second run the same day, after the fix described below.
+                  strong, a mediocre and a weak conversation for each, one single-line change per
+                  skill, and four conversations that end early, each opening with a line from the
+                  client (the first of the pack&apos;s three opening lines), as a pack game does. The
+                  judge gave the same level on every repeat run, it never quoted the client&apos;s
+                  opening as the player&apos;s words, and its ranking agreed with the author&apos;s
+                  order at a rank correlation of 0.89. Twenty quotes failed the word check; the app
+                  drops a quote that fails it, so none of them would have reached a player. The figures
+                  are from the third run that day, on the app as it is now.
                 </p>
                 <p>
                   <span className="text-gray-200">What it found.</span> In the first run, on the
@@ -552,16 +564,35 @@ export default function AboutPage() {
                   had rated all six skills but repeated a heading in its reply, and the app kept only
                   the last part. The app now reads such a reply in full, and in the second run that
                   conversation scored 89 on every run with all six skills rated; every other
-                  conversation scored exactly as in the first. In the quarterly-review pack the mediocre and weak conversations tied
-                  at 42. As with the presets, a weaker value line did not lower value, and here a
+                  conversation scored exactly as in the first. In the third run, with the same prompt
+                  and the same conversation, it scored 83 on every run: repeat runs agree with each
+                  other, but a run on another occasion can land a level differently. In the
+                  quarterly-review pack the mediocre and weak conversations tied at 42. As with the presets, a weaker value line did not lower value, and here a
                   better discovery line did not raise discovery either. The same caveat applies:
                   synthetic conversations, ranked by the author.
                 </p>
                 <p data-testid="about-wrapped-up-eval">
-                  <span className="text-gray-200">Wrapped-up games.</span> Since wrapping up
-                  arrived, the packs set also has four conversations that end early, two after turn 4
-                  and two after turn 5, each placed by the author within its own pack. The live run on
-                  them is pending, so there are no figures for them yet.
+                  <span className="text-gray-200">Wrapped-up games.</span> Four of the
+                  conversations end early, two after turn 4 and two after turn 5, each placed by the
+                  author within its own pack. All four landed on the right side of their pack&apos;s
+                  mediocre conversation: the strong ones scored 89, the weak ones 42 and 33, against
+                  50. The finer order did not hold exactly. One strong game that wrapped up after
+                  turn 4 tied the pack&apos;s full strong conversation, and one that wrapped up after
+                  turn 5 scored above it (89 against 83). A weak one tied the full weak conversation.
+                  A game that ends early shows less, so its weak games had fewer skills rated (three
+                  and four of six).
+                </p>
+                <p data-testid="about-context-eval">
+                  <span className="text-gray-200">Curveballs and plans.</span> A separate live run (
+                  n = {JUDGE_PACKS_CONTEXT.calls} judge calls, {JUDGE_PACKS_CONTEXT.conversations}{" "}
+                  conversations × {JUDGE_PACKS_CONTEXT.runsEach} runs, {JUDGE_PACKS_CONTEXT.date})
+                  covers three Hard games, each with its curveball, and three games played with a prep
+                  plan. Every quote passed the word check and repeat runs agreed. The Hard games ranked
+                  strong 94, mediocre 47, weak 33. The plan score ranked the game that follows its plan
+                  95, the mixed one 72 and the one that drifts 15. That last game&apos;s overall was
+                  40, so the plan score separates them more sharply than the overall does. But in these
+                  conversations following the plan and playing well go together, so this does not yet
+                  show that the plan score measures the plan rather than the play.
                 </p>
               </div>
               <p className="pt-2 text-xs font-mono text-gray-300 tracking-wide">

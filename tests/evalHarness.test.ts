@@ -143,13 +143,16 @@ describe("eval harness, client packs set (mock)", () => {
     // The stub quotes the opening now and then; verification keeps none of them
     expect(report.packs.openingQuotes.returned).toBeGreaterThan(0);
     expect(report.packs.openingQuotes.keptAfterVerification).toBe(0);
+    // A user turn that echoes the opening is the user's evidence: counted apart, never as the opening's
+    expect(report.packs.openingQuotes.alsoInUserLines).toBeGreaterThan(0);
     expect(report.noOverall).toMatchObject({ fixtures: expect.any(Array), runs: expect.any(Number) });
     expect(r.files.some((f) => /-mock-packs\.json$/.test(f))).toBe(true);
     expect(r.markdown).toContain("### Per pack (client)");
     expect(r.markdown).toContain("Packs set: the six client packs");
     expect(r.stdout).toMatch(/set: packs/);
     expect(r.stdout).toMatch(/Order within each pack \(strong > mediocre > weak by mean overall\):\*\* \d of 6 packs/);
-    expect(r.stdout).toMatch(/Quotes of the client's opening line:\*\* \d+ returned before verification, 0 kept after it/);
+    expect(r.stdout).toMatch(/Quotes of the client's opening line\*\* \(words of the opening and of no user message\): \d+ returned before verification, 0 kept after it/);
+    expect(r.stdout).toMatch(/also in a user message, where the user echoed the client, count as the user's evidence and are listed apart: [1-9]\d*\./);
   });
 
   it("refuses a mode other than client, and an unknown set", () => {
@@ -190,6 +193,15 @@ describe("eval harness, client packs set (mock)", () => {
     const r = runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: edited });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("pack fixtures are easy or medium (no curveball)");
+  });
+
+  it("takes EVAL_FIXTURE_DIR in mock runs only", () => {
+    for (const script of ["tests/eval/debrief.eval.ts", "tests/eval/drill.eval.ts"]) {
+      const live = runHarness({ EVAL_MOCK: "", ANTHROPIC_API_KEY: "not-a-key", EVAL_FIXTURE_DIR: tempDir() }, [], script);
+      expect(live.status, script).toBe(1);
+      expect(live.stderr, script).toContain("EVAL_FIXTURE_DIR is for mock runs only (EVAL_MOCK=1)");
+      expect(live.files, script).toEqual([]);
+    }
   });
 
   it("spends nothing without --yes and prints the estimate", () => {

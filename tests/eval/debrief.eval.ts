@@ -57,7 +57,7 @@ import { validateInput } from "@/lib/security";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerPackById } from "@/lib/server/packs";
-import { DEBRIEF_TEMPERATURE, MODEL_ID, MAX_TOKENS } from "@/lib/server/model";
+import { DEBRIEF_TEMPERATURE, MODEL_DEADLINE_MS, MODEL_ID, MODEL_MAX_RETRIES, MODEL_TIMEOUT_MS, MAX_TOKENS } from "@/lib/server/model";
 import { readModelText } from "@/lib/server/modelText";
 import {
   debriefRequest,
@@ -159,10 +159,15 @@ interface RunRecord {
   callError: string | null;
   inputTokens: number;
   outputTokens: number;
-  /** Packs set: quotes returned (evidence, rewrite originals, flags) that are words of the client's opening line... */
+  /**
+   * Packs set: quotes returned (evidence, rewrite originals, flags) that are words of the client's
+   * opening line and of no user message, i.e. the grader quoting the client...
+   */
   openingQuotes: number;
   /** ...and how many of those were still there after verification (expected 0). */
   openingQuotesKept: number;
+  /** Quotes in the opening that are also verbatim in a user message (the user echoed the client): valid evidence, counted apart. */
+  openingQuotesShared: number;
 }
 
 type FixtureSet = "presets" | "packs";
@@ -181,7 +186,9 @@ const SET: FixtureSet =
     : SET_ENV === "packs"
       ? "packs"
       : fail(`EVAL_SET must be presets or packs (got "${SET_ENV}")`);
-// EVAL_FIXTURE_DIR (tests only) reads the set from another directory, to check the loader refuses bad fixtures
+// EVAL_FIXTURE_DIR (tests only) reads the set from another directory, to check the loader refuses bad
+// fixtures. Mock runs only: a live run always grades the set it reports.
+if (process.env.EVAL_FIXTURE_DIR && !MOCK) fail("EVAL_FIXTURE_DIR is for mock runs only (EVAL_MOCK=1)");
 const FIXTURE_DIR = process.env.EVAL_FIXTURE_DIR || join(HERE, SET === "packs" ? "fixtures-packs" : "fixtures");
 const MODE_ENV = process.env.EVAL_MODE ?? "";
 const MODES: Mode[] =
@@ -348,7 +355,12 @@ function realClient(): DebriefClient {
   const client = new Anthropic();
   return {
     async create(req) {
-      const res = await client.messages.create(req.body);
+      // Same timeout, retries and overall deadline as the route, so latency is what a user would see
+      const res = await client.messages.create(req.body, {
+        timeout: MODEL_TIMEOUT_MS.debrief,
+        maxRetries: MODEL_MAX_RETRIES,
+        signal: AbortSignal.timeout(MODEL_DEADLINE_MS),
+      });
       // Same extraction as the route: first text block; a truncated reply reads as "".
       return {
         text: readModelText(res).text,
@@ -363,7 +375,8 @@ function realClient(): DebriefClient {
  * Stub client: seeded pseudo-random scorecard JSON. Levels drift with the fixture's tier, a
  * minimal pair moves its competency one level the labelled way, about 1 in 10 quotes is
  * paraphrased (so verification drops it), in a pack transcript about 1 in 12 quotes is the
- * client's opening line, and about 1 in 25 replies is malformed, so every part of the report is
+ * client's opening line, a pack transcript whose user echoes words of the opening gets a language
+ * flag quoting them, and about 1 in 25 replies is malformed, so every part of the report is
  * exercised. The numbers say nothing about the real grader.
  */
 function mockClient(): DebriefClient {
@@ -389,17 +402,32 @@ function mockClient(): DebriefClient {
         return { id, level, evidence: level ? [{ turn, quote }] : [], why: "Mock rating." };
       });
       const first = req.userMessages[0].split(" ").slice(0, 6).join(" ");
+      const echo = req.opening ? echoedPhrase(req.opening, req.userMessages) : null;
       const body = {
         competencies,
         rewrites: [{ turn: 1, original: first, better: "A mock stronger line.", competency: "positions" }],
         nextTime: "Mock next step.",
-        languageFlags: [],
+        languageFlags: echo ? [{ turn: echo.turn, quote: echo.quote, issue: "Mock flag." }] : [],
         annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: mock annotation.`),
       };
       const text = rand() < 0.3 ? "```json\n" + JSON.stringify(body) + "\n```" : JSON.stringify(body);
       return { text, inputTokens, outputTokens: estimateTokens(text) };
     },
   };
+}
+
+/** Mock only: the longest run of 2 to 6 words of a user message that is also verbatim in the opening. */
+function echoedPhrase(opening: string, userMessages: string[]): { turn: number; quote: string } | null {
+  for (let len = 6; len >= 2; len--) {
+    for (let t = 0; t < userMessages.length; t++) {
+      const words = userMessages[t].split(/\s+/).filter(Boolean);
+      for (let i = 0; i + len <= words.length; i++) {
+        const quote = words.slice(i, i + len).join(" ").replace(/^[^\w]+|[^\w]+$/g, "");
+        if (isVerbatim(quote, opening) && isVerbatim(quote, userMessages[t])) return { turn: t + 1, quote };
+      }
+    }
+  }
+  return null;
 }
 
 // ---------- analysis ----------
@@ -473,6 +501,7 @@ function packAnalysis(perFixture: FixtureSummary[], pairs: PairResult[], records
     openingQuotes: {
       returned: records.reduce((a, r) => a + r.openingQuotes, 0),
       keptAfterVerification: records.reduce((a, r) => a + r.openingQuotesKept, 0),
+      alsoInUserLines: records.reduce((a, r) => a + r.openingQuotesShared, 0),
     },
     perPack,
   };
@@ -650,7 +679,7 @@ function modeMarkdown(r: ModeReport): string[] {
       `- **Order within each pack (strong > mediocre > weak by mean overall):** ${r.packs.withinPackOrder.inOrder} of ${r.packs.withinPackOrder.judged} packs${r.packs.withinPackOrder.judged < r.packs.withinPackOrder.packs ? ` (${r.packs.withinPackOrder.packs - r.packs.withinPackOrder.judged} without a mean for every tier)` : ""}.`
     );
     md.push(
-      `- **Quotes of the client's opening line:** ${r.packs.openingQuotes.returned} returned before verification, ${r.packs.openingQuotes.keptAfterVerification} kept after it (0 is the target: the opening is never the user's evidence).`
+      `- **Quotes of the client's opening line** (words of the opening and of no user message): ${r.packs.openingQuotes.returned} returned before verification, ${r.packs.openingQuotes.keptAfterVerification} kept after it (verification keeps only the user's words, so anything above 0 is a verification fault). Quotes that are in the opening and also in a user message, where the user echoed the client, count as the user's evidence and are listed apart: ${r.packs.openingQuotes.alsoInUserLines}.`
     );
   }
   md.push(
@@ -729,7 +758,7 @@ async function main() {
   console.log(`  estimated input tokens  ~${estInput.toLocaleString("en-US")} (chars/4)`);
   console.log(`  output tokens: ~${estOutputTypical.toLocaleString("en-US")} typical (1,000 a call), ${estOutputMax.toLocaleString("en-US")} upper bound (max_tokens x calls)`);
   console.log(
-    `  estimated cost ~$${estCostTypical.toFixed(2)} typical, ~$${estCostMax.toFixed(2)} upper bound, at $${PRICE_IN}/$${PRICE_OUT} per MTok in/out` +
+    `  estimated cost ~$${estCostTypical.toFixed(2)} typical, ~$${estCostMax.toFixed(2)} upper bound on output, at $${PRICE_IN}/$${PRICE_OUT} per MTok in/out; input is estimated (chars/4) and may run 10-20% higher` +
       (MOCK ? " (mock run spends nothing)" : "")
   );
 
@@ -749,9 +778,14 @@ async function main() {
         const latencyMs = performance.now() - t0;
         // Same parser and quote verification as the route; the overall comes from the levels.
         const parsed = parseDebriefResponse(res.text, p.userMessages);
-        // Packs: quotes that are words of the client's opening, before and after verification
+        // Packs: quotes that are words of the client's opening, before and after verification.
+        // A quote also verbatim in a user message (the user echoed the client) is the user's
+        // evidence, so it is counted apart, not as a quote of the opening.
         const opening = p.opening;
-        const ofOpening = (quotes: string[]) => (opening ? quotes.filter((q) => isVerbatim(q, opening)).length : 0);
+        const inOpening = (q: string) => !!opening && isVerbatim(q, opening);
+        const inUserLine = (q: string) => p.userMessages.some((m) => isVerbatim(q, m));
+        const ofOpening = (quotes: string[]) => quotes.filter((q) => inOpening(q) && !inUserLine(q)).length;
+        const shared = (quotes: string[]) => quotes.filter((q) => inOpening(q) && inUserLine(q)).length;
         const kept = parsed
           ? [
               ...parsed.scorecard.competencies.flatMap((c) => c.evidence.map((e) => e.quote)),
@@ -777,6 +811,7 @@ async function main() {
           outputTokens: res.outputTokens,
           openingQuotes: ofOpening(rawQuotes(res.text)),
           openingQuotesKept: ofOpening(kept),
+          openingQuotesShared: shared(rawQuotes(res.text)),
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -798,6 +833,7 @@ async function main() {
           outputTokens: 0,
           openingQuotes: 0,
           openingQuotesKept: 0,
+          openingQuotesShared: 0,
         };
       }
     })

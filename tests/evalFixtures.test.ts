@@ -166,13 +166,17 @@ describe("client drill fixtures (drill eval)", () => {
 
   it("the replies are original: not the rubric's examples, the preset or pack fixtures, or the drill's own text", () => {
     const packUserLines = packFixtures.flatMap(userLinesOf).map(lower);
+    const fixtureLines = [...presetUserLines, ...packUserLines];
     for (const f of drillFixtures) {
       const drill = clientDrills.find((d) => d.id === f.drillId)!;
       const drillText = [drill.context, drill.opponentStatement, drill.batna ?? ""].flatMap((t) => sentences(lower(t)));
       for (const r of f.replies) {
         const reply = lower(r.text);
         for (const phrase of rubricPhrases) expect(reply.includes(phrase), `${f.drillId}: rubric example "${phrase}"`).toBe(false);
-        for (const line of [...presetUserLines, ...packUserLines]) expect(reply === line, `${f.drillId}: fixture line`).toBe(false);
+        for (const line of fixtureLines) {
+          expect(reply.includes(line) || line.includes(reply), `${f.drillId}: fixture line "${line}"`).toBe(false);
+          for (const s of sentences(line)) expect(reply.includes(s), `${f.drillId}: fixture sentence "${s}"`).toBe(false);
+        }
         for (const s of drillText) expect(reply.includes(s), `${f.drillId}: drill text "${s}"`).toBe(false);
       }
     }

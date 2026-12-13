@@ -11,11 +11,12 @@
  * (drillRequestBody in lib/server/drillRequest.ts: the competency prompt, the reply fenced in the
  * user message, temperature 0, the production model and max_tokens), the route's text extraction
  * (readModelText) and the route's parser (parseDrillResponse). Each of the 21 client drills has
- * three replies: strong (meets the drill's competency at a strong level), weak (attempts the
- * moment but shows the weak anchor) and off (a reasonable reply that practises a different
- * competency). Personal drills are out of scope.
+ * three replies: strong (meets the drill's competency at a strong level), weak (tries the moment
+ * and lands at that competency's weak level) and off (a sound reply aimed at another competency).
+ * Personal drills are out of scope.
  *
- * Reports: per-reply score SD across runs (mean and max), drills where strong outscores weak and
+ * Reports: how far one reply's score moves between runs (SD, averaged over replies and at its
+ * widest), drills where strong outscores weak and
  * where strong outscores off (by mean score, out of 21), the mean score per tier, parse and call
  * failures, latency p50/p95/max, tokens and cost, the SHA-256 of one drill's prompt, and a
  * per-moment table.
@@ -40,7 +41,7 @@ import { DRILL_COMPETENCY, isCompetencyId, type CompetencyId } from "@/lib/rubri
 import { validateInput } from "@/lib/security";
 import { getServerDrillScenarioById, type ServerDrillScenario } from "@/lib/server/drillGrading";
 import { drillRequestBody } from "@/lib/server/drillRequest";
-import { MAX_TOKENS, MODEL_ID } from "@/lib/server/model";
+import { MAX_TOKENS, MODEL_DEADLINE_MS, MODEL_ID, MODEL_MAX_RETRIES, MODEL_TIMEOUT_MS } from "@/lib/server/model";
 import { readModelText } from "@/lib/server/modelText";
 import {
   estimateTokens,
@@ -111,11 +112,13 @@ interface RunRecord {
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..");
-// EVAL_FIXTURE_DIR (tests only) reads fixtures from another directory, to check the loader refuses bad ones
-const FIXTURE_DIR = process.env.EVAL_FIXTURE_DIR || join(HERE, "drill-fixtures");
 const RESULTS_DIR = process.env.EVAL_OUT_DIR || join(REPO_ROOT, "eval-results");
 
 const MOCK = process.env.EVAL_MOCK === "1";
+// EVAL_FIXTURE_DIR (tests only) reads fixtures from another directory, to check the loader refuses bad
+// ones. Mock runs only: a live run always grades the set it reports.
+if (process.env.EVAL_FIXTURE_DIR && !MOCK) fail("EVAL_FIXTURE_DIR is for mock runs only (EVAL_MOCK=1)");
+const FIXTURE_DIR = process.env.EVAL_FIXTURE_DIR || join(HERE, "drill-fixtures");
 const RUNS = intEnv("EVAL_RUNS", 5);
 const CONCURRENCY = intEnv("EVAL_CONCURRENCY", 3);
 const SEED = intEnv("EVAL_SEED", 1);
@@ -177,7 +180,12 @@ function realClient(): DrillClient {
   const client = new Anthropic();
   return {
     async create(req) {
-      const res = await client.messages.create(req.body);
+      // Same timeout, retries and overall deadline as the route, so latency is what a user would see
+      const res = await client.messages.create(req.body, {
+        timeout: MODEL_TIMEOUT_MS.drill,
+        maxRetries: MODEL_MAX_RETRIES,
+        signal: AbortSignal.timeout(MODEL_DEADLINE_MS),
+      });
       // Same extraction as the route: first text block; a truncated reply reads as "".
       return { text: readModelText(res).text, inputTokens: res.usage.input_tokens, outputTokens: res.usage.output_tokens };
     },
@@ -405,7 +413,7 @@ async function main() {
     `  output tokens: ~${estOutputTypical.toLocaleString("en-US")} typical (${TYPICAL_OUTPUT_TOKENS} a call), ${estOutputMax.toLocaleString("en-US")} upper bound (max_tokens x calls)`
   );
   console.log(
-    `  estimated cost ~$${estCostTypical.toFixed(2)} typical, ~$${estCostMax.toFixed(2)} upper bound, at $${PRICE_IN}/$${PRICE_OUT} per MTok in/out` +
+    `  estimated cost ~$${estCostTypical.toFixed(2)} typical, ~$${estCostMax.toFixed(2)} upper bound on output, at $${PRICE_IN}/$${PRICE_OUT} per MTok in/out; input is estimated (chars/4) and may run 10-20% higher` +
       (MOCK ? " (mock run spends nothing)" : "")
   );
 

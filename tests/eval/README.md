@@ -9,7 +9,7 @@ Two offline harnesses, neither part of `npm test`; CI runs both in mock mode onl
 - **Client drill grader eval** (`npm run eval:drill`, [below](#client-drill-grader-eval)): the
   one-reply grader for the 21 client drills.
 
-Both print a token and cost estimate (typical and upper bound) and spend nothing without `--yes`;
+Both print a token and cost estimate (typical, and an upper bound on output) and spend nothing without `--yes`;
 with `EVAL_MOCK=1` a seeded stub answers every call (no key, no network). Results go to the
 git-ignored `eval-results/`. The fixtures in every set are synthetic and their labels (ranks,
 tiers) are the author's judgement, not expert ratings: the numbers measure consistency and
@@ -85,11 +85,18 @@ committed. Every figure below is reported per mode. The JSON also records the ru
   for rewrites)
 - **parse-failure rate** over completed calls
 - **latency per call**: p50, p95 and max wall-clock time of every call that returned (call errors
-  excluded). In mock runs this times the stub, not the model
+  excluded). Live calls use the route's per-attempt timeout, retry count and overall deadline
+  (`lib/server/model.ts`), so a slow call times out as it would in production and a retried
+  call's time includes its retry. In mock runs this times the stub, not the model
 
 Mock figures exercise the pipeline only; the stub's ratings say nothing about the real grader.
-The cost line prints a typical estimate (about 1,000 output tokens a call) and an upper bound
-(`max_tokens` for every call).
+The cost line prints a typical estimate (about 1,000 output tokens a call) and an upper bound on
+output (`max_tokens` for every call). Input tokens are estimated at characters / 4, so the real
+input count can be somewhat higher (allow 10–20%); the upper bound bounds output only.
+
+`EVAL_FIXTURE_DIR` (both harnesses) points the loader at another fixture directory. It exists for
+the loader tests in `tests/evalHarness.test.ts` and is refused unless `EVAL_MOCK=1`, so a live run
+always grades the set its results are labelled with.
 
 ## Fixtures
 
@@ -161,6 +168,8 @@ difficulty, expectedRank | pair, rationale, messages}`, where `messages` is the 
   objection), positions worse (discount at signing), closing better (scope creep). As in the
   preset set, the client's next line is unchanged, so a variant can read slightly off at that
   point; it is the user's line that is measured.
+- `difficulty` (easy or medium) records the tier the conversation was written for. It does not
+  reach the judge: the debrief prompt carries no difficulty, so it has no effect on grading.
 - The client's replies keep to the pack's hidden limits and levers (`lib/server/packs.ts`): the
   client never agrees past its limit unless the user offers a listed lever. Player lines are
   original: `tests/evalFixtures.test.ts` checks they reuse no rubric example, no preset fixture
@@ -179,8 +188,11 @@ same extraction, parser and quote verification as above.
 - **order within each pack**: packs whose strong, mediocre and weak transcripts come out in that
   order by mean overall (strictly), out of 6
 - **quotes of the client's opening line**: quotes the grader returned (evidence, rewrite originals,
-  language flags) that are words of the opening, counted before verification, and how many were
-  still there after it (the target is 0: the opening is never the user's evidence)
+  language flags) that are words of the opening and of no user message, counted before
+  verification, and how many were still there after it. Verification keeps only the user's words,
+  so the second number should always be 0. A quote that is in the opening and also in a user
+  message (the user echoed the client's words, which several fixtures do) is the user's evidence; it
+  is counted apart as `alsoInUserLines`, not as a quote of the opening
 - **fixtures with no overall**: fixtures where every run observed fewer than 2 competencies
 - the prompt SHA-256 is that of one pack's judge prompt (`promptSha256Pack` names it); the prompt
   differs per pack, since it carries the pack's briefing and profile
@@ -193,8 +205,8 @@ million tokens (the harness prints the estimate for the current fixtures and pri
 # Client drill grader eval
 
 Measures the client drill grader: how much its score for the same reply varies between runs, and
-whether it scores a strong reply above a weak one and above a reasonable reply that practises a
-different competency. Personal drills are out of scope.
+whether it scores a strong reply above a weak one and above a sound reply aimed at another
+competency. Personal drills are out of scope.
 
 ```bash
 EVAL_MOCK=1 npm run eval:drill -- --yes   # stub client: no key, no network, no cost
@@ -222,8 +234,8 @@ reply passes the route's `validateInput`.
 **synthetic** replies and a one-line `rationale`:
 
 - `strong`: meets the drill's competency at a strong level;
-- `weak`: attempts the moment but shows that competency's weak anchor;
-- `off`: a reasonable professional reply that practises a different competency, named in
+- `weak`: tries the moment and lands at that competency's weak level;
+- `off`: a sound, professional reply aimed at another competency, named in
   `practises` (for example a good reflection on a discovery drill).
 
 The loader refuses a fixture that names an unknown or Personal drill, lacks a tier, or has an off
@@ -232,7 +244,8 @@ reply on the drill's own competency. `tests/evalFixtures.test.ts` checks coverag
 
 **Figures:**
 
-- **score SD per reply** across runs: mean and max over the 63 replies
+- **score spread per reply**: the SD of one reply's score between runs, averaged over the 63
+  replies and at its widest
 - **strong > weak** and **strong > off**: drills where the strong reply's mean score is higher, out
   of 21
 - **mean score per tier** (strong, weak, off)

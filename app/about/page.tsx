@@ -433,7 +433,9 @@ export default function AboutPage() {
 
             <p data-testid="about-replay" className="text-sm text-gray-400 leading-relaxed">
               After the review you can replay from any of your turns and play on from there, in the
-              same sealed session (a first turn you wrote yourself starts a new one). Later, from
+              same sealed session (a first turn you wrote yourself starts a new one): open a turn to
+              replay it. The review also suggests one turn, where the client&apos;s stance (in
+              Personal, the momentum) fell most, if that turn can be replayed. Later, from
               History, while the session is under 24 hours old, you can replay from turn 2 on (turn 1
               too in a client pack&apos;s game). A replay is practice: it is saved under the original
               and does not count toward your averages, trend or patterns.

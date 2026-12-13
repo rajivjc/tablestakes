@@ -110,6 +110,12 @@ describe("OverallScore", () => {
     expect(PRACTICE_FEEDBACK_LINE).toBe("Practice feedback, not a performance rating.");
   });
 
+  it("the live review leaves the practice line out (it shows it at the bottom)", () => {
+    const t = text(renderToStaticMarkup(<OverallScore score={70} observed={4} practiceLine={false} />));
+    expect(t).toContain("4 of 6 observed");
+    expect(t).not.toContain(PRACTICE_FEEDBACK_LINE);
+  });
+
   it("shows no number when there is not enough evidence", () => {
     const html = renderToStaticMarkup(<OverallScore score={null} observed={1} />);
     expect(text(html)).toContain("Not enough evidence for an overall score.");
@@ -118,7 +124,7 @@ describe("OverallScore", () => {
   });
 });
 
-describe("ScorecardView order", () => {
+describe("ScorecardView order (History)", () => {
   it("renders strip, next time, rewrites, flags, then the overall score", () => {
     const html = renderToStaticMarkup(<ScorecardView scorecard={scorecard} score={89} />);
     const at = (id: string) => html.indexOf(`data-testid="${id}"`);

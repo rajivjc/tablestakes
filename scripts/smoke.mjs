@@ -33,6 +33,14 @@ async function inFirstViewport(text) {
   }, text);
 }
 
+// Open turn rows 1..n of a timeline inside `scope` (the row's own toggle is its first button)
+async function openTurnRows(scope, n) {
+  for (let t = 1; t <= n; t++) {
+    const btn = scope.locator(`[data-testid="turn-row-${t}"] button[aria-expanded]`).first();
+    if (await btn.getAttribute('aria-expanded') !== 'true') { await btn.click(); await page.waitForTimeout(60); }
+  }
+}
+
 const turnReplies = [
   "That's below what we budgeted. Make a stronger case.",
   "I hear you, but the number still doesn't work for me.",
@@ -745,12 +753,20 @@ debriefDelay = 3000;
 }
 debriefDelay = 1500;
 {
-  const r = await inFirstViewport(DEBRIEF_AI_LINE);
-  const above = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="debrief-ai-line"]'), strip = document.querySelector('[data-testid="competency-strip"]');
-    return !!(el && strip && el.getBoundingClientRect().bottom <= strip.getBoundingClientRect().top);
+  // PR20: headline first. The overall leads in the first viewport, next time starts in it; the AI
+  // line and the practice line sit at the bottom, under share and actions
+  const h = await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    const box = (id) => { const el = document.querySelector(`[data-testid="${id}"]`); if (!el) return null; const b = el.getBoundingClientRect(); return { top: Math.round(b.top + scrollY), bottom: Math.round(b.bottom + scrollY) }; };
+    const lines = [...document.querySelectorAll('p')].map(p => p.textContent.trim());
+    return { vh: innerHeight, overall: box('overall-score'), next: box('next-time'), actions: box('debrief-actions-column'), ai: box('debrief-ai-line'), practice: box('debrief-practice-line'),
+      aiLines: lines.filter(t => t === 'AI assessment. Not professional advice.').length, practiceLines: lines.filter(t => t === 'Practice feedback, not a performance rating.').length,
+      docBottom: document.documentElement.scrollHeight };
   });
-  assert(r.ok && above, `debrief: "${DEBRIEF_AI_LINE}" in first viewport, above the scorecard ${JSON.stringify({ ...r, above })}`);
+  assert(h.overall && h.overall.top >= 0 && h.overall.bottom <= h.vh && h.next && h.next.top < h.vh,
+    `HL1. the review opens with the overall score in the first viewport and "What to change next time" starting in it ${JSON.stringify(h)}`);
+  assert(h.ai && h.practice && h.ai.top >= h.actions.bottom && h.practice.top >= h.ai.bottom && h.aiLines === 1 && h.practiceLines === 1,
+    `HL2. "${DEBRIEF_AI_LINE}" and "Practice feedback, not a performance rating." are at the bottom, under share and actions, once each ${JSON.stringify(h)}`);
 }
 rec('  overall score visible: ' + await page.getByTestId('debrief-dial').isVisible().catch(() => false));
 rec('  next time visible: ' + await page.getByText(/Answer the objection/).isVisible().catch(() => false));
@@ -763,11 +779,14 @@ await check('debrief (no prep)'); await shot('03-debrief');
   const strip = await page.evaluate(() => { const b = document.querySelector('[data-testid="competency-strip"]').getBoundingClientRect();
     const levels = [...document.querySelectorAll('[data-testid^="competency-"]:not([data-testid="competency-strip"])')].map(e => e.dataset.level);
     return { top: Math.round(b.top + window.scrollY), levels }; });
-  assert(strip.top < 812 && strip.levels.join(',') === '2,1,3,2,0,0', `D1. the competency strip starts ${strip.top}px from the page top (< 812), observed competencies first, in rubric order ${JSON.stringify(strip)}`);
-  const order = await page.evaluate(() => ['competency-strip', 'next-time', 'rewrites', 'client-flags', 'overall-score', 'strategy-reveal', 'turn-row-1', 'plan-detail']
-    .map(id => { const el = document.querySelector(`[data-testid="${id}"]`); return el ? Math.round(el.getBoundingClientRect().top) : null; }));
+  assert(strip.levels.join(',') === '2,1,3,2,0,0', `D1. the competency strip lists observed competencies first, in rubric order ${JSON.stringify(strip)}`);
+  const ORDER = ['overall-score', 'next-time', 'rewrites', 'competency-strip', 'client-flags', 'strategy-reveal', 'turn-row-1', 'plan-detail', 'debrief-footnote'];
+  const order = await page.evaluate((ids) => ids
+    .map(id => { const el = document.querySelector(`[data-testid="${id}"]`); return el ? Math.round(el.getBoundingClientRect().top) : null; }), ORDER);
   const present = order.filter(v => v !== null);
-  assert(order.slice(0, 7).every(v => v !== null) && present.every((v, i) => i === 0 || v > present[i - 1]), `D0. order: competencies, next time, rewrites, language flags, overall score, strategy reveal, turn by turn ${JSON.stringify(order)}`);
+  const suggestedNone = await page.getByTestId('suggested-replay').count();
+  assert(order.every((v, i) => v !== null || ORDER[i] === 'plan-detail') && present.every((v, i) => i === 0 || v > present[i - 1]) && suggestedNone === 0,
+    `D0. order: overall score, next time, one rewrite, competencies, language flags, strategy reveal, turn by turn, then the footnote; no suggested replay when only turn 1 (not replayable) dropped ${JSON.stringify({ order, suggestedNone })}`);
   assert(await page.getByTestId('plan-chip').count() === 0, 'D5. no Plan chip in a game without prep');
   // Turn 4: You / Them / delta. Stub momentum is 40 + 6n after turn n, baseline 50, so turn 4 is +6, turn 1 is −4.
   const row4 = page.getByTestId('turn-row-4').getByRole('button').first();
@@ -775,6 +794,11 @@ await check('debrief (no prep)'); await shot('03-debrief');
   const d4 = (await page.getByTestId('turn-detail-4').textContent()) || '';
   const delta4 = await page.getByTestId('turn-delta-4').textContent();
   const exp4 = (40 + 6 * 4) - (40 + 6 * 3);
+  const replayOpen = { replay4: await page.getByTestId('replay-from-4').isVisible().catch(() => false), all: await page.locator('[data-testid^="replay-from-"]').count() };
+  const r4 = await page.evaluate(() => { const d = document.querySelector('[data-testid="turn-detail-4"]'), b = document.querySelector('[data-testid="replay-from-4"]');
+    return d && b ? Math.round(b.getBoundingClientRect().top - d.getBoundingClientRect().bottom) : null; });
+  assert(replayOpen.replay4 && replayOpen.all === 1 && r4 !== null && r4 >= -1,
+    `D2b. "Replay from here" shows on the expanded row only (turn 4), under its detail ${JSON.stringify({ ...replayOpen, gap: r4 })}`);
   await page.getByTestId('turn-row-1').getByRole('button').first().click(); await page.waitForTimeout(150);
   const delta1 = await page.getByTestId('turn-delta-1').textContent();
   assert(await row4.getAttribute('aria-expanded') === 'true' && d4.includes('You:' + sentByTurn[4].user) && d4.includes('Them:' + sentByTurn[4].them) && sentByTurn[4].them !== sentByTurn[3].them && delta4 === '+' + exp4 && delta1 === '\u22124',
@@ -826,8 +850,8 @@ await check('debrief (no prep)'); await shot('03-debrief');
     const b = await boxesOf(page, ['debrief-scorecard-column', 'debrief-detail-column', 'debrief-actions-column', 'competency-strip', 'rewrites', 'turn-row-1', 'overall-score']);
     const sc = b['debrief-scorecard-column'], dt = b['debrief-detail-column'], ac = b['debrief-actions-column'];
     const overlap = (a, c) => a.x < c.right && c.x < a.right && a.top < c.bottom && c.top < a.bottom;
-    assert(sideBySide(sc, dt) && ac && Math.abs(ac.x - sc.x) <= 1 && ac.top >= sc.bottom && !overlap(ac, dt) && b['rewrites'].right <= dt.x && b['turn-row-1'].x >= dt.x && b['turn-row-1'].top < 900 && b['competency-strip'].top < 400,
-      `L2. 1280px debrief: scorecard and rewrites left, turn by turn right (row 1 in the first viewport), share and actions under the scorecard ${JSON.stringify(b)}`);
+    assert(sideBySide(sc, dt) && ac && Math.abs(ac.x - sc.x) <= 1 && ac.top >= sc.bottom && !overlap(ac, dt) && b['rewrites'].right <= dt.x && b['turn-row-1'].x >= dt.x && b['turn-row-1'].top < 900 && b['overall-score'].top < 400 && b['competency-strip'].x < dt.x,
+      `L2. 1280px debrief: the overall at the top left, scorecard and rewrites left, turn by turn right (row 1 in the first viewport), share and actions under the scorecard ${JSON.stringify(b)}`);
     // A "Turn N" link on the left still opens and shows that row on the right
     await page.getByTestId('client-flags').getByRole('button', { name: 'Show turn 5' }).click(); await page.waitForTimeout(900);
     const r5 = await page.evaluate(() => { const el = document.querySelector('[data-testid="turn-row-5"]'); const r = el.getBoundingClientRect();
@@ -1753,7 +1777,17 @@ rec('── 9. Client conversation ──');
       && savedTurns.length === 6 && savedTurns.every((t, i) => t.stanceReason === stanceReason(i + 1)),
     `CL8c. the stance reason sits next to the delta in the review's turn rows, and each turn's reason is saved with the session (one resumed mid-game) ${JSON.stringify({ row2Reason, saved: savedTurns.map((t) => t.stanceReason) })}`);
   {
+    // PR20: the suggested replay is the turn where the stance dropped most; a pack's turn 1 counts
+    const sr = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="suggested-replay"]'), h = document.querySelector('[data-testid="review-headline"]');
+      return el ? { text: el.innerText.replace(/\s+/g, ' ').trim().toLowerCase(), inHeadline: !!h && h.contains(el),
+        beforeStrip: el.getBoundingClientRect().bottom <= document.querySelector('[data-testid="competency-strip"]').getBoundingClientRect().top } : null;
+    });
+    assert(sr && sr.text === 'suggested replay replay turn 1, where the client cooled stance \u221230 on that turn' && sr.inHeadline && sr.beforeStrip,
+      `SR1. a pack review suggests replaying turn 1, where the client's stance dropped most (50 to 20), at the top above the scorecard ${JSON.stringify(sr)}`);
     // PR10: a pack's turn 1 follows the client's signed opening, so it can be replayed like any later turn
+    // (PR20: the button shows on an opened row)
+    for (const n of [1, 6]) { await page.getByTestId(`turn-row-${n}`).getByRole('button').first().click(); await page.waitForTimeout(120); }
     const rows = { replay1: await page.getByTestId('replay-from-1').count(), startOver1: await page.getByTestId('start-over-1').count(), replay6: await page.getByTestId('replay-from-6').count() };
     assert(rows.replay1 === 1 && rows.startOver1 === 0 && rows.replay6 === 1,
       `RP0. a client pack's review offers "Replay from here" on every turn, turn 1 included (it follows the signed opening) ${JSON.stringify(rows)}`);
@@ -1947,7 +1981,8 @@ rec('── 14. Replay from a turn ──');
   await setPlanFirst(false);
   await page.getByRole('button', { name: /^Random/ }).click(); await page.waitForTimeout(150);
   await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(150);
-  turnIdx = 0; debriefDelay = 300; turnBodies = []; momentumByTurn = {};
+  // Momentum falls most on turn 4 (66 to 52), so the review suggests replaying it
+  turnIdx = 0; debriefDelay = 300; turnBodies = []; momentumByTurn = { 1: 56, 2: 60, 3: 66, 4: 52, 5: 58, 6: 64 };
   const eventsAt = () => eventBodies.length;
   await startBtn().click(); await page.waitForTimeout(700);
   await play6('14a-original', { wait: 0 });
@@ -1960,16 +1995,23 @@ rec('── 14. Replay from a turn ──');
   const actual = lastSession.strategyId;
   const originalToken = lastSession.token;
   const originalTurn4 = sentByTurn[4].user;
+  const closed = { replays: await page.locator('[data-testid^="replay-from-"]').count(), startOver: await page.locator('[data-testid^="start-over-"]').count(),
+    suggested: ((await page.getByTestId('suggested-replay').innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim().toLowerCase() };
+  assert(closed.replays === 0 && closed.startOver === 0 && closed.suggested === 'suggested replay replay turn 4, where you lost ground momentum \u221214 on that turn',
+    `RP1a. closed turn rows show no replay buttons; the headline suggests replaying turn 4, where momentum fell most ${JSON.stringify(closed)}`);
+  for (let n = 1; n <= 6; n++) { await page.getByTestId(`turn-row-${n}`).getByRole('button').first().click(); await page.waitForTimeout(60); }
   const entry = { startOver1: await page.getByTestId('start-over-1').count(), replay1: await page.getByTestId('replay-from-1').count(),
     replays: await page.locator('[data-testid^="replay-from-"]').count(), tryLine: await page.getByTestId('try-line').count() };
   assert(entry.startOver1 === 1 && entry.replay1 === 0 && entry.replays === 5 && entry.tryLine === 1,
-    `RP1. the review offers "Start over" on turn 1 (a new session) and "Replay from here" on turns 2-6; each rewrite offers "Try this line" ${JSON.stringify(entry)}`);
+    `RP1. opened rows offer "Start over" on turn 1 (a new session) and "Replay from here" on turns 2-6; each rewrite offers "Try this line" ${JSON.stringify(entry)}`);
+  momentumByTurn = {};
   await check('replay / review entry points'); await shot('14a-review-replay-buttons');
 
   // Replay from turn 4
   const bodiesBefore = allApiBodies.length, ev0 = eventsAt();
   turnBodies = [];
-  await page.getByTestId('replay-from-4').click(); await page.waitForTimeout(500);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.getByTestId('suggested-replay-button').click(); await page.waitForTimeout(500);
   const restored = await page.evaluate(() => ({
     users: [...document.querySelectorAll('[data-testid="bubble-user"]')].map(b => b.textContent.replace(/\s+/g, ' ').trim()),
     them: document.querySelectorAll('[data-testid="bubble-assistant"]').length,
@@ -1984,7 +2026,7 @@ rec('── 14. Replay from a turn ──');
       && restored.snap && restored.snap.v === 7 && restored.snap.turnNumber === 3 && restored.snap.replay && restored.snap.replay.fromTurn === 4 && restored.snap.replay.of === original.id
       && restored.snap.replay.strategyId === actual && restored.snap.replyMacs.length === 3 && restored.snap.sessionToken === originalToken
       && startedEvent && JSON.stringify(startedEvent.p) === JSON.stringify({ mode: 'personal', from_turn: 4 }),
-    `RP2. "Replay from here" on turn 4 restores turns 1-3 (no request), shows the revealed strategy from the start, and saves a v7 snapshot naming the original ${JSON.stringify({ ...restored, snap: restored.snap && { v: restored.snap.v, t: restored.snap.turnNumber, replay: restored.snap.replay && { ...restored.snap.replay, beforeLevels: undefined }, macs: restored.snap.replyMacs.length } , startedEvent })}`);
+    `RP2. the suggested replay (turn 4) restores turns 1-3 (no request), shows the revealed strategy from the start, and saves a v7 snapshot naming the original ${JSON.stringify({ ...restored, snap: restored.snap && { v: restored.snap.v, t: restored.snap.turnNumber, replay: restored.snap.replay && { ...restored.snap.replay, beforeLevels: undefined }, macs: restored.snap.replyMacs.length } , startedEvent })}`);
   await check('replay / restored at turn 4'); await shot('14b-replay-restored');
 
   // Play turns 4-6 again; turn 4 answers the objection
@@ -2011,12 +2053,14 @@ rec('── 14. Replay from a turn ──');
     changes: [...document.querySelectorAll('[data-testid="replay-change"]')].map(li => li.textContent.trim()),
     top: Math.round(document.querySelector('[data-testid="replay-comparison"]').getBoundingClientRect().top + scrollY),
     strip: Math.round(document.querySelector('[data-testid="competency-strip"]').getBoundingClientRect().top + scrollY),
+    headline: Math.round(document.querySelector('[data-testid="review-headline"]').getBoundingClientRect().top + scrollY),
+    suggested: document.querySelectorAll('[data-testid="suggested-replay"]').length,
     share: [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Share result'),
     guessLine: !!document.querySelector('[data-testid="guess-result"]'),
   }));
   assert(cmp.before === originalTurn4 && /^Replay turn 4: I hear the freeze\./.test(cmp.after) && JSON.stringify(cmp.changes) === JSON.stringify(['Handling objections: Weak → Competent'])
-      && cmp.top < cmp.strip && !cmp.share && !cmp.guessLine,
-    `RP5. the replay's review opens with the turn-4 line before and now, and the one competency that changed (neutral copy); no share card or guess line ${JSON.stringify(cmp)}`);
+      && cmp.top < cmp.headline && cmp.headline < cmp.strip && cmp.suggested === 0 && !cmp.share && !cmp.guessLine,
+    `RP5. the replay's review opens with the turn-4 line before and now, and the one competency that changed (neutral copy), then the headline; no suggested replay, share card or guess line ${JSON.stringify(cmp)}`);
   const saved = await latestSession();
   const count = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
   const completedEvent = eventBodies.slice(ev0).find(e => e.e === 'replay_completed');
@@ -2119,6 +2163,10 @@ rec('── 14. Replay from a turn ──');
     await page.getByTestId('history-mode').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(300);
     const card = page.locator('[data-testid="replay-group"]').locator('xpath=preceding-sibling::div[1]');
     await card.locator('button').first().click(); await page.waitForTimeout(400);
+    // PR20: as on the live review, a row shows its button once opened
+    const closedRows = await card.evaluate((el) => el.querySelectorAll('[data-testid^="replay-from-"], [data-testid^="start-over-"]').length);
+    assert(closedRows === 0, `RH1a. History's closed turn rows show no replay buttons (${closedRows})`);
+    await openTurnRows(card, 6);
     const rows = await card.evaluate((el) => ({
       turns: !!el.querySelector('[data-testid="session-replay-turns"]'),
       notes: !!el.querySelector('[data-testid="session-turn-notes"]'),
@@ -2212,6 +2260,7 @@ rec('── 14. Replay from a turn ──');
       const wrappedCard = page.locator('.session-card-enter', { hasText: 'Renewal with a price rise' })
         .filter({ hasNot: page.getByTestId('replay-tag') }).filter({ has: page.getByTestId('wrapped-up-tag') }).first();
       await wrappedCard.locator('button').first().click(); await page.waitForTimeout(400);
+      await openTurnRows(wrappedCard, 4);
       const wrappedRows = await wrappedCard.evaluate((el) => [...el.querySelectorAll('[data-testid^="replay-from-"]')].map(b => b.getAttribute('data-testid')));
       await wrappedCard.locator('button').first().click(); await page.waitForTimeout(300);
       assert(JSON.stringify(wrappedRows) === JSON.stringify([1, 2, 3, 4].map(n => `replay-from-${n}`)),
@@ -2220,6 +2269,7 @@ rec('── 14. Replay from a turn ──');
     const packCard = page.locator('.session-card-enter', { hasText: 'Renewal with a price rise' })
       .filter({ hasNot: page.getByTestId('replay-tag') }).filter({ hasNot: page.getByTestId('wrapped-up-tag') }).first();
     await packCard.locator('button').first().click(); await page.waitForTimeout(400);
+    await openTurnRows(packCard, 6);
     const packRows = await packCard.evaluate((el) => [...el.querySelectorAll('[data-testid^="replay-from-"]')].map(b => b.getAttribute('data-testid')));
     assert(packSaved && packSaved.sealedSession.replyMacs.length === 7 && !('scenario' in packSaved.sealedSession)
         && JSON.stringify(packRows) === JSON.stringify([1, 2, 3, 4, 5, 6].map(n => `replay-from-${n}`)),

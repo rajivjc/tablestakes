@@ -281,12 +281,23 @@ export default function SessionCard({ session, onReplay }: SessionCardProps) {
  * session is past its 24 hours, the line saying it is too old to replay. `now` is read when the
  * card is opened.
  */
-export function SessionTurns({ session, onReplay, now = Date.now() }: { session: SessionResult; onReplay?: (game: InProgressGame) => void; now?: number }) {
+export function SessionTurns({
+  session,
+  onReplay,
+  now = Date.now(),
+  initialExpanded,
+}: {
+  session: SessionResult;
+  onReplay?: (game: InProgressGame) => void;
+  now?: number;
+  /** Turn rows open on first render (default none). */
+  initialExpanded?: number[];
+}) {
   const replay = onReplay ? historyReplayAvailability(session, now) : null;
   return (
     <>
       {replay?.kind === "available" && onReplay ? (
-        <SessionReplayTurns session={session} from={replay.from} onReplay={onReplay} />
+        <SessionReplayTurns session={session} from={replay.from} onReplay={onReplay} initialExpanded={initialExpanded} />
       ) : (
         <TurnNotes annotations={session.debrief.annotations} turns={session.turns} client={sessionModeOf(session) === "client"} />
       )}

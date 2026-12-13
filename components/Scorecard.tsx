@@ -12,10 +12,11 @@ import {
 import type { ClientLanguageFlag, CompetencyRating, Rewrite, Scorecard } from "@/lib/scorecard";
 
 /**
- * The evidence scorecard, in the debrief's reading order: competency strip, what to change next
- * time, rewrites, language flags, then the overall score. Used live on the debrief and for
- * scorecard sessions in History. Every quote shown here was checked against the player's own
- * message for that turn (lib/scorecard.ts).
+ * The evidence scorecard's parts. The live review composes them itself, headline first (the
+ * overall, what to change next time and one rewrite; components/ReviewHeadline.tsx), then the
+ * competency strip, the other rewrites and the language flags. History's scorecard view keeps
+ * the strip first and the overall last. Every quote shown here was checked against the player's
+ * own message for that turn (lib/scorecard.ts).
  */
 
 export const PRACTICE_FEEDBACK_LINE = "Practice feedback, not a performance rating.";
@@ -134,16 +135,21 @@ export function Rewrites({
   rewrites,
   onJumpToTurn,
   onTryLine,
+  heading = "Say this instead",
+  testId = "rewrites",
 }: {
   rewrites: Rewrite[];
+  /** The section's heading; the live review's later rewrites use "More rewrites". */
+  heading?: string;
+  testId?: string;
   onJumpToTurn?: (turn: number) => void;
   /** The live review only: replay from the rewrite's turn with the stronger line ready to edit. */
   onTryLine?: (turn: number, line: string) => void;
 }) {
   if (rewrites.length === 0) return null;
   return (
-    <section data-testid="rewrites" className="space-y-3">
-      <h2 className="text-xs font-mono text-muted tracking-wider uppercase">Say this instead</h2>
+    <section data-testid={testId} className="space-y-3">
+      <h2 className="text-xs font-mono text-muted tracking-wider uppercase">{heading}</h2>
       <ul className="space-y-2.5">
         {rewrites.map((r, i) => (
           <li key={i} data-testid="rewrite" className="bg-surface-raised border border-subtle rounded-lg px-3 py-2.5 space-y-2">
@@ -209,12 +215,18 @@ export function OverallScore({
   total = COMPETENCIES.length,
   difficultyLabel,
   compact = false,
+  practiceLine = true,
 }: {
   score: number | null;
   observed: number;
   total?: number;
   difficultyLabel?: string;
   compact?: boolean;
+  /**
+   * "Practice feedback, not a performance rating." under the coverage. The live review shows it
+   * at the bottom instead, beside the AI line.
+   */
+  practiceLine?: boolean;
 }) {
   const coverage = coverageLabel({ observed, total });
   return (
@@ -233,7 +245,7 @@ export function OverallScore({
         {coverage}
         {difficultyLabel ? ` · ${difficultyLabel}` : ""}
       </p>
-      <p className="text-[11px] font-mono text-muted">{PRACTICE_FEEDBACK_LINE}</p>
+      {practiceLine && <p className="text-[11px] font-mono text-muted">{PRACTICE_FEEDBACK_LINE}</p>}
     </section>
   );
 }

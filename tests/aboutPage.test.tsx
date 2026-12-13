@@ -75,6 +75,7 @@ describe("About page (server render)", () => {
 
   it("says a replay is practice and does not count toward the averages", () => {
     expect(text).toMatch(/you can replay from any of your turns and play on from there/);
+    expect(text).toMatch(/open a turn to replay it\. The review also suggests one turn, where the client's stance \(in Personal, the momentum\) fell most, if that turn can be replayed\./);
     expect(text).toMatch(/Later, from History, while the session is under 24 hours old, you can replay from turn 2 on \(turn 1 too in a client pack's game\)\./);
     expect(text).toMatch(/A replay is practice: it is saved under the original and does not count toward your averages, trend or patterns\./);
   });

@@ -28,7 +28,10 @@ interface TurnTimelineProps {
    * "personal" (default): Them / Momentum, green or red.
    */
   mode?: Mode;
-  /** "Replay from here" on each row with detail ("Start over" before `from`). */
+  /**
+   * "Replay from here" under an expanded row's detail ("Start over" before `from`); a closed row
+   * shows no button, so the six rows stay one line each.
+   */
   replay?: TurnReplayActions;
   /**
    * Prefix for the rows' element ids, so several timelines on one screen (History's open
@@ -101,31 +104,6 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
                 <p className="py-2 text-sm text-gray-300 leading-relaxed">{text}</p>
               )}
 
-              {detail && replay && (turn >= replay.from || replay.onStartOver) && (
-                <div className="flex justify-end -mt-1">
-                  {turn >= replay.from ? (
-                    <button
-                      type="button"
-                      data-testid={`replay-from-${turn}`}
-                      onClick={() => replay.onReplay(turn)}
-                      className="min-h-[44px] px-2 text-[11px] font-mono text-muted hover:text-accent tracking-wider uppercase transition-colors"
-                    >
-                      Replay from here
-                      <span className="sr-only"> (turn {turn})</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      data-testid={`start-over-${turn}`}
-                      onClick={() => replay.onStartOver?.()}
-                      className="min-h-[44px] px-2 text-[11px] font-mono text-muted hover:text-accent tracking-wider uppercase transition-colors"
-                    >
-                      Start over
-                    </button>
-                  )}
-                </div>
-              )}
-
               {detail && isOpen && (
                 <div
                   id={panelId}
@@ -162,6 +140,31 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
                         </span>
                       )}
                     </p>
+                  )}
+                </div>
+              )}
+
+              {detail && isOpen && replay && (turn >= replay.from || replay.onStartOver) && (
+                <div className="flex justify-end -mt-1 mb-1">
+                  {turn >= replay.from ? (
+                    <button
+                      type="button"
+                      data-testid={`replay-from-${turn}`}
+                      onClick={() => replay.onReplay(turn)}
+                      className="min-h-[44px] px-2 text-[11px] font-mono text-muted hover:text-accent tracking-wider uppercase transition-colors"
+                    >
+                      Replay from here
+                      <span className="sr-only"> (turn {turn})</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`start-over-${turn}`}
+                      onClick={() => replay.onStartOver?.()}
+                      className="min-h-[44px] px-2 text-[11px] font-mono text-muted hover:text-accent tracking-wider uppercase transition-colors"
+                    >
+                      Start over
+                    </button>
                   )}
                 </div>
               )}

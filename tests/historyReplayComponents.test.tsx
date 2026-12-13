@@ -9,10 +9,20 @@ import { USER_TURNS } from "./helpers/debrief";
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
+const ALL = [1, 2, 3, 4, 5, 6];
 
 describe("History's session detail: turn rows with Replay from here", () => {
+  it("closed rows show no replay button; an opened row shows it under its detail", () => {
+    const closed = renderToStaticMarkup(<SessionTurns session={personalGame()} onReplay={noop} now={NOW} />);
+    expect(closed).toContain('data-testid="session-replay-turns"');
+    expect(closed).not.toContain("Replay from here");
+    const one = renderToStaticMarkup(<SessionTurns session={personalGame()} onReplay={noop} now={NOW} initialExpanded={[4]} />);
+    expect(count(one, "Replay from here")).toBe(1);
+    expect(one.indexOf('data-testid="turn-detail-4"')).toBeLessThan(one.indexOf('data-testid="replay-from-4"'));
+  });
+
   it("a game whose session is under 24 hours old: the turn rows, Replay from here on turns 2-6", () => {
-    const html = renderToStaticMarkup(<SessionTurns session={personalGame()} onReplay={noop} now={NOW} />);
+    const html = renderToStaticMarkup(<SessionTurns session={personalGame()} onReplay={noop} now={NOW} initialExpanded={ALL} />);
     expect(html).toContain('data-testid="session-replay-turns"');
     expect(html).not.toContain('data-testid="session-turn-notes"');
     expect(html).not.toContain('data-testid="replay-from-1"');
@@ -24,18 +34,18 @@ describe("History's session detail: turn rows with Replay from here", () => {
   });
 
   it("a client pack's game: every turn, turn 1 included", () => {
-    const html = renderToStaticMarkup(<SessionTurns session={packGame()} onReplay={noop} now={NOW} />);
+    const html = renderToStaticMarkup(<SessionTurns session={packGame()} onReplay={noop} now={NOW} initialExpanded={ALL} />);
     expect(count(html, "Replay from here")).toBe(6);
   });
 
   it("a replay saved under its original can itself be replayed", () => {
     const replay = personalGame("r", { replayFromTurn: 3, replayOf: "game-1" });
-    expect(count(renderToStaticMarkup(<SessionTurns session={replay} onReplay={noop} now={NOW} />), "Replay from here")).toBe(5);
+    expect(count(renderToStaticMarkup(<SessionTurns session={replay} onReplay={noop} now={NOW} initialExpanded={ALL} />), "Replay from here")).toBe(5);
   });
 
   it("an expired session shows the existing line instead of the buttons, with the stored notes", () => {
     const nearlyOld = personalGame("n", { sealedSession: sealed({}, NOW - 24 * HOUR + 30_000) });
-    const html = renderToStaticMarkup(<SessionTurns session={nearlyOld} onReplay={noop} now={NOW} />);
+    const html = renderToStaticMarkup(<SessionTurns session={nearlyOld} onReplay={noop} now={NOW} initialExpanded={ALL} />);
     expect(html).not.toContain("Replay from here");
     expect(html).toContain('data-testid="history-replay-too-old"');
     expect(html).toContain(REPLAY_TOO_OLD);

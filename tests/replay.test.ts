@@ -14,6 +14,8 @@ import {
   restoreForReplay,
   sanitizeReplayOrigin,
   sessionTooOldToReplay,
+  suggestedReplayLabel,
+  suggestedReplayTurn,
   type FinishedGame,
 } from "@/lib/replay";
 import { COMPETENCY_IDS, type CompetencyId } from "@/lib/rubric";
@@ -241,5 +243,46 @@ describe("restoreForReplay: a Client conversation the user wrapped up", () => {
     expect(restoreForReplay({ ...g, replyMacs: finished().replyMacs.slice(0, 5) }, 2, false)).toBeNull();
     expect(restoreForReplay({ ...g, messages: finished().messages.slice(0, 10) }, 2, false)).toBeNull();
     expect(restoreForReplay({ ...g, momentumHistory: finished().momentumHistory }, 2, false)).toBeNull();
+  });
+});
+
+describe("suggestedReplayTurn: where the reading dropped most", () => {
+  it("picks the largest drop among the replayable turns", () => {
+    expect(suggestedReplayTurn([3, -2, 5, -9, 1, -4], false)).toBe(4);
+    expect(suggestedReplayTurn([3, -2, 5, -9, 1, -4], true)).toBe(4);
+  });
+
+  it("ties go to the earliest turn", () => {
+    expect(suggestedReplayTurn([2, -6, 4, -6, -6, 1], false)).toBe(2);
+    expect(suggestedReplayTurn([-5, -5, 0, 0, 0, 0], true)).toBe(1);
+  });
+
+  it("no drop: none (rises and no change are not drops)", () => {
+    expect(suggestedReplayTurn([1, 2, 0, 4, 5, 6], false)).toBeNull();
+    expect(suggestedReplayTurn([0, 0, 0, 0, 0, 0], true)).toBeNull();
+    expect(suggestedReplayTurn([], true)).toBeNull();
+  });
+
+  it("turn 1 of a game the user opened is a new session, so it is never suggested", () => {
+    expect(suggestedReplayTurn([-20, 3, -2, 4, 5, 6], false)).toBe(3);
+    expect(suggestedReplayTurn([-20, 3, 2, 4, 5, 6], false)).toBeNull();
+    // A client pack's turn 1 follows the signed opening: it can be replayed
+    expect(suggestedReplayTurn([-20, 3, -2, 4, 5, 6], true)).toBe(1);
+  });
+
+  it("unknown readings are skipped; a wrapped-up game's four turns are enough", () => {
+    expect(suggestedReplayTurn([null, -3, undefined, Number.NaN, -1], false)).toBe(2);
+    expect(suggestedReplayTurn([4, 2, -7, 1], true)).toBe(3);
+  });
+
+  it("never past the last turn", () => {
+    expect(suggestedReplayTurn([1, 1, 1, 1, 1, 1, -50], true)).toBeNull();
+  });
+});
+
+describe("suggestedReplayLabel", () => {
+  it("Client and Personal copy", () => {
+    expect(suggestedReplayLabel(4, "client")).toBe("Replay turn 4, where the client cooled");
+    expect(suggestedReplayLabel(2, "personal")).toBe("Replay turn 2, where you lost ground");
   });
 });

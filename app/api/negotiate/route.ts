@@ -113,8 +113,9 @@ interface DebriefRequest {
 }
 
 /**
- * A client pack's conversation starts here: the server seals the session and returns the pack's
- * fixed opening line as the client's first message, MAC'd as turn 0. No model call.
+ * A client pack's conversation starts here: the server seals the session and returns one of the
+ * pack's fixed opening lines, picked at random and sealed by index, as the client's first
+ * message, MAC'd as turn 0. No model call.
  */
 interface OpenRequest {
   type: "open";

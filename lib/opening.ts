@@ -2,10 +2,10 @@
  * Client packs: the client speaks first. Client-safe.
  *
  * A pack conversation starts with the "open" request: the server seals the session and returns
- * one of the pack's fixed opening lines (it picks which) with its MAC (turn 0). The game keeps the opening apart from the
- * turns (so every turn-indexed view stays as it was) and puts it back in front of the messages
- * and MACs on every request: `wireMessages` and `wireMacs`. Personal games and custom client
- * scenarios have no opening; the user speaks first.
+ * one of the pack's fixed opening lines (it picks which) with its MAC (turn 0). The game keeps
+ * the opening apart from the turns (so every turn-indexed view stays as it was) and puts it back
+ * in front of the messages and MACs on every request: `wireMessages` and `wireMacs`. Personal
+ * games and custom client scenarios have no opening; the user speaks first.
  */
 import type { Difficulty } from "./difficulty";
 

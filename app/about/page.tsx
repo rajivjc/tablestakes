@@ -530,8 +530,9 @@ export default function AboutPage() {
                   The run above uses the Personal presets. This one uses the six client packs: a
                   strong, a mediocre and a weak conversation for each, and one single-line change per
                   skill, each opening with a line from the client (the first of the pack&apos;s three
-                  opening lines), as a pack game does. The judge gave the same level on every repeat run, every quote passed the
-                  word check, it never quoted the client&apos;s opening as the player&apos;s words, and
+                  opening lines), as a pack game does. The judge gave the same level on every repeat
+                  run, every quote passed the word check, it never quoted the client&apos;s opening as
+                  the player&apos;s words, and
                   its ranking agreed with the author&apos;s order at a rank correlation of 0.89. The
                   figures are from a second run the same day, after the fix described below.
                 </p>

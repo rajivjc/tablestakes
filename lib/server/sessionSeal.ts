@@ -76,8 +76,8 @@ export interface SessionClaims {
   /** Client conversations: the pack whose client brief plays the other side. */
   packId?: string;
   /**
-   * True on every pack session: the client spoke first, with the pack's opening line, MAC'd as
-   * turn 0. Absent on every other session. A pack token without it (issued before openings)
+   * True on every pack session: the client spoke first, with the pack's opening line at the
+   * sealed `openingIndex`, MAC'd as turn 0. Absent on every other session. A pack token without it (issued before openings)
    * no longer opens.
    */
   opened?: true;
@@ -332,7 +332,7 @@ export function openingMac(sid: string, openingLine: string): string | null {
  * this session. An opened session's transcript starts with the client's opening (MAC'd as turn
  * 0, the first entry of `macs`), then user and assistant alternate; any other session's starts
  * with the user. The caller has already checked the shape of `messages`, and for an opened
- * session that its first message is the pack's opening line.
+ * session that its first message is the pack's opening line at the sealed index.
  */
 export function verifyReplyMacs(
   claims: SessionClaims,

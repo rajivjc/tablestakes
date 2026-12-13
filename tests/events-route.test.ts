@@ -64,6 +64,14 @@ describe("POST /api/events", () => {
     ]);
   });
 
+  it("stores api_error with kind open (a failed client pack opening)", async () => {
+    expect((await route.POST(req({ e: "api_error", p: { kind: "open" } }))).status).toBe(204);
+    expect(JSON.parse(String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
+      p_event: "api_error",
+      p_props: '{"kind":"open"}',
+    });
+  });
+
   it("never sends the IP or anything but event and props to the store", async () => {
     await route.POST(req({ e: "pass_offer_clicked", p: {} }, { ip: "203.0.113.9" }));
     const body = String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body);
@@ -75,6 +83,8 @@ describe("POST /api/events", () => {
     ["unknown event", { e: "page_view", p: {} }],
     ["free text in props", { e: "turn_sent", p: { n: 1, text: "my salary is 90k" } }],
     ["out-of-range value", { e: "turn_sent", p: { n: 9 } }],
+    ["an unknown api_error kind", { e: "api_error", p: { kind: "opening" } }],
+    ["a kind on rate_limited", { e: "rate_limited", p: { kind: "open" } }],
     ["a replay from turn 7", { e: "replay_started", p: { mode: "client", from_turn: 7 } }],
     ["a replay carrying text", { e: "replay_completed", p: { mode: "client", from_turn: 2, line: "I need 170K" } }],
     ["extra top-level key", { e: "history_opened", p: {}, id: "abc" }],

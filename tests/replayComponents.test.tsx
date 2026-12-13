@@ -10,6 +10,7 @@ import type { Rewrite } from "@/lib/scorecard";
 import { COMPETENCY_IDS, type CompetencyId } from "@/lib/rubric";
 import { levelsOf, REPLAY_TOO_OLD, REPLAY_UNAVAILABLE } from "@/lib/replay";
 import DebriefFailureCard from "@/components/DebriefFailureCard";
+import { SERVICE_UNAVAILABLE } from "@/lib/serviceUnavailable";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -190,7 +191,24 @@ describe("DebriefFailureCard", () => {
     expect(html).toContain('data-failure="expired"');
   });
 
-  it("the unavailable message points to a new game", () => {
+  it("an outage on our side says so and keeps Retry and the kept-moves line", () => {
+    for (const isClient of [false, true]) {
+      const html = renderToStaticMarkup(
+        <DebriefFailureCard failure="unavailable" isClient={isClient} isAnalyzing={false} onRetry={noop} onStartOver={noop} />
+      );
+      const t = text(html);
+      expect(t).toContain(SERVICE_UNAVAILABLE);
+      expect(t).toContain(isClient ? "Your six replies are kept." : "Your six moves are kept.");
+      expect(t).toContain("Nothing has been saved to history yet.");
+      expect(t).not.toContain("didn't come back");
+      expect(html).toContain("Retry analysis");
+      expect(html).toContain("Start over");
+      expect(html).toContain('data-failure="unavailable"');
+      expect(html).toContain('role="alert"');
+    }
+  });
+
+  it("the replay-unavailable message points to a new game", () => {
     expect(REPLAY_UNAVAILABLE).toBe("This game can't be replayed. Start a new one.");
   });
 });

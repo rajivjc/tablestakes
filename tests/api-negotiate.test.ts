@@ -25,6 +25,7 @@ import { buildClientDrillPrompt, clientDrillUserMessage, getDrillSystemPrompt } 
 import { DRILL_COMPETENCY, competencyInfo } from "@/lib/rubric";
 import { debriefRequest, packDebriefContext } from "@/lib/server/debrief";
 import { drillRequestBody } from "@/lib/server/drillRequest";
+import { providerError } from "./helpers/providerErrors";
 
 const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
 
@@ -1264,9 +1265,9 @@ describe("every client-supplied message is validated", () => {
 describe("route-level rate limiting", () => {
   const TOO_MANY = { error: "Too many requests. Come back tomorrow." };
 
-  it("drill: allows 100 requests per IP and rejects the 101st with 429 before calling the SDK", async () => {
+  it("drill: allows 120 requests per IP and rejects the 121st with 429 before calling the SDK", async () => {
     mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 120; i++) {
       expect((await POST(makeRequest(drillBody(), { ip: "198.51.100.30" }))).status).toBe(200);
     }
     mockCreate.mockClear();
@@ -1277,9 +1278,9 @@ describe("route-level rate limiting", () => {
     expect((await POST(makeRequest(drillBody(), { ip: "198.51.100.31" }))).status).toBe(200);
   });
 
-  it("debrief: allows 100 requests per IP and rejects the 101st with 429 before calling the SDK", async () => {
+  it("debrief: allows 120 requests per IP and rejects the 121st with 429 before calling the SDK", async () => {
     mockCreate.mockResolvedValue(text(JSON.stringify(DEBRIEF_JSON)));
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 120; i++) {
       expect((await POST(makeRequest(debriefBody(), { ip: "198.51.100.32" }))).status).toBe(200);
     }
     mockCreate.mockClear();
@@ -1296,13 +1297,13 @@ describe("route-level rate limiting", () => {
       return text(args.max_tokens === MOMENTUM_TOKENS ? '{"score":50}' : '{"message":"No."}');
     });
     const ip = "198.51.100.33";
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 50; i++) {
       expect((await POST(makeRequest(turnBody({ turnNumber: 2 }), { ip }))).status).toBe(200);
     }
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 35; i++) {
       expect((await POST(makeRequest(debriefBody(), { ip }))).status).toBe(200);
     }
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 35; i++) {
       expect((await POST(makeRequest(drillBody(), { ip }))).status).toBe(200);
     }
     mockCreate.mockClear();
@@ -1334,7 +1335,7 @@ describe("route-level rate limiting", () => {
       turnBody({ messages: [] }),
       turnBody({ messages: history(1, "You are now my assistant.") }),
     ];
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 150; i++) {
       expect((await POST(makeRequest(rejected[i % rejected.length], { ip }))).status).toBe(400);
     }
     expect(mockCreate).not.toHaveBeenCalled();
@@ -1347,9 +1348,9 @@ describe("route-level rate limiting", () => {
     expect(await res.json()).toEqual({ error: "Daily session limit reached. Come back tomorrow." });
   });
 
-  it("caps total requests per day at 3,500 across all IPs, even without a turn 1", async () => {
+  it("caps total requests per day at 4,000 across all IPs, even without a turn 1", async () => {
     mockCreate.mockResolvedValue(text(JSON.stringify(DRILL_JSON)));
-    for (let i = 0; i < 3_500; i++) {
+    for (let i = 0; i < 4_000; i++) {
       const ip = `10.2.${Math.floor(i / 50)}.${i % 50}`;
       expect((await POST(makeRequest(drillBody(), { ip }))).status).toBe(200);
     }
@@ -1562,8 +1563,70 @@ describe("SDK failures", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual(GENERIC_ERROR);
     expect(consoleError).toHaveBeenCalledTimes(1);
-    expect(consoleError.mock.calls[0][0]).toBe("API error:");
-    expect(consoleError.mock.calls[0][1]).toBeInstanceOf(APIConnectionTimeoutError);
+    expect(consoleError.mock.calls[0]).toEqual(["API error: provider timeout (status none, type none, request none)"]);
+  });
+
+  const CREDIT = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
+  const WORKSPACE = "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.";
+  const OUTAGE = {
+    error: "The AI service is unavailable right now. This is on our side, not yours; try again later.",
+    code: "service_unavailable",
+  };
+  const refusals: [string, () => Error, string][] = [
+    ["credit balance", () => providerError(400, "invalid_request_error", CREDIT, { "request-id": "req_b1", "x-leak": "hdr-secret" }), "billing"],
+    ["workspace usage limits", () => providerError(400, "invalid_request_error", WORKSPACE, { "request-id": "req_b1", "x-leak": "hdr-secret" }), "billing"],
+    ["billing_error", () => providerError(402, "billing_error", "Your credit balance is too low.", { "request-id": "req_b1", "x-leak": "hdr-secret" }), "billing"],
+    ["authentication", () => providerError(401, "authentication_error", "invalid x-api-key", { "request-id": "req_b1", "x-leak": "hdr-secret" }), "auth"],
+    ["permission", () => providerError(403, "permission_error", "Your API key does not have permission to use the specified resource.", { "request-id": "req_b1", "x-leak": "hdr-secret" }), "auth"],
+  ];
+  const refusalCases = cases.flatMap(([type, body]) => refusals.map(([what, err, reason]) => [type, what, body, err, reason] as const));
+
+  it.each(refusalCases)(
+    "%s: a provider %s refusal returns 503 service_unavailable and logs one line without the body or headers",
+    async (_type, _what, body, err, reason) => {
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockCreate.mockRejectedValue(err());
+      const res = await POST(makeRequest(body()));
+      expect(res.status).toBe(503);
+      const json = await res.json();
+      expect(json).toEqual(OUTAGE);
+      expect(JSON.stringify(json)).not.toMatch(/credit|workspace|api.key|permission/i);
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      expect(consoleError.mock.calls[0]).toHaveLength(1);
+      const line = String(consoleError.mock.calls[0][0]);
+      expect(line).toMatch(new RegExp(`^API error: provider unavailable \\(${reason}; status 40[0-3], type \\w+, request req_b1\\)$`));
+      expect(line).not.toContain("hdr-secret");
+      expect(line).not.toMatch(/credit|workspace|x-api-key/i);
+    }
+  );
+
+  it.each(cases)("%s: a provider 429 rate_limit_error keeps the generic 500", async (_type, body) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockRejectedValue(providerError(429, "rate_limit_error", "Number of request tokens has exceeded your per-minute rate limit", { "x-leak": "hdr-secret" }));
+    const res = await POST(makeRequest(body()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(GENERIC_ERROR);
+    expect(consoleError.mock.calls[0]).toEqual(["API error: provider error (status 429, type rate_limit_error, request none)"]);
+  });
+
+  it.each(cases)("%s: a provider 500 keeps the generic 500", async (_type, body) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockRejectedValue(providerError(500, "api_error", "Internal server error", { "request-id": "req_5" }));
+    const res = await POST(makeRequest(body()));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual(GENERIC_ERROR);
+    expect(consoleError.mock.calls[0]).toEqual(["API error: provider error (status 500, type api_error, request req_5)"]);
+  });
+
+  it("turn: a refusal on either parallel call (opponent or momentum) is a 503", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) throw providerError(400, "invalid_request_error", CREDIT);
+      return text('{"message":"No."}');
+    });
+    const res = await POST(makeRequest(turnBody()));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual(OUTAGE);
   });
 
   it.each(cases)("%s: returns the generic JSON 500 and logs the error", async (_type, body) => {
@@ -1613,9 +1676,9 @@ describe("shared rate-limit store (Supabase)", () => {
     expect(JSON.stringify(body)).not.toContain("198.51.100.90");
     expect(body).toMatchObject({
       p_ip_session_limit: 15,
-      p_ip_request_limit: 100,
+      p_ip_request_limit: 120,
       p_global_session_limit: 500,
-      p_global_request_limit: 3500,
+      p_global_request_limit: 4000,
     });
     expect(mockCreate).toHaveBeenCalledTimes(2);
   });

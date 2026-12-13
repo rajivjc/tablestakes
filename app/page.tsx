@@ -55,6 +55,7 @@ import ToneCard, { toneForSession } from "@/components/ToneCard";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
 import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
 import { TOTAL_TURNS } from "@/lib/config";
+import { serviceUnavailableMessage } from "@/lib/serviceUnavailable";
 
 const ANALYZING_MIN_MS = 800;
 // The opponent's reply bubble appears no sooner than this after Send
@@ -620,8 +621,8 @@ export default function Home() {
     openPendingRef.current = false;
     setIsLoading(false);
     if (!result.ok) {
-      // The opening starts turn 1's exchange, so it is tracked as a turn failure
-      if (result.status) trackApiFailure("turn", result.status);
+      // Tracked under its own kind (a 429 is rate_limited, as for every request)
+      if (result.status) trackApiFailure("open", result.status);
       if (result.status === 429) setLimitMessage(result.error);
       else {
         setError(result.error);
@@ -815,7 +816,8 @@ export default function Home() {
           setError(expired);
           return;
         }
-        throw new Error(message);
+        // The AI service refused our account (billing or access): our message, Retry kept
+        throw new Error(serviceUnavailableMessage(res.status, data) ?? message);
       }
 
       const data = await res.json();
@@ -903,8 +905,11 @@ export default function Home() {
 
       if (!res.ok) {
         trackApiFailure("debrief", res.status);
+        const data: unknown = await res.json().catch(() => ({}));
+        // The AI service refused our account: says so, and keeps Retry (it may work later)
+        if (serviceUnavailableMessage(res.status, data)) failure = "unavailable";
         // A replay whose session has passed the server's 24 hours: no Retry, it cannot succeed
-        if (replayOrigin && replayExpiredMessage(res.status, await res.json().catch(() => ({})))) failure = "expired";
+        else if (replayOrigin && replayExpiredMessage(res.status, data)) failure = "expired";
         throw new Error("Analysis failed");
       }
 

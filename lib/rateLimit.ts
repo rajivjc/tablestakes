@@ -3,9 +3,10 @@
  * lib/server/sharedRateLimit.ts). Per serverless instance; resets on cold start.
  * Four tiers:
  *   - Per-IP sessions (15/day) — checked on turn 1 only
- *   - Per-IP requests (100/day) — checked on every API call
+ *   - Per-IP requests (120/day) — checked on every API call
  *   - Global sessions (500/day) — checked on turn 1 only
- *   - Global requests (3,500/day = 500 games x 7 requests) — checked on every API call
+ *   - Global requests (4,000/day = 500 games x 8 requests: a client pack's opening, 6 turns,
+ *     the debrief) — checked on every API call
  * Counters are incremented only after a request has passed validation.
  * Separately, share-card renders (/card) have their own per-IP bucket: 60 per hour.
  */
@@ -27,9 +28,9 @@ let globalRequestLimit: RateLimitEntry = {
 };
 
 export const IP_SESSION_LIMIT = 15; // sessions per IP per day
-export const IP_REQUEST_LIMIT = 100; // API calls per IP per day
+export const IP_REQUEST_LIMIT = 120; // API calls per IP per day (15 pack games x 8)
 export const GLOBAL_LIMIT = 500; // total sessions per day
-export const GLOBAL_REQUEST_LIMIT = 3_500; // total API calls per day (500 games x 7 requests)
+export const GLOBAL_REQUEST_LIMIT = 4_000; // total API calls per day (500 games x 8 requests)
 
 function cleanup() {
   const now = Date.now();

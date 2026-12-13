@@ -255,7 +255,7 @@ const SAFETY: Item[] = [
   {
     term: "Rate limits",
     detail:
-      "15 games and 100 requests per IP per day, plus daily ceilings across everyone. Every server instance counts against the same shared totals, and only valid requests count.",
+      "15 games and 120 requests per IP per day, plus daily ceilings across everyone. Every server instance counts against the same shared totals, and only valid requests count.",
   },
   {
     term: "Size limits",
@@ -268,7 +268,8 @@ const SAFETY: Item[] = [
   },
   {
     term: "Generic errors",
-    detail: "Failures return a plain message. No stack traces, no internals.",
+    detail:
+      "Failures return a plain message. No stack traces, no internals. When the AI service cannot be used on our side (an account or access problem), the message says so rather than asking you to change anything.",
   },
   {
     term: "Security headers",

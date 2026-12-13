@@ -86,7 +86,7 @@ const eventBodies = [];
 await ctx.route('**/api/events', (r) => { try { eventBodies.push(JSON.parse(r.request().postData() || '{}')); } catch {} return r.fulfill({ status: 204, body: '' }); });
 const page = await ctx.newPage();
 // The deliberate 500 in the debrief-failure flow is the browser's own resource log, not an app error.
-page.on('console', m => { if (m.type() === 'error' && !(expectStubFailures && /status of (400|500|429)/.test(m.text()))) consoleErrors.push(m.text()); });
+page.on('console', m => { if (m.type() === 'error' && !(expectStubFailures && /status of (400|500|503|429)/.test(m.text()))) consoleErrors.push(m.text()); });
 page.on('pageerror', e => consoleErrors.push('pageerror: ' + e.message));
 
 let turnIdx = 0, usePrepDebrief = false, lastTurnBody = null, debriefDelay = 1500;
@@ -133,6 +133,11 @@ const openingLineOf = (packId) => PACK_OPENINGS[packId] ?? `Opening line for ${p
 let openStatuses = [], openDelay = 0;
 // PR10: the next turns answer as the real route does for a session past its 24 hours
 let expireTurns = false;
+// The real route's answer when the AI provider refuses our account (billing or access): a 503 with
+// its own message and code. Forced with the status 'outage' in turnStatuses, debriefStatuses or drillStatuses.
+const OUTAGE_TEXT = 'The AI service is unavailable right now. This is on our side, not yours; try again later.';
+const outage = (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: OUTAGE_TEXT, code: 'service_unavailable' }) });
+let drillStatuses = [];
 await page.route('**/api/negotiate', async route => {
   const b = JSON.parse(route.request().postData() || '{}');
   allApiBodies.push(b);
@@ -186,6 +191,7 @@ await page.route('**/api/negotiate', async route => {
     lastSession = sess;
     apiCalls.push(`turn ${b.turnNumber} diff=${sess.difficulty} strat=${sess.packId ? 'pack:' + sess.packId : sess.strategyId}${sess.mode === 'client' ? ' client' : ''}${sess.hidden ? ' (sealed)' : ''} hist=${b.messages.length} macs=${(b.replyMacs || []).length}${forced ? ' -> ' + forced : ''}`);
     if (forced === 429) return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: LIMIT_TEXT }) });
+    if (forced === 'outage') return outage(route);
     if (forced) return route.fulfill({ status: forced, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     if (b.turnNumber === 1 && !sess.opened) stubSessions.set(sess.token, sess);
     const i = Math.min(turnIdx++, turnReplies.length - 1);
@@ -207,6 +213,7 @@ await page.route('**/api/negotiate', async route => {
     await new Promise(r => setTimeout(r, debriefDelay));
     // 'expired': the real route's answer for a session past its 24 hours
     if (forced === 'expired') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'This session has expired. Start a new session.', code: 'session_expired' }) });
+    if (forced === 'outage') return outage(route);
     if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     // Reveal the sealed strategy (and curveball), and score a Random game's guess, as the real route does
     if (sess.mode === 'client' && 'guess' in b) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Invalid guess' }) });
@@ -221,7 +228,9 @@ await page.route('**/api/negotiate', async route => {
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
   }
   if (b.type === 'drill') {
-    apiCalls.push(`drill scenarioId=${b.scenarioId} respLen=${b.userResponse.length}`);
+    const forced = drillStatuses.shift();
+    apiCalls.push(`drill scenarioId=${b.scenarioId} respLen=${b.userResponse.length}${forced ? ' -> ' + forced : ''}`);
+    if (forced === 'outage') return outage(route);
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(drillPayload) });
   }
   return route.fulfill({ status: 400, body: '{}' });
@@ -1003,6 +1012,52 @@ async function sendMove(text) {
   expectStubFailures = false; turnStatuses = {};
   await reset();
 }
+{
+  // The AI provider refuses our account (billing or access): the route's 503 service_unavailable.
+  // The turn says it is on our side, keeps Retry, and a later Retry goes through.
+  expectStubFailures = true; turnIdx = 0; turnStatuses = { 2: ['outage'] };
+  await startBtn().click(); await page.waitForTimeout(700);
+  await sendMove('Move 1: I would like 170K.');
+  await sendMove('Move 2: The market supports it.');
+  const alert = page.getByRole('alert').filter({ hasText: OUTAGE_TEXT });
+  const shown = await alert.isVisible().catch(() => false);
+  const generic = await page.getByRole('alert').filter({ hasText: 'Something went wrong' }).count();
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  const retryOk = await retry.isEnabled().catch(() => false);
+  await check('negotiation / service unavailable'); await shot('07d-turn-outage');
+  await retry.click(); await page.waitForTimeout(900);
+  const bubbles = await userBubbles();
+  const gone = await alert.count();
+  assert(shown && generic === 0 && retryOk && bubbles === 2 && gone === 0,
+    `F10. turn 2 → 503 service_unavailable: "on our side" copy with Retry, Retry then sends turn 2 ${JSON.stringify({ shown, generic, retryOk, bubbles, gone })}`);
+  await reset();
+}
+{
+  // The same refusal on the debrief: the failure card says so and keeps Retry analysis
+  expectStubFailures = true; turnIdx = 0; turnStatuses = {}; debriefStatuses = ['outage'];
+  await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await page.waitForTimeout(250);
+  await startBtn().click(); await page.waitForTimeout(700);
+  await play6('07e-debrief-outage', { wait: 0 });
+  // A Random game asks for the guess first: skip it
+  await page.waitForSelector('[data-testid="guess-question"], [data-testid="debrief-failure"]', { timeout: 8000 }).catch(() => {});
+  const guessQ = page.getByTestId('guess-question');
+  if (await guessQ.isVisible().catch(() => false)) await guessQ.getByRole('button', { name: 'Skip', exact: true }).click();
+  const card = page.getByTestId('debrief-failure');
+  await card.waitFor({ timeout: 8000 }).catch(() => {});
+  const failure = await card.getAttribute('data-failure').catch(() => null);
+  const copy = await card.getByText(OUTAGE_TEXT).isVisible().catch(() => false);
+  const kept = await card.getByText(/Your six moves are kept\./).isVisible().catch(() => false);
+  const notBack = await card.getByText("The analysis didn't come back.").count();
+  const retry = card.getByRole('button', { name: 'Retry analysis' });
+  const retryOk = await retry.isEnabled().catch(() => false);
+  await check('debrief failure card (service unavailable)'); await shot('07e-debrief-outage');
+  await retry.click();
+  const rendered = await page.waitForSelector('[data-testid="debrief-dial"]', { timeout: 8000 }).then(() => true, () => false);
+  assert(failure === 'unavailable' && copy && kept && notBack === 0 && retryOk && rendered,
+    `F11. debrief → 503 service_unavailable: card with "on our side" copy and Retry analysis, Retry renders the review ${JSON.stringify({ failure, copy, kept, notBack, retryOk, rendered })}`);
+  expectStubFailures = false; debriefStatuses = [];
+  await reset();
+}
 
 // ── Drill ──
 rec('── 6. Quick Drill ──');
@@ -1020,6 +1075,16 @@ await page.locator('textarea').last().fill('The number I need is $11,000 a month
 await page.waitForTimeout(200);
 const submit = page.getByRole('button', { name: /Submit|Grade|Send/i }).first();
 rec('  submit button found: ' + await submit.isVisible().catch(() => false));
+{
+  // The AI provider refuses our account: the drill says it is on our side and the answer stays to resubmit
+  expectStubFailures = true; drillStatuses = ['outage'];
+  await submit.click(); await page.waitForTimeout(900);
+  const shown = await page.getByRole('alert').filter({ hasText: OUTAGE_TEXT }).isVisible().catch(() => false);
+  const kept = await page.locator('textarea').last().inputValue().catch(() => '');
+  assert(shown && kept.startsWith('The number I need is $11,000'),
+    `F12. drill → 503 service_unavailable: "on our side" copy, the answer kept for a resubmit ${JSON.stringify({ shown, kept: kept.slice(0, 20) })}`);
+  expectStubFailures = false;
+}
 await submit.click(); await page.waitForTimeout(2000);
 rec('  drill score visible: ' + await page.getByText(/71/).first().isVisible().catch(() => false));
 rec('  drill verdict visible: ' + await page.getByText(/Solid anchor/).isVisible().catch(() => false));

@@ -34,7 +34,7 @@ const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specif
 
 /** Run the main flow; returns analytics logs, all requests, console errors. */
 // client: play a Client conversations pack; otherwise Personal mode (set in tablestakes-prefs before load).
-async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false } = {}) {
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false, openFail = false } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   await ctx.addInitScript((mode) => {
@@ -43,7 +43,7 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
   if (gpc) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true }));
   const page = await ctx.newPage();
   const analytics = [], requests = [], errors = [], events = [];
-  let debriefErrorVisible = false, limitCardVisible = false, offerNoteVisible = false;
+  let debriefErrorVisible = false, limitCardVisible = false, offerNoteVisible = false, openErrorVisible = false;
   // /api/events is answered here, so the check never writes to a real store; bodies are kept.
   await page.route('**/api/events', (route) => {
     events.push(route.request().postData() || '');
@@ -56,12 +56,17 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('request', (r) => requests.push(`${r.method()} ${r.url()}`));
-  let turn = 0, limited = false;
+  let turn = 0, limited = false, openFailed = false;
   await page.route('**/api/negotiate', async (route) => {
     const b = JSON.parse(route.request().postData() || '{}');
     // A client pack opens with the client's line (no model call on the real route): a sealed
     // session and the opening's MAC
     if (b.type === 'open') {
+      // openFail: the first opening fails (a 500), and Retry gets it
+      if (openFail && !openFailed) {
+        openFailed = true;
+        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong. Try again.' }) });
+      }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: 'Your fee is more than double the other quote.',
         replyMac: 'stubmac0'.padEnd(43, 'A'), sessionToken: 's1.'.padEnd(64, 'S') }) });
     }
@@ -100,6 +105,10 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
     // SETUP-1: one CTA; the Plan first switch decides prep vs straight in
     if (planFirst) await page.getByRole('switch').click();
     await page.getByRole('button', { name: client ? 'Start conversation' : 'Start negotiation', exact: true }).click(); await page.waitForTimeout(700);
+    if (openFail) {
+      openErrorVisible = await page.getByRole('alert').first().isVisible().catch(() => false);
+      await page.getByRole('button', { name: 'Retry', exact: true }).click(); await page.waitForTimeout(700);
+    }
     if (planFirst) {
       await page.getByRole('button', { name: 'Start Negotiation', exact: true }).click(); await page.waitForTimeout(700);
     }
@@ -138,7 +147,7 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
     await page.waitForTimeout(500);
   }
   await browser.close();
-  return { analytics, requests, errors, events, debriefErrorVisible, limitCardVisible, offerNoteVisible };
+  return { analytics, requests, errors, events, debriefErrorVisible, limitCardVisible, offerNoteVisible, openErrorVisible };
 }
 
 const names = (logs) => logs.map((l) => l.split(' ')[1]);
@@ -228,6 +237,15 @@ expectTrue('client: debrief_viewed carries mode "client"', c.analytics.includes(
 expectTrue('client: no strategy guess, no Week Pass events', !c.analytics.some((l) => /strategy_guessed|pass_offer/.test(l)));
 expectTrue('client: sent events equal the logged events', JSON.stringify(sent(c).map(asLog)) === JSON.stringify(c.analytics));
 expectTrue('client: no console errors', c.errors.length === 0, c.errors.slice(0, 3).join(' | '));
+// A failed opening is counted under its own kind, then Retry opens the conversation
+const of = await runFlow('?debug_analytics=1', { client: true, openFail: true });
+expectTrue('failed opening: error with Retry shown', of.openErrorVisible);
+expectTrue('failed opening: api_error {"kind":"open"} once, before the first turn_sent, and no api_error {"kind":"turn"}',
+  of.analytics.filter((l) => l === '[analytics] api_error {"kind":"open"}').length === 1 &&
+  of.analytics.indexOf('[analytics] api_error {"kind":"open"}') < of.analytics.findIndex((l) => l.startsWith('[analytics] turn_sent')) &&
+  !of.analytics.includes('[analytics] api_error {"kind":"turn"}'), of.analytics.filter((l) => l.includes('api_error')).join(' | '));
+expectTrue('failed opening: the event is sent as {"e":"api_error","p":{"kind":"open"}}', of.events.includes('{"e":"api_error","p":{"kind":"open"}}'), of.events.filter((b) => b.includes('api_error')).join(' | '));
+expectTrue('failed opening: after Retry the game plays to its review', of.analytics.some((l) => l.includes('debrief_viewed')));
 
 // ── 4 + 5: no debug ──
 console.log('── 4–5. Without debug_analytics ──');

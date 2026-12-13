@@ -126,6 +126,18 @@ describe("isValidEvent", () => {
     }
   });
 
+  it("accepts api_error for every request kind, the opening included, and rejects other kinds", () => {
+    for (const kind of ["open", "turn", "debrief", "drill"]) {
+      expect(isValidEvent("api_error", { kind })).toBe(true);
+    }
+    for (const kind of ["opening", "Open", "card", "", "service_unavailable", 1, null]) {
+      expect(isValidEvent("api_error", { kind })).toBe(false);
+    }
+    // rate_limited carries no kind, the opening's included
+    expect(isValidEvent("rate_limited", {})).toBe(true);
+    expect(isValidEvent("rate_limited", { kind: "open" })).toBe(false);
+  });
+
   it("accepts a client pack as a scenario kind", () => {
     expect(isValidEvent("scenario_selected", { kind: "pack" })).toBe(true);
   });
@@ -311,10 +323,14 @@ describe("trackApiFailure", () => {
     trackApiFailure("turn", 429);
     trackApiFailure("debrief", 500);
     trackApiFailure("drill", 400);
+    trackApiFailure("open", 503);
+    trackApiFailure("open", 429);
     expect(logs()).toEqual([
       "[analytics] rate_limited {}",
       '[analytics] api_error {"kind":"debrief"}',
       '[analytics] api_error {"kind":"drill"}',
+      '[analytics] api_error {"kind":"open"}',
+      "[analytics] rate_limited {}",
     ]);
   });
 });

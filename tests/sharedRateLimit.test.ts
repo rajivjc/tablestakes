@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkRateLimit, checkRequestRateLimit } from "@/lib/rateLimit";
+import { checkRateLimit, checkRequestRateLimit, IP_REQUEST_LIMIT } from "@/lib/rateLimit";
 import { hashIp, sharedStoreConfig, takeUsage } from "@/lib/server/sharedRateLimit";
 
 const ENV = { SUPABASE_URL: "https://ref.supabase.co/", SUPABASE_SECRET_KEY: "sb_secret_x" };
@@ -56,7 +56,7 @@ describe("takeUsage with the shared store", () => {
   });
 
   it("does not touch the in-memory counters", async () => {
-    for (let i = 0; i < 120; i++) await takeUsage("192.0.2.200", true, { env: ENV, fetchImpl: okFetch() });
+    for (let i = 0; i < IP_REQUEST_LIMIT + 20; i++) await takeUsage("192.0.2.200", true, { env: ENV, fetchImpl: okFetch() });
     expect(checkRequestRateLimit("192.0.2.200").allowed).toBe(true);
     expect(checkRateLimit("192.0.2.200").allowed).toBe(true);
   });
@@ -65,7 +65,7 @@ describe("takeUsage with the shared store", () => {
 describe("takeUsage without the shared store", () => {
   it("falls back to the in-memory counters", async () => {
     const f = vi.fn();
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < IP_REQUEST_LIMIT; i++) {
       expect(await takeUsage("192.0.2.201", false, { env: {}, fetchImpl: f })).toEqual({ allowed: true });
     }
     expect(f).not.toHaveBeenCalled();

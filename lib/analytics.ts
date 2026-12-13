@@ -29,7 +29,8 @@ export type AnalyticsDrillType =
   | "discovery"
   | "listening"
   | "closing";
-export type ApiKind = "turn" | "debrief" | "drill";
+/** Which /api/negotiate request failed: a client pack's opening, a turn, the debrief or a drill. */
+export type ApiKind = "open" | "turn" | "debrief" | "drill";
 export type SharePlatform = "x" | "li" | "copy" | "native" | "download";
 
 type Empty = Record<string, never>;
@@ -102,7 +103,7 @@ const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   drill_started: { type: oneOf(...DRILL_TYPES) },
   drill_completed: { type: oneOf(...DRILL_TYPES), score_bucket: oneOf(...SCORE_BUCKETS) },
   rate_limited: {},
-  api_error: { kind: oneOf("turn", "debrief", "drill") },
+  api_error: { kind: oneOf("open", "turn", "debrief", "drill") },
   strategy_guessed: { correct: bool },
   pass_offer_viewed: {},
   pass_offer_clicked: {},

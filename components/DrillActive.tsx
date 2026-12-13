@@ -12,6 +12,7 @@ import { saveDrillResult, isStorageAvailable, getDrillResults, drillsForMode, DR
 import { pickClientDrill } from "@/lib/patterns";
 import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import { track, trackApiFailure, scoreBucket } from "@/lib/analytics";
+import { serviceUnavailableMessage } from "@/lib/serviceUnavailable";
 import type { Mode } from "@/lib/modes";
 
 interface DrillActiveProps {
@@ -116,7 +117,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         trackApiFailure("drill", res.status);
-        throw new Error(data.error || "Failed to grade response");
+        throw new Error(serviceUnavailableMessage(res.status, data) ?? (data.error || "Failed to grade response"));
       }
 
       const data: DrillDebrief = await res.json();
@@ -233,7 +234,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
       {!submitted && (
         <div className="space-y-2">
           {error && (
-            <p className="text-xs text-red-400">{error}</p>
+            <p role="alert" className="text-xs text-red-400">{error}</p>
           )}
           <div className="flex gap-2 items-end">
             <textarea

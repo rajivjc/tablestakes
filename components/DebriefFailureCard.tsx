@@ -1,8 +1,12 @@
 import type { Ref } from "react";
 import { REPLAY_TOO_OLD } from "@/lib/replay";
+import { SERVICE_UNAVAILABLE } from "@/lib/serviceUnavailable";
 
-/** Why the debrief request failed: "failed" can be retried; "expired" (a replay past 24 hours) cannot. */
-export type DebriefFailure = "failed" | "expired";
+/**
+ * Why the debrief request failed: "failed" can be retried; "unavailable" (the AI service refused
+ * our account) can be retried later; "expired" (a replay past 24 hours) cannot.
+ */
+export type DebriefFailure = "failed" | "unavailable" | "expired";
 
 interface DebriefFailureCardProps {
   failure: DebriefFailure;
@@ -14,8 +18,9 @@ interface DebriefFailureCardProps {
 }
 
 /**
- * Shown under the transcript when the analysis after the last turn did not come back. A replay
- * whose sealed session has expired gets the replay message and no Retry, which could not succeed.
+ * Shown under the transcript when the analysis after the last turn did not come back. An outage
+ * on our side says so (the user did nothing wrong) and keeps Retry. A replay whose sealed session
+ * has expired gets the replay message and no Retry, which could not succeed.
  */
 export default function DebriefFailureCard({ failure, isClient, isAnalyzing, onRetry, onStartOver, cardRef }: DebriefFailureCardProps) {
   const expired = failure === "expired";
@@ -27,7 +32,7 @@ export default function DebriefFailureCard({ failure, isClient, isAnalyzing, onR
       className="mt-4 bg-surface-raised border border-danger/30 rounded-lg p-4 space-y-3"
     >
       <p role="alert" className="text-sm text-gray-200">
-        {expired ? REPLAY_TOO_OLD : <>The analysis didn&apos;t come back.</>}
+        {expired ? REPLAY_TOO_OLD : failure === "unavailable" ? SERVICE_UNAVAILABLE : <>The analysis didn&apos;t come back.</>}
       </p>
       <p className="text-xs text-muted">
         {expired ? "" : isClient ? "Your six replies are kept. " : "Your six moves are kept. "}

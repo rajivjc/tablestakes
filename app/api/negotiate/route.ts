@@ -16,6 +16,8 @@ import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
 import { debriefRequest, userMessagesOf } from "@/lib/server/debrief";
 import { drillRequestBody } from "@/lib/server/drillRequest";
 import { readModelText } from "@/lib/server/modelText";
+import { classifyProviderError, providerErrorLogLine } from "@/lib/server/providerError";
+import { SERVICE_UNAVAILABLE, SERVICE_UNAVAILABLE_CODE } from "@/lib/serviceUnavailable";
 import {
   newSessionClaims,
   openSession,
@@ -376,7 +378,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // `return await` so a failed model call is caught below and gets the generic 500
+    // `return await` so a failed model call is caught below (the generic 500, or a 503 when the
+    // provider refuses the account)
     if (body.type === "open") {
       return await handleOpen(body, ip);
     } else if (body.type === "turn") {
@@ -389,7 +392,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid request type" }, { status: 400 });
     }
   } catch (err) {
-    console.error("API error:", err);
+    // A provider error is logged as one line (class, status, type, request id; never its body
+    // or headers). A refusal that retrying cannot fix (billing or auth) is a 503 with our own
+    // message and code; everything else keeps the generic 500.
+    const providerLine = providerErrorLogLine(err);
+    if (providerLine) console.error(providerLine);
+    else console.error("API error:", err);
+    if (classifyProviderError(err) === "unavailable") {
+      return NextResponse.json(
+        { error: SERVICE_UNAVAILABLE, code: SERVICE_UNAVAILABLE_CODE },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "Something went wrong. Try again." },
       { status: 500 }

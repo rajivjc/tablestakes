@@ -22,6 +22,13 @@ describe("classifyProviderError", () => {
     expect(unavailableReason(providerError(400, "invalid_request_error", WORKSPACE))).toBe("billing");
   });
 
+  it("a billing_error is unavailable (billing), whatever the status or message, and so is a 402", () => {
+    expect(unavailableReason(providerError(402, "billing_error", "Payment required"))).toBe("billing");
+    expect(unavailableReason(providerError(400, "billing_error", "anything"))).toBe("billing");
+    expect(unavailableReason(providerError(402, null, null))).toBe("billing");
+    expect(classifyProviderError(providerError(402, "billing_error", "Payment required"))).toBe("unavailable");
+  });
+
   it("401 and 403 are unavailable (auth), whatever the body", () => {
     expect(unavailableReason(providerError(401, "authentication_error", "invalid x-api-key"))).toBe("auth");
     expect(unavailableReason(providerError(403, "permission_error", "Your API key does not have permission"))).toBe("auth");

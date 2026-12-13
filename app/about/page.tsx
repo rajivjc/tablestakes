@@ -269,7 +269,7 @@ const SAFETY: Item[] = [
   {
     term: "Generic errors",
     detail:
-      "Failures return a plain message. No stack traces, no internals. When the AI service cannot be used on our side (an account or access problem), the message says so rather than asking you to change anything.",
+      "Failures return a plain message. No stack traces, no internals. When the AI service cannot be used on our side (an account or access problem), the message says that.",
   },
   {
     term: "Security headers",

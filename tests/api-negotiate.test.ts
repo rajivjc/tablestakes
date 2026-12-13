@@ -1575,6 +1575,7 @@ describe("SDK failures", () => {
   const refusals: [string, () => Error, string][] = [
     ["credit balance", () => providerError(400, "invalid_request_error", CREDIT, { "request-id": "req_b1", "x-leak": "hdr-secret" }), "billing"],
     ["workspace usage limits", () => providerError(400, "invalid_request_error", WORKSPACE, { "request-id": "req_b1", "x-leak": "hdr-secret" }), "billing"],
+    ["billing_error", () => providerError(402, "billing_error", "Your credit balance is too low.", { "request-id": "req_b1", "x-leak": "hdr-secret" }), "billing"],
     ["authentication", () => providerError(401, "authentication_error", "invalid x-api-key", { "request-id": "req_b1", "x-leak": "hdr-secret" }), "auth"],
     ["permission", () => providerError(403, "permission_error", "Your API key does not have permission to use the specified resource.", { "request-id": "req_b1", "x-leak": "hdr-secret" }), "auth"],
   ];
@@ -1593,7 +1594,7 @@ describe("SDK failures", () => {
       expect(consoleError).toHaveBeenCalledTimes(1);
       expect(consoleError.mock.calls[0]).toHaveLength(1);
       const line = String(consoleError.mock.calls[0][0]);
-      expect(line).toMatch(new RegExp(`^API error: provider unavailable \\(${reason}; status 40[013], type \\w+, request req_b1\\)$`));
+      expect(line).toMatch(new RegExp(`^API error: provider unavailable \\(${reason}; status 40[0-3], type \\w+, request req_b1\\)$`));
       expect(line).not.toContain("hdr-secret");
       expect(line).not.toMatch(/credit|workspace|x-api-key/i);
     }

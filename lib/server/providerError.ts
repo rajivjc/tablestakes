@@ -1,7 +1,9 @@
 /**
  * Server-only: read a failed model call. Some provider refusals mean the account cannot be
  * served at all (no credit left, a workspace usage limit reached, a key that is rejected or not
- * allowed), and retrying will not help; the route answers those with a 503 and its own message.
+ * allowed), and retrying will not help. Billing is a `billing_error` (or a 402), or a 400
+ * `invalid_request_error` whose message names the credit balance or usage limits; auth is any
+ * 401 or 403. The route answers those with a 503 and its own message.
  * Everything else (timeouts, provider 429s and 5xx, our own bugs) keeps the generic 500.
  *
  * Nothing from the provider's reply is ever sent to the browser, and the log line names only
@@ -28,6 +30,7 @@ const BILLING_MESSAGE = /credit balance|usage limits?/i;
 /** The reason an error means the account cannot be served, or null for any other failure. */
 export function unavailableReason(err: unknown): UnavailableReason | null {
   if (!(err instanceof APIError)) return null;
+  if (err.type === "billing_error" || err.status === 402) return "billing";
   if (err.status === 401 || err.status === 403) return "auth";
   if (err.status === 400 && err.type === "invalid_request_error" && BILLING_MESSAGE.test(providerMessage(err))) {
     return "billing";

@@ -206,3 +206,52 @@ describe("debrief wording by mode", () => {
     );
   });
 });
+
+describe("a Client conversation the user wrapped up (4 or 5 turns)", () => {
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+  const client = (turns?: number, plan?: { batna: string; walkAway: string; openingStrategy: string }) =>
+    buildDebriefPrompt("Scn", "Budget Holder", "Careful with money.", false, plan, "Budget Cut", "client", turns);
+
+  it("Personal ignores the turn count: its pinned bytes are the same for any count", () => {
+    for (const turns of [4, 5, 6, undefined]) {
+      expect(sha(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, "personal", turns))).toBe(
+        "5b5cdd335b4c28b3853de0f9283d1d59fcb4d359a2802aecd9be808d4d06005c"
+      );
+    }
+  });
+
+  it("six turns (and an unknown count) give the Client prompt unchanged", () => {
+    expect(client(6)).toBe(client());
+    for (const odd of [0, 3, 7, 4.5, Number.NaN]) expect(client(odd)).toBe(client());
+    expect(client()).not.toContain("wrap up");
+    expect(client()).toContain("Six turns cannot show everything");
+  });
+
+  it.each([
+    [4, "Four"],
+    [5, "Five"],
+  ])("%i turns: the real count, the user's wrap-up in the context, one annotation per turn", (turns, word) => {
+    const p = client(turns);
+    expect(p).toContain(`${word} turns cannot show everything: use 0 when the transcript gives no evidence either way.`);
+    expect(p).not.toContain("Six turns");
+    // Context, never a rating: inside <context_only>, before the line that says it changes no rating
+    const context = p.slice(p.indexOf("<context_only>"), p.indexOf("</context_only>"));
+    expect(context).toContain(`The user chose to wrap up after turn ${turns}, so the conversation has ${turns} turns. The client did not end it.`);
+    expect(context.indexOf("wrap up")).toBeLessThan(context.indexOf("This is context for the annotations."));
+    const template = Array.from({ length: turns }, (_, i) => `"Turn ${i + 1}: ..."`).join(", ");
+    expect(p).toContain(`"annotations": [${template}]`);
+    expect(p).not.toContain(`"Turn ${turns + 1}: ..."`);
+    // Everything else is the six-turn prompt's
+    const six = client(6);
+    const strip = (s: string) =>
+      s
+        .replace(/(Four|Five|Six) turns cannot/, "N turns cannot")
+        .replace(/The user chose to wrap up[^\n]*\n/, "")
+        .replace(/"annotations": \[[^\]]*\]/, '"annotations": []');
+    expect(strip(p)).toBe(strip(six));
+    // With a plan, the plan block and its field rules stay
+    const planned = client(turns, { batna: "B", walkAway: "W", openingStrategy: "" });
+    expect(planned).toContain('"planAdherence"');
+    expect(planned).toContain(`"annotations": [${template}]`);
+  });
+});

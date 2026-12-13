@@ -76,7 +76,11 @@ export interface DebriefContext {
   mode: Mode;
 }
 
-/** The whole debrief request for a transcript: the judge prompt, the transcript and the body around them. */
+/**
+ * The whole debrief request for a transcript: the judge prompt, the transcript and the body
+ * around them. In Client conversations the prompt is built for the turns the user played (one
+ * per user message; fewer than six when they wrapped up); a Personal game is always six.
+ */
 export function debriefRequest(context: DebriefContext, messages: DebriefTranscriptMessage[]) {
   const system = buildDebriefPrompt(
     context.scenarioText,
@@ -85,7 +89,8 @@ export function debriefRequest(context: DebriefContext, messages: DebriefTranscr
     context.isCustomScenario,
     context.prepPlan,
     context.curveballLabel,
-    context.mode
+    context.mode,
+    ...(context.mode === "client" ? [userMessagesOf(messages).length] : [])
   );
   return debriefRequestBody(system, formatDebriefTranscript(messages, context.mode), context.mode);
 }

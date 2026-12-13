@@ -22,15 +22,15 @@ const STATS: { value: string; label: string }[] = [
 const CALL_FLOW: { when: string; calls: string; detail: string }[] = [
   {
     when: "Turns 1–6",
-    calls: "2 × 6",
+    calls: "2 per turn",
     detail:
-      "Negotiator and momentum evaluator, fired in parallel. One replies in character, the other scores the exchange.",
+      "Negotiator and momentum evaluator, fired in parallel. One replies in character, the other scores the exchange. In Client conversations you can wrap up from turn 4, so a game there has 4 to 6 turns.",
   },
   {
-    when: "After turn 6",
+    when: "After the last turn",
     calls: "1",
     detail:
-      "Debrief. Six competency ratings, each with your own words as evidence, up to three rewrites, one change for next time, client-language flags and six turn annotations.",
+      "Debrief. Six competency ratings, each with your own words as evidence, up to three rewrites, one change for next time, client-language flags and one annotation per turn.",
   },
   {
     when: "Quick Drill",
@@ -74,7 +74,7 @@ const PROMPT_DESIGN: Item[] = [
   {
     term: "Pacing is in the prompt",
     detail:
-      "The negotiator knows which turn it is. On turn 5 it starts moving toward a conclusion. On turn 6 it must accept, counter or walk away.",
+      "The negotiator knows which turn it is. On turn 5 it starts moving toward a conclusion. On turn 6 it must accept, counter or walk away. When you wrap up a client conversation early, the client is told that turn is the last and answers once, to close.",
   },
   {
     term: "JSON only, parsed defensively",
@@ -118,7 +118,7 @@ const ROLES: Item[] = [
   {
     term: "The judge",
     detail:
-      "One call after the sixth exchange, at temperature 0. It reads the whole transcript and rates your side only, against the written rubric below. It is not told the difficulty, and it gives no overall number.",
+      "One call after the last exchange (the sixth, or earlier in a client conversation you wrapped up), at temperature 0. It reads the whole transcript and rates your side only, against the written rubric below. It is not told the difficulty, and it gives no overall number. When you wrapped up, the judge is told you chose to end the conversation there.",
   },
 ];
 
@@ -139,6 +139,10 @@ const EVIDENCE: Item[] = [
   {
     term: "The overall score is arithmetic",
     detail: `The judge gives no number. The overall is the mean of the observed levels, scaled to 100, with equal weights, and is shown with how many of the six were observed. With fewer than ${MIN_OBSERVED_FOR_SCORE} observed there is no overall score. Difficulty is shown beside it as a label, not mixed into it.`,
+  },
+  {
+    term: "Wrapping up early",
+    detail: `In Client conversations you can end the game from turn 4: your message on that turn is your last, the client answers once, and the review follows. The review covers only the turns you played, so there is less evidence: fewer skills are likely to be observed, and with fewer than ${MIN_OBSERVED_FOR_SCORE} there is no overall score. A skill not observed counts neither for nor against you. Personal games always run six turns.`,
   },
   {
     term: "Sealed sessions",
@@ -348,9 +352,10 @@ export default function AboutPage() {
             <SectionLabel index="01">What it is</SectionLabel>
             <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
               <p>
-                A practice tool for client conversations and negotiations. You get six exchanges
-                with an AI client who has a brief you cannot see (or, in Personal mode, an opponent
-                playing a strategy you can choose or leave hidden). A meter reads the client&apos;s
+                A practice tool for client conversations and negotiations. You get up to six exchanges
+                with an AI client who has a brief you cannot see, and can wrap up from the fourth (or,
+                in Personal mode, six exchanges with an opponent playing a strategy you can choose or
+                leave hidden). A meter reads the client&apos;s
                 stance after every exchange. At the end you get a scorecard: six competencies rated
                 from your own quoted words, stronger rewrites of your weakest lines, and a
                 turn-by-turn review.
@@ -549,6 +554,12 @@ export default function AboutPage() {
                   at 42. As with the presets, a weaker value line did not lower value, and here a
                   better discovery line did not raise discovery either. The same caveat applies:
                   synthetic conversations, ranked by the author.
+                </p>
+                <p data-testid="about-wrapped-up-eval">
+                  <span className="text-gray-200">Wrapped-up games.</span> Since wrapping up
+                  arrived, the packs set also has four conversations that end early, two after turn 4
+                  and two after turn 5, each placed by the author within its own pack. The live run on
+                  them is pending, so there are no figures for them yet.
                 </p>
               </div>
               <p className="pt-2 text-xs font-mono text-gray-300 tracking-wide">

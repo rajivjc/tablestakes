@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gameReducer, initialGameState, lastDeltaOf, momentumOf, type GameState, type RestoredConversation } from "@/lib/gameState";
+import { gameReducer, initialGameState, lastDeltaOf, lastTurnOf, momentumOf, type GameState, type RestoredConversation } from "@/lib/gameState";
 import { CURVEBALLS } from "@/lib/curveballs";
 import { levelsOf } from "@/lib/replay";
 import { MESSAGES } from "./helpers/debrief";
@@ -54,6 +54,7 @@ const conversation = (over: Partial<RestoredConversation> = {}): RestoredConvers
   curveballTurn: null,
   replayOrigin: null,
   userInput: "",
+  wrapUpTurn: null,
   ...over,
 });
 
@@ -217,6 +218,29 @@ describe("gameReducer", () => {
       reason: "b",
     });
     expect(s.stanceReasons).toEqual(["a", "b"]);
+  });
+});
+
+describe("wrapping up (Client conversations)", () => {
+  it("the last turn is the wrap-up turn when set, else the sixth", () => {
+    expect(lastTurnOf(initialGameState)).toBe(6);
+    expect(initialGameState.wrapUpArmed).toBe(false);
+    expect(lastTurnOf({ wrapUpTurn: 4 })).toBe(4);
+    expect(lastTurnOf({ wrapUpTurn: 5 })).toBe(5);
+  });
+
+  it("a new game, a reset and a restore each clear Wrap up; a resume brings back its wrap-up turn", () => {
+    const wrapped = finished({ wrapUpArmed: true, wrapUpTurn: 4, turnNumber: 4 });
+    for (const s of [gameReducer(wrapped, { type: "newGame" }), gameReducer(wrapped, { type: "reset", stopLoading: false })]) {
+      expect(s.wrapUpArmed).toBe(false);
+      expect(s.wrapUpTurn).toBeNull();
+    }
+    const replay = gameReducer(wrapped, { type: "restore", conversation: conversation(), also: {} });
+    expect(replay.wrapUpArmed).toBe(false);
+    expect(replay.wrapUpTurn).toBeNull();
+    const resumed = gameReducer(initialGameState, { type: "restore", conversation: conversation({ turnNumber: 4, wrapUpTurn: 4 }), also: {} });
+    expect(resumed.wrapUpTurn).toBe(4);
+    expect(lastTurnOf(resumed)).toBe(4);
   });
 });
 

@@ -12,7 +12,7 @@ import { isMode, type Mode } from "@/lib/modes";
 import { getPackById } from "@/lib/packs";
 import { isDrillType, isPersonalDrillType, type DrillType } from "@/lib/drillScenarios";
 import { cleanStanceReason } from "@/lib/momentum";
-import { TOTAL_TURNS } from "@/lib/config";
+import { TOTAL_TURNS, isFinishedTurnCount } from "@/lib/config";
 import { MAC_PATTERN, TOKEN_PATTERN } from "@/lib/inProgress";
 import { REPLAY_SESSION_MAX_AGE_MS } from "@/lib/replay";
 
@@ -161,6 +161,11 @@ export interface SessionResult {
    */
   score: number | null;
   momentum: number[];
+  /**
+   * One record per turn played: six, or four or five in a Client conversation the user wrapped
+   * up (sessionTurnCount, wrappedUpAfter). Every session saved before wrapping up existed has
+   * six, so the count needs no field of its own and older sessions read unchanged.
+   */
   turns: TurnRecord[];
   /** Scorecard sessions only (schemaVersion 2). Verified against `turns` on every read. */
   scorecard?: Scorecard;
@@ -204,6 +209,22 @@ export function gameSessions<T extends Pick<SessionResult, "replayFromTurn">>(se
 /** A session's mode: sessions saved before modes existed are Personal. */
 export function sessionModeOf(s: Pick<SessionResult, "mode">): Mode {
   return s?.mode === "client" ? "client" : "personal";
+}
+
+/**
+ * The turns a session's game ran: the length of its `turns`. Six on every Personal game and on
+ * every session saved before Client conversations could be wrapped up; four or five on a Client
+ * conversation the user wrapped up. A session with no turns (or more than six) reads as six.
+ */
+export function sessionTurnCount(s: Pick<SessionResult, "turns">): number {
+  const n = Array.isArray(s?.turns) ? s.turns.length : 0;
+  return n >= 1 && n <= TOTAL_TURNS ? n : TOTAL_TURNS;
+}
+
+/** The turn a Client conversation was wrapped up after (4 or 5), or null for a game that ran to six. */
+export function wrappedUpAfter(s: Pick<SessionResult, "turns" | "mode">): number | null {
+  const n = sessionTurnCount(s);
+  return sessionModeOf(s) === "client" && n < TOTAL_TURNS && isFinishedTurnCount(n, "client") ? n : null;
 }
 
 /** The sessions of one mode, in the given order. */
@@ -634,8 +655,8 @@ function sanitizeSessionStart(value: unknown, now: number): number | null {
 }
 
 /**
- * A saved sealed session, or null: kept only on a complete six-turn scorecard session, with a
- * token and one MAC per turn (a client pack's opening MAC first, so a pack session needs its
+ * A saved sealed session, or null: kept only on a complete scorecard session (six turns, or four
+ * or five in a Client conversation the user wrapped up), with a token and one MAC per turn (a client pack's opening MAC first, so a pack session needs its
  * opening), a start time not in the future and under the server's 24 hours, a known strategy
  * choice ("random" in Client mode), and the scenario text unless the session is a pack's.
  */
@@ -645,11 +666,13 @@ export function sanitizeSealedSession(raw: unknown, session: SessionResult, now:
   if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) return null;
   if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return null;
   if (startedAt > now + SEALED_CLOCK_SKEW_MS || now - startedAt > REPLAY_SESSION_MAX_AGE_MS) return null;
-  if (session.turns.length !== TOTAL_TURNS) return null;
+  // Six turns, or four or five in a Client conversation the user wrapped up: one MAC each
+  const turns = session.turns.length;
+  if (!isFinishedTurnCount(turns, sessionModeOf(session))) return null;
   if (!session.turns.every((t, i) => t.turnNumber === i + 1 && t.userMessage.trim() && t.aiResponse.trim())) return null;
   const pack = session.mode === "client" && !!session.packId;
   if (pack && !session.opening) return null;
-  const expectedMacs = TOTAL_TURNS + (pack ? 1 : 0);
+  const expectedMacs = turns + (pack ? 1 : 0);
   if (!Array.isArray(replyMacs) || replyMacs.length !== expectedMacs) return null;
   if (!replyMacs.every((m) => typeof m === "string" && MAC_PATTERN.test(m))) return null;
   if (typeof strategyChoice !== "string") return null;

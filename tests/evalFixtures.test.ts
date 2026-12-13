@@ -25,6 +25,7 @@ interface PackFixture {
   tier: "strong" | "mediocre" | "weak";
   difficulty: string;
   expectedRank?: number;
+  packRank?: number;
   rationale: string;
   pair?: { base: string; competency: string; direction: "better" | "worse"; turn: number };
   curveball?: { id: string; turn: number };
@@ -92,14 +93,17 @@ function packTextSentences(packId: string): string[] {
 }
 
 describe("client pack fixtures (debrief eval, EVAL_SET=packs)", () => {
-  const ranked = packFixtures.filter((f) => !f.pair);
+  const ranked = packFixtures.filter((f) => !f.pair && f.packRank === undefined);
   const pairs = packFixtures.filter((f) => f.pair);
+  const wrapped = packFixtures.filter((f) => f.packRank !== undefined);
+  const turnsOf = (f: PackFixture) => (f.messages.length - 1) / 2;
 
-  it("24 synthetic fixtures: 18 ranked, one strong, mediocre and weak per pack, and 6 minimal pairs", () => {
-    expect(packFixtures).toHaveLength(24);
-    expect(new Set(packFixtures.map((f) => f.id)).size).toBe(24);
+  it("28 synthetic fixtures: 18 ranked, one strong, mediocre and weak per pack, 6 minimal pairs and 4 wrapped-up games", () => {
+    expect(packFixtures).toHaveLength(28);
+    expect(new Set(packFixtures.map((f) => f.id)).size).toBe(28);
     expect(ranked).toHaveLength(18);
     expect(pairs).toHaveLength(6);
+    expect(wrapped).toHaveLength(4);
     for (const pack of CLIENT_PACKS) {
       const tiers = ranked.filter((f) => f.packId === pack.id).map((f) => f.tier).sort();
       expect(tiers, pack.id).toEqual(["mediocre", "strong", "weak"]);
@@ -130,11 +134,41 @@ describe("client pack fixtures (debrief eval, EVAL_SET=packs)", () => {
     }
   });
 
-  it("every transcript opens with its pack's first opening line, then six user turns and six client replies", () => {
+  it("the wrapped-up games: two of 4 turns and two of 5, a strong and a weak in each of two packs, ranked within their pack", () => {
+    expect(wrapped.map(turnsOf).sort()).toEqual([4, 4, 5, 5]);
+    for (const f of wrapped) {
+      expect(f.expectedRank, f.id).toBeUndefined();
+      expect(f.pair, f.id).toBeUndefined();
+      expect(Number.isInteger(f.packRank), f.id).toBe(true);
+    }
+    const packs = [...new Set(wrapped.map((f) => f.packId))];
+    expect(packs).toHaveLength(2);
+    for (const packId of packs) {
+      const here = wrapped.filter((f) => f.packId === packId);
+      expect(here.map((f) => f.tier).sort(), packId).toEqual(["strong", "weak"]);
+      expect(new Set(here.map(turnsOf)).size, packId).toBe(1);
+      // The labelled order: six-turn games by expectedRank, each wrapped-up game spliced in at its
+      // packRank; strong ones never below a mediocre one, mediocre never below a weak one
+      const order: PackFixture[] = ranked.filter((f) => f.packId === packId).sort((a, b) => a.expectedRank! - b.expectedRank!);
+      for (const w of [...here].sort((a, b) => a.packRank! - b.packRank!)) order.splice(w.packRank! - 1, 0, w);
+      const tierIndex = { strong: 0, mediocre: 1, weak: 2 };
+      order.forEach((f, i) => {
+        if (i > 0) expect(tierIndex[f.tier], `${packId}: ${f.id}`).toBeGreaterThanOrEqual(tierIndex[order[i - 1].tier]);
+      });
+      expect(order).toHaveLength(5);
+      // A shorter strong game sits just below the six-turn strong one (it shows less); a weak one
+      // sits after the mediocre game, above or below the six-turn weak one as its rationale says
+      expect(here.find((f) => f.tier === "strong")!.packRank).toBe(2);
+      expect([4, 5]).toContain(here.find((f) => f.tier === "weak")!.packRank);
+    }
+  });
+
+  it("every transcript opens with its pack's first opening line, then 4 to 6 user turns (6 unless wrapped up), each answered by the client", () => {
     for (const f of packFixtures) {
       const pack = getServerPackById(f.packId)!;
       expect(pack, f.id).toBeDefined();
-      expect(f.messages, f.id).toHaveLength(13);
+      expect(f.messages, f.id).toHaveLength(f.packRank === undefined ? 13 : 2 * turnsOf(f) + 1);
+      expect([4, 5, 6], f.id).toContain(turnsOf(f));
       // The fixtures keep the first of the pack's three lines (the loader accepts any of them)
       expect(f.messages[0]).toEqual({ role: "assistant", content: pack.openingLines[0] });
       f.messages.slice(1).forEach((m, i) => {
@@ -147,6 +181,11 @@ describe("client pack fixtures (debrief eval, EVAL_SET=packs)", () => {
   it("the player's lines are original: not the rubric's examples, the preset fixtures, or the pack's own text", () => {
     for (const f of packFixtures) {
       const packText = packTextSentences(f.packId);
+      // A wrapped-up game is its own game: none of its lines copied from another pack fixture
+      if (f.packRank !== undefined) {
+        const others = packFixtures.filter((o) => o.id !== f.id).flatMap((o) => userLinesOf(o).map(lower));
+        for (const line of userLinesOf(f).map(lower)) expect(others.includes(line), `${f.id}: "${line}"`).toBe(false);
+      }
       for (const line of userLinesOf(f).map(lower)) {
         for (const phrase of rubricPhrases) expect(line.includes(phrase), `${f.id}: rubric example "${phrase}"`).toBe(false);
         for (const preset of presetUserLines) expect(line.includes(preset) || preset.includes(line), `${f.id}: preset line "${preset}"`).toBe(false);

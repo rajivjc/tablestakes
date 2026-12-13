@@ -59,6 +59,7 @@ const VALID: { [E in EventName]: EventProps[E] } = {
   replay_started: { mode: "personal", from_turn: 4 },
   replay_completed: { mode: "client", from_turn: 1 },
   voice_used: {},
+  wrapped_up: { n: 4 },
 };
 
 describe("scoreBucket", () => {
@@ -125,6 +126,18 @@ describe("isValidEvent", () => {
         expect(isValidEvent("replay_completed", { mode, from_turn: t })).toBe(true);
       }
     }
+  });
+
+  it("accepts wrapped_up on turn 4 or 5 only, with nothing else", () => {
+    expect(isValidEvent("wrapped_up", { n: 4 })).toBe(true);
+    expect(isValidEvent("wrapped_up", { n: 5 })).toBe(true);
+    for (const n of [1, 3, 6, 7, 4.5, "4", null]) expect(isValidEvent("wrapped_up", { n })).toBe(false);
+    expect(isValidEvent("wrapped_up", {})).toBe(false);
+    expect(isValidEvent("wrapped_up", { n: 4, mode: "client" })).toBe(false);
+    expect(isValidEvent("wrapped_up", { n: 4, text: "Let's agree it" })).toBe(false);
+    // turn_sent and the replay events keep their 1-6 range
+    expect(isValidEvent("turn_sent", { n: 6 })).toBe(true);
+    expect(isValidEvent("turn_sent", { n: 7 })).toBe(false);
   });
 
   it("accepts api_error for every request kind, the opening included, and rejects other kinds", () => {

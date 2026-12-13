@@ -74,7 +74,8 @@ describe("historyReplayGame: the replay in progress before turn k", () => {
     if (!start.ok) return;
     const g = start.game;
     expect(isValidInProgress(g, NOW)).toBe(true);
-    expect(g.v).toBe(6);
+    expect(g.v).toBe(7);
+    expect(g.wrapUpTurn).toBeNull();
     expect(g.savedAt).toBe(NOW);
     expect(g.mode).toBe("personal");
     expect(g.packId).toBeNull();
@@ -175,5 +176,46 @@ describe("historyReplayGame: the replay in progress before turn k", () => {
     // Too few MACs for the turns
     const fewMacs = personalGame("f", { sealedSession: sealed({ replyMacs: [0, 1, 2].map(macAt) }) });
     expect(historyReplayGame(fewMacs, 3, NOW)).toEqual({ ok: false, message: REPLAY_UNAVAILABLE });
+  });
+});
+
+describe("a Client conversation the user wrapped up (4 or 5 turns)", () => {
+  /** A pack game wrapped up on turn `turns`: its first turns, the opening's MAC and one per turn. */
+  const wrapped = (turns: number, over: Partial<Parameters<typeof packGame>[1]> = {}) => {
+    const base = packGame(`wrapped-${turns}`);
+    return packGame(`wrapped-${turns}`, {
+      turns: base.turns.slice(0, turns),
+      momentum: base.momentum.slice(0, turns),
+      sealedSession: { ...base.sealedSession!, replyMacs: base.sealedSession!.replyMacs.slice(0, turns + 1) },
+      ...over,
+    });
+  };
+
+  it.each([4, 5])("a %i-turn game is offered from turn 1", (turns) => {
+    expect(historyReplayAvailability(wrapped(turns), NOW)).toEqual({ kind: "available", from: 1 });
+  });
+
+  it.each([
+    [4, 4],
+    [5, 3],
+  ])("a %i-turn game replays from turn %i: the replay is not wrapped up", (turns, k) => {
+    const start = historyReplayGame(wrapped(turns), k, NOW);
+    if (!start.ok) throw new Error(start.message);
+    expect(isValidInProgress(start.game, NOW)).toBe(true);
+    expect(start.game.turnNumber).toBe(k - 1);
+    expect(start.game.replyMacs).toEqual([0, 1, 2, 3, 4, 5, 6].slice(0, k).map(macAt));
+    expect(start.game.wrapUpTurn).toBeNull();
+    expect(start.game.replay?.fromTurn).toBe(k);
+  });
+
+  it("refuses a turn after the game's last", () => {
+    expect(historyReplayGame(wrapped(4), 5, NOW)).toEqual({ ok: false, message: REPLAY_UNAVAILABLE });
+  });
+
+  it("nothing for a Personal game of four turns, or a client game of three", () => {
+    const personal = personalGame("p4");
+    personal.turns = personal.turns.slice(0, 4);
+    expect(historyReplayAvailability(personal, NOW)).toEqual({ kind: "none" });
+    expect(historyReplayAvailability(wrapped(3), NOW)).toEqual({ kind: "none" });
   });
 });

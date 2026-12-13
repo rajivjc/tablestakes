@@ -6,7 +6,9 @@
  * messages, the stance or momentum readings and their reasons, the token and the MACs of the
  * earlier turns), the player writes a new message for that turn, and the game runs to the last
  * turn as normal. The server already accepts this: it is a re-roll from turn k, verified like
- * any later turn, and not a new session.
+ * any later turn, and not a new session. A Client conversation the user wrapped up (four or
+ * five turns) can be replayed from any of its turns; the replay may wrap up again or go on to
+ * the sixth.
  *
  * Turn 1 of a game the user opened has no earlier signed turn to keep, so replaying it would be
  * a new session: the review offers "Start over" instead. A client pack's turn 1 follows the
@@ -17,7 +19,7 @@
  * (`replayOf`) and the turn (`replayFromTurn`), and History keeps it out of the trend, the
  * averages and the pattern insights.
  */
-import { TOTAL_TURNS } from "./config";
+import { TOTAL_TURNS, WRAP_UP_FROM_TURN } from "./config";
 import { COMPETENCIES, LEVEL_LABELS, isCompetencyId, type CompetencyId, type CompetencyLevel } from "./rubric";
 import { STRATEGIES } from "./strategies";
 import type { Mode } from "./modes";
@@ -110,8 +112,9 @@ export interface RestoredReplay<M extends ReplayMessage = ReplayMessage> {
 
 /**
  * The game as it stood before turn `fromTurn`: the first fromTurn − 1 turns with their readings,
- * reasons and MACs. Null when the game is not a complete, consistent six-turn game or the turn
- * is out of range.
+ * reasons and MACs. Null when the game is not a complete, consistent finished game (six turns,
+ * or four or five when a Client conversation was wrapped up) or the turn is out of range (after
+ * the game's last turn).
  */
 export function restoreForReplay<M extends ReplayMessage>(
   game: FinishedGame<M>,
@@ -120,8 +123,10 @@ export function restoreForReplay<M extends ReplayMessage>(
 ): RestoredReplay<M> | null {
   if (!canReplayFrom(fromTurn, opened)) return null;
   const { messages, replyMacs, momentumHistory, stanceReasons } = game;
-  if (messages.length !== TOTAL_TURNS * 2 || replyMacs.length !== TOTAL_TURNS) return null;
-  if (momentumHistory.length !== TOTAL_TURNS + 1) return null;
+  // The turns played: one MAC each (the caller checks the mode; a Personal game is always six)
+  const turns = replyMacs.length;
+  if (turns < WRAP_UP_FROM_TURN || turns > TOTAL_TURNS || fromTurn > turns) return null;
+  if (messages.length !== turns * 2 || momentumHistory.length !== turns + 1) return null;
   if (!messages.every((m, i) => m.role === (i % 2 === 0 ? "user" : "assistant"))) return null;
   const kept = fromTurn - 1;
   const reasons = Array.from({ length: kept }, (_, i) => stanceReasons[i] ?? null);

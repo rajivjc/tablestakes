@@ -12,6 +12,10 @@ import "server-only";
 import { rubricPromptBlock, RUBRIC_ANCHORS } from "@/lib/server/rubric";
 import { competencyInfo, type CompetencyId } from "@/lib/rubric";
 import type { Mode } from "@/lib/modes";
+import { TOTAL_TURNS } from "@/lib/config";
+
+/** How the judge prompt names a Client conversation's turn count (four to six turns). */
+const TURN_COUNT_WORDS: Record<number, string> = { 4: "Four", 5: "Five", 6: "Six" };
 
 /**
  * The other side's prompt. `behaviourFragment` is a strategy's rules (Personal mode and custom
@@ -270,7 +274,15 @@ export function clientDrillUserMessage(userResponse: string): string {
  *
  * In Client conversations the other side is "the client" in the context line, the transcript
  * labels (formatDebriefTranscript) and every sentence the grader writes. The Personal prompt is
- * pinned by SHA-256 in the tests. Rubric v2 (the anchors with examples, the "level 1 needs"
+ * pinned by SHA-256 in the tests.
+ *
+ * `turns` (Client conversations only): how many turns the user played, 4 to 6. A Client game can
+ * be wrapped up by the user from turn 4; the prompt then says so in its context, names the real
+ * turn count and asks for one annotation per turn played. With six turns the Client prompt is
+ * byte-identical to the one without the parameter, and the Personal prompt never reads it (its
+ * games are always six turns), so both pinned wordings are unchanged.
+ *
+ * Rubric v2 (the anchors with examples, the "level 1 needs"
  * lines and the <calibration> block) changed it on purpose: the 12 December live eval measured
  * the rubric v1 prompt, so its published results describe v1 until the eval is run again.
  */
@@ -281,9 +293,16 @@ export function buildDebriefPrompt(
   isCustomScenario: boolean,
   prepPlan?: { batna: string; walkAway: string; openingStrategy: string },
   curveballLabel?: string,
-  mode: Mode = "personal"
+  mode: Mode = "personal",
+  turns: number = TOTAL_TURNS
 ): string {
   const client = mode === "client";
+  // Personal games are always six turns; a Client game played 4 to 6
+  const played = client && TURN_COUNT_WORDS[turns] ? turns : TOTAL_TURNS;
+  const wrappedUp = played < TOTAL_TURNS
+    ? `The user chose to wrap up after turn ${played}, so the conversation has ${played} turns. The client did not end it.\n`
+    : "";
+  const annotationTemplate = Array.from({ length: played }, (_, i) => `"Turn ${i + 1}: ..."`).join(", ");
   const otherLabel = client ? "Client" : "Opponent";
   const playedBy = client
     ? `The client was played with the "${counterpartLabel}" profile: ${counterpartDescription}`
@@ -310,12 +329,12 @@ ${scenario}
 ${isCustomScenario ? "<note>The user wrote this scenario. Rate it on the same rubric.</note>\n" : ""}
 <context_only>
 ${playedBy}
-${curveballLabel ? `An unexpected development ("${curveballLabel}") was introduced partway through.\n` : ''}This is context for the annotations. It does not change any rating: the same words earn the same level whoever the other side was.
+${curveballLabel ? `An unexpected development ("${curveballLabel}") was introduced partway through.\n` : ''}${wrappedUp}This is context for the annotations. It does not change any rating: the same words earn the same level whoever the other side was.
 </context_only>
 ${prepPlanBlock}
 <rubric>
 Rate ONLY the messages from "User". Levels: 0 not observed, 1 weak, 2 competent, 3 strong.
-Six turns cannot show everything: use 0 when the transcript gives no evidence either way. 0 is not a failure.
+${TURN_COUNT_WORDS[played]} turns cannot show everything: use 0 when the transcript gives no evidence either way. 0 is not a failure.
 ${rubricPromptBlock()}
 </rubric>
 
@@ -354,7 +373,7 @@ Respond with ONLY a JSON object in this exact format:
   "languageFlags": [
     {"turn": 3, "quote": "exact words", "issue": "Under 20 words."}
   ],
-  "annotations": ["Turn 1: ...", "Turn 2: ...", "Turn 3: ...", "Turn 4: ...", "Turn 5: ...", "Turn 6: ..."]${hasPrepPlan ? `,
+  "annotations": [${annotationTemplate}]${hasPrepPlan ? `,
   "planAdherence": {
     "score": <number 0-100>,
     "assessment": "<2-3 sentences on how well they stuck to their plan>",

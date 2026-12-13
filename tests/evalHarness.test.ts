@@ -122,7 +122,7 @@ function editedCopy(dir: string, file: string, edit: (json: Record<string, unkno
 }
 
 describe("eval harness, client packs set (mock)", () => {
-  it("EVAL_SET=packs grades the 24 pack fixtures in the client wording, as the route builds a pack debrief", () => {
+  it("EVAL_SET=packs grades the 28 pack fixtures in the client wording, as the route builds a pack debrief", () => {
     const r = runHarness({ EVAL_SET: "packs", EVAL_RUNS: "2" });
     expect(r.status, r.stderr).toBe(0);
     expect(r.summary.set).toBe("packs");
@@ -134,9 +134,9 @@ describe("eval harness, client packs set (mock)", () => {
     expect(r.summary.promptSha256).toEqual({ client: createHash("sha256").update(prompt).digest("hex") });
     expect(prompt).toContain(`The client was played with the "${first.profile.label}" profile: ${first.profile.summary}`);
     const report = r.summary.reports.client;
-    expect(report.fixtures).toHaveLength(24);
+    expect(report.fixtures).toHaveLength(28);
     expect(report.fixtures.filter((f: { pair: unknown }) => f.pair).length).toBe(6);
-    expect(report.totals.calls).toBe(48);
+    expect(report.totals.calls).toBe(56);
     expect(report.latencyMs.calls).toBeGreaterThan(0);
     // Pack-only figures: order within each pack, quotes of the opening line, no-overall fixtures
     expect(report.packs.withinPackOrder).toMatchObject({ packs: 6, judged: expect.any(Number), inOrder: expect.any(Number) });
@@ -154,6 +154,64 @@ describe("eval harness, client packs set (mock)", () => {
     expect(r.stdout).toMatch(/Order within each pack \(strong > mediocre > weak by mean overall\):\*\* \d of 6 packs/);
     expect(r.stdout).toMatch(/Quotes of the client's opening line\*\* \(words of the opening and of no user message\): \d+ returned before verification, 0 kept after it/);
     expect(r.stdout).toMatch(/also in a user message, where the user echoed the client, count as the user's evidence and are listed apart: [1-9]\d*\./);
+  });
+
+  it("grades the wrapped-up games (4 and 5 turns) with the route's request and ranks them within their pack", () => {
+    const r = runHarness({ EVAL_SET: "packs", EVAL_RUNS: "2" });
+    expect(r.status, r.stderr).toBe(0);
+    const report = r.summary.reports.client;
+    const games = report.packs.wrappedUp.games as { id: string; turns: number; tier: string; packRank: number; sideOfMediocre: boolean | null }[];
+    expect(games.map((g) => g.turns).sort()).toEqual([4, 4, 5, 5]);
+    expect(games.every((g) => Number.isInteger(g.packRank))).toBe(true);
+    // Ranked within the pack only: never in the expected-rank order or the weak/strong inversions
+    const wrapped = report.fixtures.filter((f: { packRank: number | null }) => f.packRank !== null);
+    expect(wrapped).toHaveLength(4);
+    for (const f of wrapped) expect(f.expectedRank).toBeNull();
+    for (const p of report.packs.wrappedUp.perPack) {
+      // Six-turn strong first, the labelled order has five entries (three six-turn, two wrapped up)
+      expect(p.order).toHaveLength(5);
+      expect(p.order[0].turns).toBe(6);
+      expect(p.order[0].tier).toBe("strong");
+    }
+    expect(report.packs.wrappedUp.sideOfMediocre.judged).toBe(4);
+    expect(r.markdown).toContain("### Wrapped-up games (client)");
+    expect(r.stdout).toMatch(/\*\*Wrapped-up games\*\* \(4 or 5 turns\): in their pack's labelled order .* in \d of 2 packs; .* \d of 4\./);
+  });
+
+  it("refuses a wrapped-up fixture without a pack rank, a pack rank on a six-turn game, and a rank against the tiers", () => {
+    const wrappedFile = "25-renewal-wrapped4-strong.json";
+    const noRank = editedCopy(PACK_DIR, wrappedFile, (json) => {
+      delete json.packRank;
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: noRank }).stderr).toContain("a wrapped-up game needs packRank (an integer from 1)");
+    const globalRank = editedCopy(PACK_DIR, wrappedFile, (json) => {
+      json.expectedRank = 19;
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: globalRank }).stderr).toContain("a wrapped-up game is ranked within its pack (packRank), not by expectedRank");
+    const sixWithRank = editedCopy(PACK_DIR, "03-renewal-weak.json", (json) => {
+      json.packRank = 3;
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: sixWithRank }).stderr).toContain("packRank is for wrapped-up games (4 or 5 turns) only");
+    // A strong game ranked below the pack's mediocre one
+    const againstTiers = editedCopy(PACK_DIR, wrappedFile, (json) => {
+      json.packRank = 3;
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: againstTiers }).stderr).toMatch(/pack renewal-price-rise: packRank puts .* below .*/);
+    const tooFar = editedCopy(PACK_DIR, wrappedFile, (json) => {
+      json.packRank = 9;
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: tooFar }).stderr).toContain("pack renewal-price-rise: packRank is at most 5");
+    // Three turns is not a finished game; nor is a four-turn preset (Personal games are six turns)
+    const three = editedCopy(PACK_DIR, wrappedFile, (json) => {
+      json.messages = (json.messages as unknown[]).slice(0, 7);
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: three }).stderr).toContain("needs 9 or 11 or 13 messages");
+    const presets = join(ROOT, "tests/eval/fixtures");
+    const presetFile = readdirSync(presets).find((f) => f.endsWith(".json"))!;
+    const shortPreset = editedCopy(presets, presetFile, (json) => {
+      json.messages = (json.messages as unknown[]).slice(0, 8);
+    });
+    expect(runHarness({ EVAL_FIXTURE_DIR: shortPreset }).stderr).toContain("needs 12 messages");
   });
 
   it("refuses a mode other than client, and an unknown set", () => {
@@ -190,7 +248,7 @@ describe("eval harness, client packs set (mock)", () => {
     const missing = editedCopy(PACK_DIR, file, (json) => {
       json.messages = (json.messages as unknown[]).slice(1);
     });
-    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: missing }).stderr).toContain("needs 13 messages");
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: missing }).stderr).toContain("needs 9 or 11 or 13 messages (the opening, then 4 to 6 turns)");
   });
 
 
@@ -251,7 +309,7 @@ describe("eval harness, client packs set (mock)", () => {
   it("spends nothing without --yes and prints the estimate", () => {
     const dry = runHarness({ EVAL_SET: "packs", EVAL_RUNS: "10" }, []);
     expect(dry.status).toBe(0);
-    expect(dry.stdout).toMatch(/24 fixtures \(18 ranked, 6 minimal pairs\) x 1 mode x 10 runs = 240 calls/);
+    expect(dry.stdout).toMatch(/28 fixtures \(18 ranked, 6 minimal pairs, 4 wrapped up\) x 1 mode x 10 runs = 280 calls/);
     expect(dry.stdout).toMatch(/estimated cost ~\$\d+\.\d\d typical, ~\$\d+\.\d\d upper bound/);
     expect(dry.files).toEqual([]);
   });

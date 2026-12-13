@@ -57,6 +57,7 @@ import { parseDebriefResponse, parseResponse } from "@/lib/parseResponse";
 import { COMPETENCY_IDS, RUBRIC_VERSION, isCompetencyId, type CompetencyId } from "@/lib/rubric";
 import { isVerbatim } from "@/lib/scorecard";
 import type { Mode } from "@/lib/modes";
+import { TOTAL_TURNS, WRAP_UP_FROM_TURN } from "@/lib/config";
 import { CLIENT_PACKS } from "@/lib/packs";
 import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
@@ -132,8 +133,14 @@ interface Fixture {
   prepPlan?: DebriefPrepPlan;
   /** ...and how well the conversation follows it, by the author's judgement. */
   adherence?: Adherence;
-  /** Ranked fixtures only (1 = best, unique). Minimal-pair variants have none. */
+  /** Ranked six-turn fixtures only (1 = best, unique). Minimal-pair variants and wrapped-up games have none. */
   expectedRank?: number;
+  /**
+   * Packs sets, a game the user wrapped up (4 or 5 turns) only, and every such game: its place
+   * among its pack's ranked fixtures, six-turn and wrapped-up together (1 = best). The pack's
+   * six-turn fixtures take the other places in tier order (strong, mediocre, weak).
+   */
+  packRank?: number;
   rationale: string;
   pair?: PairSpec;
   messages: DebriefTranscriptMessage[];
@@ -248,6 +255,52 @@ function userIndex(turn: number, opened: boolean): number {
   return (turn - 1) * 2 + (opened ? 1 : 0);
 }
 
+/** A fixture's turns: its user messages (after a pack's opening line). */
+function fixtureTurns(f: Fixture, opened: boolean): number {
+  return Math.floor((f.messages.length - (opened ? 1 : 0)) / 2);
+}
+
+/** Tier order within a pack: strong first. */
+const TIER_ORDER: Record<Tier, number> = { strong: 0, mediocre: 1, weak: 2 };
+
+/**
+ * A pack's ranked fixtures, best first: its six-turn ranked fixtures in tier order, with each
+ * wrapped-up game put at its packRank. Minimal pairs are not ranked.
+ */
+function packOrder<T extends { id: string; tier: Tier; packId?: string; pair?: unknown; expectedRank?: number | null; packRank?: number | null }>(
+  items: T[],
+  packId: string
+): T[] {
+  const inPack = items.filter((f) => f.packId === packId && !f.pair);
+  const six = inPack.filter((f) => f.expectedRank !== undefined && f.expectedRank !== null).sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier]);
+  const wrapped = inPack.filter((f) => typeof f.packRank === "number").sort((a, b) => (a.packRank as number) - (b.packRank as number));
+  const order = [...six];
+  for (const w of wrapped) order.splice((w.packRank as number) - 1, 0, w);
+  return order;
+}
+
+/**
+ * Wrapped-up games' pack ranks: unique within the pack, no larger than the pack's ranked count,
+ * and consistent with the tiers (the merged order never puts a lower tier above a higher one).
+ */
+function checkPackRanks(fixtures: Fixture[], opened: boolean) {
+  const wrapped = fixtures.filter((f) => f.packRank !== undefined);
+  if (wrapped.length === 0) return;
+  if (!opened) fail("only the packs sets have wrapped-up games (packRank)");
+  for (const packId of new Set(wrapped.map((f) => f.packId as string))) {
+    const inPack = fixtures.filter((f) => f.packId === packId && !f.pair);
+    const ranksHere = wrapped.filter((f) => f.packId === packId).map((f) => f.packRank as number);
+    if (new Set(ranksHere).size !== ranksHere.length) fail(`pack ${packId}: packRank values must be unique within the pack`);
+    if (ranksHere.some((r) => r > inPack.length)) fail(`pack ${packId}: packRank is at most ${inPack.length} (the pack's ranked fixtures)`);
+    const order = packOrder(fixtures, packId);
+    for (let i = 1; i < order.length; i++) {
+      if (TIER_ORDER[order[i].tier] < TIER_ORDER[order[i - 1].tier]) {
+        fail(`pack ${packId}: packRank puts ${order[i].id} (${order[i].tier}) below ${order[i - 1].id} (${order[i - 1].tier})`);
+      }
+    }
+  }
+}
+
 function loadFixtures(): Fixture[] {
   const files = readdirSync(FIXTURE_DIR).filter((f) => f.endsWith(".json")).sort();
   if (files.length === 0) fail(`No fixtures found in ${FIXTURE_DIR}`);
@@ -258,16 +311,26 @@ function loadFixtures(): Fixture[] {
     if (typeof f.id !== "string" || !f.id) fail(`${where}: missing id`);
     if (f.synthetic !== true) fail(`${where}: fixtures must be marked synthetic`);
     if (!["strong", "mediocre", "weak"].includes(f.tier)) fail(`${where}: bad tier`);
+    if (typeof f.rationale !== "string" || !f.rationale.trim()) fail(`${where}: missing rationale`);
+    // Six turns; a packs fixture may be a game the user wrapped up (4 or 5 turns), as the route accepts
+    if (!Array.isArray(f.messages)) fail(`${where}: missing messages`);
+    const turns = fixtureTurns(f, opened);
+    const lengths = (opened ? [WRAP_UP_FROM_TURN, TOTAL_TURNS - 1, TOTAL_TURNS] : [TOTAL_TURNS]).map((n) => n * 2 + (opened ? 1 : 0));
+    if (!lengths.includes(f.messages.length)) {
+      fail(`${where}: needs ${lengths.join(" or ")} messages${opened ? " (the opening, then 4 to 6 turns)" : ""}`);
+    }
     if (f.pair) {
       if (f.expectedRank !== undefined) fail(`${where}: a minimal pair has no expectedRank`);
       if (!isCompetencyId(f.pair.competency)) fail(`${where}: unknown pair competency`);
       if (!["better", "worse"].includes(f.pair.direction)) fail(`${where}: pair direction must be better or worse`);
+      if (turns !== TOTAL_TURNS) fail(`${where}: a minimal pair is a six-turn game`);
+    } else if (turns < TOTAL_TURNS) {
+      if (f.expectedRank !== undefined) fail(`${where}: a wrapped-up game is ranked within its pack (packRank), not by expectedRank`);
+      if (!Number.isInteger(f.packRank) || (f.packRank as number) < 1) fail(`${where}: a wrapped-up game needs packRank (an integer from 1)`);
     } else if (!Number.isInteger(f.expectedRank)) {
       fail(`${where}: expectedRank must be an integer`);
     }
-    if (typeof f.rationale !== "string" || !f.rationale.trim()) fail(`${where}: missing rationale`);
-    const expectedLength = 12 + (opened ? 1 : 0);
-    if (!Array.isArray(f.messages) || f.messages.length !== expectedLength) fail(`${where}: needs ${expectedLength} messages`);
+    if (turns === TOTAL_TURNS && f.packRank !== undefined) fail(`${where}: packRank is for wrapped-up games (4 or 5 turns) only`);
     if (opened) {
       // A pack transcript opens with one of the pack's own opening lines, word for word, as the
       // route requires of a pack debrief (anything else is a 400 there). The fixtures use the
@@ -291,9 +354,10 @@ function loadFixtures(): Fixture[] {
   });
   const ids = new Set(fixtures.map((f) => f.id));
   if (ids.size !== fixtures.length) fail("fixture ids must be unique");
-  const ranked = fixtures.filter((f) => !f.pair);
+  const ranked = fixtures.filter((f) => f.expectedRank !== undefined);
   const ranks = new Set(ranked.map((f) => f.expectedRank));
   if (ranks.size !== ranked.length) fail("expectedRank values must be unique");
+  checkPackRanks(fixtures, opened);
   // A minimal pair differs from its base in exactly one message: the stated user turn
   for (const f of fixtures.filter((x) => x.pair)) {
     const base = fixtures.find((x) => x.id === f.pair!.base && !x.pair);
@@ -489,7 +553,7 @@ function mockClient(): DebriefClient {
         rewrites: [{ turn: 1, original: first, better: "A mock stronger line.", competency: "positions" }],
         nextTime: "Mock next step.",
         languageFlags: echo ? [{ turn: echo.turn, quote: echo.quote, issue: "Mock flag." }] : [],
-        annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: mock annotation.`),
+        annotations: Array.from({ length: req.userMessages.length }, (_, i) => `Turn ${i + 1}: mock annotation.`),
         // Plan fixtures only (so the other sets draw the same numbers as before)
         ...(req.fixture.adherence && rand() >= 0.05
           ? {
@@ -548,6 +612,8 @@ function summariseFixtures(fixtures: Fixture[], records: RunRecord[]) {
       packId: f.packId,
       difficulty: f.difficulty,
       expectedRank: f.expectedRank ?? null,
+      packRank: f.packRank ?? null,
+      turns: fixtureTurns(f, PACK_SET),
       pair: f.pair ?? null,
       runs: rs.length,
       parsedRuns: parsedRuns.length,
@@ -559,6 +625,8 @@ function summariseFixtures(fixtures: Fixture[], records: RunRecord[]) {
       stdev: scores.length ? stdev(scores) : null,
       min: scores.length ? Math.min(...scores) : null,
       max: scores.length ? Math.max(...scores) : null,
+      // Competencies observed (level 1 or more) per parsed run, on average
+      observedMean: parsedRuns.length ? mean(parsedRuns.map((r) => COMPETENCY_IDS.filter((id) => (r.levels[id] ?? 0) > 0).length)) : null,
       competencies,
       scores,
     };
@@ -574,7 +642,8 @@ type PairResult = { id: string; base: string; competency: CompetencyId; directio
  */
 function packAnalysis(perFixture: FixtureSummary[], pairs: PairResult[], records: RunRecord[]) {
   const perPack = CLIENT_PACKS.map((pack) => {
-    const ranked = perFixture.filter((f) => f.pair === null && f.packId === pack.id);
+    // The pack's six-turn ranked fixtures (wrapped-up games are judged apart, below)
+    const ranked = perFixture.filter((f) => f.expectedRank !== null && f.packId === pack.id);
     const tierMean = (tier: Tier) => ranked.find((f) => f.tier === tier)?.mean ?? null;
     const [strong, mediocre, weak] = [tierMean("strong"), tierMean("mediocre"), tierMean("weak")];
     const complete = strong !== null && mediocre !== null && weak !== null;
@@ -592,6 +661,57 @@ function packAnalysis(perFixture: FixtureSummary[], pairs: PairResult[], records
     withinPackOrder: { inOrder: judged.filter((p) => p.inOrder).length, judged: judged.length, packs: CLIENT_PACKS.length },
     openingQuotes: openingQuoteTotals(records),
     perPack,
+    wrappedUp: wrappedUpAnalysis(perFixture),
+  };
+}
+
+/**
+ * Packs set: games the user wrapped up (4 or 5 turns). Per pack that has one, its ranked
+ * fixtures in the labelled order (six-turn and wrapped-up together, packOrder) with their mean
+ * overall, and whether the means fall in that order (strictly); per wrapped-up game, its turns,
+ * place and mean, how many competencies its runs observed on average, and whether it lands on
+ * its side of the pack's six-turn mediocre game (a strong one above it, a weak one below; a
+ * mediocre one is not judged).
+ */
+function wrappedUpAnalysis(perFixture: FixtureSummary[]) {
+  const games = perFixture.filter((f) => f.packRank !== null);
+  const packs = [...new Set(games.map((f) => f.packId as string))];
+  const perPack = packs.map((packId) => {
+    const order = packOrder(perFixture, packId);
+    const means = order.map((f) => f.mean);
+    const complete = means.every((m) => m !== null);
+    return {
+      packId,
+      order: order.map((f) => ({ id: f.id, tier: f.tier, turns: f.turns, mean: f.mean })),
+      inOrder: complete ? means.every((m, i) => i === 0 || (means[i - 1] as number) > (m as number)) : null,
+    };
+  });
+  const judged = perPack.filter((p) => p.inOrder !== null);
+  const sixTurnMediocre = (packId?: string) =>
+    perFixture.find((f) => f.packId === packId && f.expectedRank !== null && f.tier === "mediocre")?.mean ?? null;
+  const rows = games.map((f) => {
+    const mediocre = sixTurnMediocre(f.packId);
+    const sideOfMediocre =
+      f.tier === "mediocre" || f.mean === null || mediocre === null ? null : f.tier === "strong" ? f.mean > mediocre : f.mean < mediocre;
+    return {
+      id: f.id,
+      packId: f.packId,
+      turns: f.turns,
+      tier: f.tier,
+      packRank: f.packRank,
+      mean: f.mean,
+      observedMean: f.observedMean,
+      sixTurnMediocreMean: mediocre,
+      sideOfMediocre,
+    };
+  });
+  const sided = rows.filter((g) => g.sideOfMediocre !== null);
+  return {
+    games: rows,
+    perPack,
+    inOrder: judged.filter((p) => p.inOrder).length,
+    judged: judged.length,
+    sideOfMediocre: { holds: sided.filter((g) => g.sideOfMediocre).length, judged: sided.length },
   };
 }
 
@@ -697,15 +817,16 @@ function analyseMode(mode: Mode, fixtures: Fixture[], records: RunRecord[]) {
   const maxSd = sds.length ? Math.max(...sds) : null;
 
   // Spearman: expected order (rank 1 = best, so negate) vs mean overall, ranked fixtures only
-  const ranked = perFixture.filter((f) => f.pair === null && f.mean !== null);
+  // The six-turn ranked fixtures (a wrapped-up game is ranked within its pack only)
+  const ranked = perFixture.filter((f) => f.expectedRank !== null && f.mean !== null);
   const rho = spearman(
     ranked.map((f) => -(f.expectedRank as number)),
     ranked.map((f) => f.mean as number)
   );
 
   // Inversions: every (weak run, strong run) pair of ranked fixtures; share where the weak one scored higher.
-  const weakScores = perFixture.filter((f) => f.pair === null && f.tier === "weak").flatMap((f) => f.scores);
-  const strongScores = perFixture.filter((f) => f.pair === null && f.tier === "strong").flatMap((f) => f.scores);
+  const weakScores = perFixture.filter((f) => f.expectedRank !== null && f.tier === "weak").flatMap((f) => f.scores);
+  const strongScores = perFixture.filter((f) => f.expectedRank !== null && f.tier === "strong").flatMap((f) => f.scores);
   let inversions = 0;
   let ties = 0;
   for (const w of weakScores) {
@@ -815,7 +936,7 @@ function modeMarkdown(r: ModeReport): string[] {
       return c.mode === null ? "n/a" : `${c.mode}, ${pct(c.agreement)}`;
     }).join(" | ");
     md.push(
-      `| ${f.expectedRank ?? "pair"} | ${f.id} | ${f.tier} | ${fmt(f.mean)} | ${fmt(f.stdev)} | ${fmt(f.min, 0)} | ${fmt(f.max, 0)} | ${f.scored}/${f.runs} | ${f.noOverall} | ${f.parseFailures} | ${f.callErrors} | ${comp} |`
+      `| ${f.expectedRank ?? (f.packRank !== null ? `pack ${f.packRank} (${f.turns} turns)` : "pair")} | ${f.id} | ${f.tier} | ${fmt(f.mean)} | ${fmt(f.stdev)} | ${fmt(f.min, 0)} | ${fmt(f.max, 0)} | ${f.scored}/${f.runs} | ${f.noOverall} | ${f.parseFailures} | ${f.callErrors} | ${comp} |`
     );
   }
   md.push("");
@@ -842,6 +963,28 @@ function modeMarkdown(r: ModeReport): string[] {
       md.push(`| ${p.packId} | ${fmt(p.strong)} | ${fmt(p.mediocre)} | ${fmt(p.weak)} | ${p.inOrder === null ? "n/a" : p.inOrder ? "yes" : "no"} | ${pairs} |`);
     }
     md.push("");
+    const w = r.packs.wrappedUp;
+    if (w.games.length > 0) {
+      md.push(`### Wrapped-up games (${r.mode})`);
+      md.push("");
+      md.push("Games the user ended at turn 4 or 5, ranked within their pack with its six-turn fixtures (labelled order, best first).");
+      md.push("");
+      md.push("| Pack | Labelled order (tier, turns: mean overall) | In order |");
+      md.push("|---|---|---|");
+      for (const p of w.perPack) {
+        const order = p.order.map((o) => `${o.id} (${o.tier}, ${o.turns}: ${fmt(o.mean)})`).join(" > ");
+        md.push(`| ${p.packId} | ${order} | ${p.inOrder === null ? "n/a" : p.inOrder ? "yes" : "no"} |`);
+      }
+      md.push("");
+      md.push("| Game | Pack | Turns | Tier | Pack rank | Mean overall | Competencies observed (mean) | Six-turn mediocre mean | On its tier's side |");
+      md.push("|---|---|---:|---|---:|---:|---:|---:|---|");
+      for (const g of w.games) {
+        md.push(
+          `| ${g.id} | ${g.packId} | ${g.turns} | ${g.tier} | ${g.packRank} | ${fmt(g.mean)} | ${fmt(g.observedMean, 2)} | ${fmt(g.sixTurnMediocreMean)} | ${g.sideOfMediocre === null ? "n/a" : g.sideOfMediocre ? "yes" : "no"} |`
+        );
+      }
+      md.push("");
+    }
   }
   if (r.context) {
     md.push(`### Curveballs (${r.mode})`);
@@ -887,6 +1030,11 @@ function modeMarkdown(r: ModeReport): string[] {
     md.push(
       `- **Order within each pack (strong > mediocre > weak by mean overall):** ${r.packs.withinPackOrder.inOrder} of ${r.packs.withinPackOrder.judged} packs${r.packs.withinPackOrder.judged < r.packs.withinPackOrder.packs ? ` (${r.packs.withinPackOrder.packs - r.packs.withinPackOrder.judged} without a mean for every tier)` : ""}.`
     );
+    if (r.packs.wrappedUp.games.length > 0) {
+      md.push(
+        `- **Wrapped-up games** (4 or 5 turns): in their pack's labelled order with its six-turn fixtures (strictly by mean overall) in ${r.packs.wrappedUp.inOrder} of ${r.packs.wrappedUp.judged} packs; on their tier's side of the pack's six-turn mediocre game (strong above, weak below) ${r.packs.wrappedUp.sideOfMediocre.holds} of ${r.packs.wrappedUp.sideOfMediocre.judged}.`
+      );
+    }
   }
   if (opening) {
     md.push(
@@ -958,6 +1106,7 @@ async function main() {
   const estCostTypical = (estInput * PRICE_IN + estOutputTypical * PRICE_OUT) / 1_000_000;
   const estCostMax = (estInput * PRICE_IN + estOutputMax * PRICE_OUT) / 1_000_000;
   const pairCount = fixtures.filter((f) => f.pair).length;
+  const wrappedCount = fixtures.filter((f) => f.packRank !== undefined).length;
 
   console.log(`Debrief grader eval — ${MOCK ? "MOCK (stub client, no API calls)" : "LIVE"}`);
   console.log(`  model ${MODEL_ID}, max_tokens ${MAX_TOKENS.debrief}, temperature ${DEBRIEF_TEMPERATURE}, rubric v${RUBRIC_VERSION}`);
@@ -966,7 +1115,7 @@ async function main() {
   );
   console.log(`  modes: ${MODES.join(", ")}`);
   console.log(
-    `  ${fixtures.length} fixtures (${fixtures.length - pairCount} ranked, ${pairCount} minimal pairs) x ${MODES.length} mode${MODES.length > 1 ? "s" : ""} x ${RUNS} runs = ${totalCalls} calls, concurrency ${CONCURRENCY}`
+    `  ${fixtures.length} fixtures (${fixtures.length - pairCount - wrappedCount} ranked, ${pairCount} minimal pairs${wrappedCount ? `, ${wrappedCount} wrapped up` : ""}) x ${MODES.length} mode${MODES.length > 1 ? "s" : ""} x ${RUNS} runs = ${totalCalls} calls, concurrency ${CONCURRENCY}`
   );
   console.log(`  estimated input tokens  ~${estInput.toLocaleString("en-US")} (chars/4)`);
   console.log(`  output tokens: ~${estOutputTypical.toLocaleString("en-US")} typical (1,000 a call), ${estOutputMax.toLocaleString("en-US")} upper bound (max_tokens x calls)`);

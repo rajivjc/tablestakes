@@ -6,9 +6,14 @@ import {
   sanitizeSealedSession,
   sanitizeSession,
   saveSession,
+  sessionTurnCount,
   withoutSealedSession,
+  wrappedUpAfter,
   type SessionResult,
 } from "@/lib/storage";
+import { verifyScorecard } from "@/lib/scorecard";
+import { overallFromLevels } from "@/lib/rubric";
+import { graderReply } from "./helpers/debrief";
 import { REPLAY_SESSION_MAX_AGE_MS } from "@/lib/replay";
 import { historyReplayAvailability } from "@/lib/historyReplay";
 import { HOUR, NOW, TOKEN, macAt, packGame, personalGame, sealed } from "./helpers/sealedSession";
@@ -235,5 +240,71 @@ describe("export and import never carry a sealed session", () => {
     storage.store.clear();
     expect(importHistory(text)).toEqual({ ok: true, sessions: 1, drills: 0, skipped: 0 });
     expect(getSessions()).toEqual([withoutSealedSession(personalGame("rt"))]);
+  });
+});
+
+describe("a Client conversation the user wrapped up (4 or 5 turns)", () => {
+  /** A pack game wrapped up on turn `turns`, with its scorecard verified against those turns. */
+  function wrapped(turns: number, id = `wrapped-${turns}`): SessionResult {
+    const base = packGame(id);
+    const kept = base.turns.slice(0, turns);
+    const scorecard = verifyScorecard(graderReply(), kept.map((t) => t.userMessage))!.scorecard;
+    return packGame(id, {
+      turns: kept,
+      momentum: base.momentum.slice(0, turns),
+      scorecard,
+      score: overallFromLevels(scorecard.competencies).score,
+      debrief: { ...base.debrief, summary: scorecard.nextTime, keyTakeaway: scorecard.nextTime },
+      sealedSession: { ...base.sealedSession!, replyMacs: base.sealedSession!.replyMacs.slice(0, turns + 1) },
+    });
+  }
+
+  it.each([4, 5])("a %i-turn game is saved with its sealed session and read back unchanged", (turns) => {
+    const game = wrapped(turns);
+    saveSession(game);
+    expect(getSessions()).toEqual([game]);
+    expect(sessionTurnCount(game)).toBe(turns);
+    expect(wrappedUpAfter(game)).toBe(turns);
+  });
+
+  it("keeps the sealed session only with one MAC per turn played (and the opening's)", () => {
+    const keep = { keepSealedSession: true, now: NOW };
+    const game = wrapped(4);
+    const sixTurnsOfMacs = { ...game, sealedSession: { ...game.sealedSession!, replyMacs: [0, 1, 2, 3, 4, 5, 6].map(macAt) } };
+    expect(sanitizeSession(sixTurnsOfMacs, keep)).not.toHaveProperty("sealedSession");
+    const tooFew = { ...game, sealedSession: { ...game.sealedSession!, replyMacs: [0, 1, 2, 3].map(macAt) } };
+    expect(sanitizeSession(tooFew, keep)).not.toHaveProperty("sealedSession");
+  });
+
+  it("a Personal game, or a client game of three turns, keeps no sealed session", () => {
+    const keep = { keepSealedSession: true, now: NOW };
+    const personal = personalGame("p4");
+    personal.turns = personal.turns.slice(0, 4);
+    personal.sealedSession = sealed({ replyMacs: [0, 1, 2, 3].map(macAt) });
+    expect(sanitizeSession(personal, keep)).not.toHaveProperty("sealedSession");
+    expect(wrappedUpAfter(personal)).toBeNull();
+    const three = wrapped(4, "three");
+    three.turns = three.turns.slice(0, 3);
+    expect(sanitizeSession(three, keep)).not.toHaveProperty("sealedSession");
+    expect(wrappedUpAfter(three)).toBeNull();
+  });
+
+  it("older sessions read as six turns, not wrapped up", () => {
+    for (const s of [personalGame("old-p"), packGame("old-c"), { ...personalGame("v2", { sealedSession: undefined }), schemaVersion: 2 as const }]) {
+      expect(sessionTurnCount(s)).toBe(6);
+      expect(wrappedUpAfter(s)).toBeNull();
+    }
+    // A malformed turns list reads as six
+    expect(sessionTurnCount({ turns: [] })).toBe(6);
+  });
+
+  it("export then import round-trips a wrapped-up session (without its sealed session)", () => {
+    saveSession(wrapped(5, "rt5"));
+    const text = JSON.stringify(buildHistoryExport(new Date(NOW)));
+    storage.store.clear();
+    expect(importHistory(text)).toEqual({ ok: true, sessions: 1, drills: 0, skipped: 0 });
+    const read = getSessions();
+    expect(read).toEqual([withoutSealedSession(wrapped(5, "rt5"))]);
+    expect(wrappedUpAfter(read[0])).toBe(5);
   });
 });

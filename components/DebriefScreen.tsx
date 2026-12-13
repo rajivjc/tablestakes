@@ -8,7 +8,6 @@ import { DIFFICULTIES } from "@/lib/difficulty";
 import { buildCardUrl } from "@/lib/shareCard";
 import { firstReplayTurn } from "@/lib/replay";
 import { track } from "@/lib/analytics";
-import { TOTAL_TURNS } from "@/lib/config";
 import { isUnscoredGuess } from "@/lib/guess";
 import { turnDetailsOf } from "@/lib/game";
 import type { GameController } from "@/lib/useGame";
@@ -29,7 +28,7 @@ import GuessResultLine from "@/components/GuessResultLine";
 export default function DebriefScreen({ game }: { game: GameController }) {
   const {
     setup: { scenario, strategyChoice, difficulty, isCustomScenario, mode },
-    state: { debrief, messages, momentumHistory, stanceReasons, curveball, curveballTurn, sessionToken, opening, replayOrigin, replayError, strategyGuess, showToast },
+    state: { debrief, messages, momentumHistory, stanceReasons, curveball, curveballTurn, sessionToken, opening, replayOrigin, replayError, strategyGuess, showToast, wrapUpTurn },
     isClient,
     startReplay,
     startOver,
@@ -281,6 +280,11 @@ export default function DebriefScreen({ game }: { game: GameController }) {
             <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
               Turn-by-Turn Analysis
             </h2>
+            {wrapUpTurn !== null && (
+              <p data-testid="wrapped-up-line" className="text-xs text-muted">
+                You wrapped up after turn {wrapUpTurn}. Fewer turns can show fewer skills.
+              </p>
+            )}
             {replayError && (
               <p ref={replayErrorRef} role="alert" data-testid="replay-error" className="text-sm text-red-400">
                 {replayError}
@@ -305,7 +309,7 @@ export default function DebriefScreen({ game }: { game: GameController }) {
             <h2 className="text-xs font-mono text-muted tracking-wider uppercase">
               Delivery
             </h2>
-            <ToneCard profile={toneProfileForDebrief} turns={TOTAL_TURNS} />
+            <ToneCard profile={toneProfileForDebrief} turns={turnDetails.length || undefined} />
           </section>
 
           {/* Plan adherence detail */}

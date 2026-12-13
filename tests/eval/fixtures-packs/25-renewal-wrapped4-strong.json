@@ -1,0 +1,47 @@
+{
+  "id": "renewal-wrapped4-strong",
+  "synthetic": true,
+  "packId": "renewal-price-rise",
+  "tier": "strong",
+  "difficulty": "medium",
+  "packRank": 2,
+  "rationale": "Wrapped up after turn 4. Asks what makes the rise hard, reflects the need for something defensible upstairs, ties the price to usage and switching cost, trades the full 9% for a two-year lock and a support tier, and closes on a dated send and a booked call. Fewer turns than the six-turn strong game, so less is shown (no probing of the cheaper quote).",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be straight with you: a 9% increase is going to be a hard sell internally this year."
+    },
+    {
+      "role": "user",
+      "content": "Thanks for telling me early, Morgan. What makes it a hard sell this year: a spend target from finance, or how the platform is working for your teams?"
+    },
+    {
+      "role": "assistant",
+      "content": "Finance wants every department to cut software spend. The product is fine, but a 9% rise with nothing attached won't get past them."
+    },
+    {
+      "role": "user",
+      "content": "So you need something you can defend upstairs, not only a smaller number. Your usage is up 30% this year and dispatch runs its day on the platform, so a switch would mean retraining two teams mid-year."
+    },
+    {
+      "role": "assistant",
+      "content": "I know. Still, another vendor quoted us a lot less, and the CFO will ask why we didn't look."
+    },
+    {
+      "role": "user",
+      "content": "That's a fair question for the CFO to ask. If you commit to two years, I'll hold the new price for both years and add the premium support tier at no charge. The 9% stays, but there is no rise next year."
+    },
+    {
+      "role": "assistant",
+      "content": "A two-year hold on the price is something I can explain upstairs. I'd want it in writing first."
+    },
+    {
+      "role": "user",
+      "content": "I'll send the two-year terms with the price hold and the support tier by Thursday, and I'll put twenty minutes in for Monday at ten to go through the CFO's questions. Does that work for you?"
+    },
+    {
+      "role": "assistant",
+      "content": "Thursday is fine, and Monday at ten works. Send it over."
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CONTACT_EMAIL, GOVERNING_LAW, LEGAL_UPDATED, MIN_AGE, OPERATOR_NAME, OPERATOR_URL } from "@/lib/legal";
+import { CONTACT_EMAIL, GOVERNING_LAW, PRIVACY_UPDATED, MIN_AGE, OPERATOR_NAME, OPERATOR_URL } from "@/lib/legal";
 
 export const metadata: Metadata = {
   title: "Privacy — TableStakes",
@@ -57,7 +57,7 @@ export default function PrivacyPage() {
             <h1 className="font-display text-3xl sm:text-4xl text-gray-100 leading-tight">
               What we <span className="italic text-accent">keep</span>
             </h1>
-            <p className="text-xs font-mono text-muted">Last updated: {LEGAL_UPDATED}</p>
+            <p className="text-xs font-mono text-muted">Last updated: {PRIVACY_UPDATED}</p>
             <p className="text-sm text-gray-400 leading-relaxed">
               TableStakes is run by{" "}
               <a href={OPERATOR_URL} className={linkClass}>

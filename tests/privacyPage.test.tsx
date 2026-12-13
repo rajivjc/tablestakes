@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import PrivacyPage from "@/app/privacy/page";
-import { CONTACT_EMAIL, LEGAL_UPDATED, MIN_AGE } from "@/lib/legal";
+import { CONTACT_EMAIL, PRIVACY_UPDATED, MIN_AGE } from "@/lib/legal";
 import { IN_PROGRESS_KEY } from "@/lib/inProgress";
 
 const html = renderToStaticMarkup(<PrivacyPage />);
@@ -13,8 +13,8 @@ const text = html
 
 describe("Privacy page (server render)", () => {
   it("shows the date and the operator facts", () => {
-    expect(text).toContain(`Last updated: ${LEGAL_UPDATED}`);
-    expect(LEGAL_UPDATED).toBe("13 December 2026");
+    expect(text).toContain(`Last updated: ${PRIVACY_UPDATED}`);
+    expect(PRIVACY_UPDATED).toBe("13 December 2026");
     expect(html).toContain(`href="mailto:${CONTACT_EMAIL}"`);
     expect(CONTACT_EMAIL).toBe("hello@kitarun.com");
     expect(MIN_AGE).toBe(18);

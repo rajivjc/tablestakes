@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CONTACT_EMAIL, GOVERNING_LAW, LEGAL_UPDATED, MIN_AGE, OPERATOR_NAME, OPERATOR_URL } from "@/lib/legal";
+import { CONTACT_EMAIL, GOVERNING_LAW, TERMS_UPDATED, MIN_AGE, OPERATOR_NAME, OPERATOR_URL } from "@/lib/legal";
 
 export const metadata: Metadata = {
   title: "Terms — TableStakes",
@@ -52,7 +52,7 @@ export default function TermsPage() {
             <h1 className="font-display text-3xl sm:text-4xl text-gray-100 leading-tight">
               Terms of <span className="italic text-accent">use</span>
             </h1>
-            <p className="text-xs font-mono text-muted">Last updated: {LEGAL_UPDATED}</p>
+            <p className="text-xs font-mono text-muted">Last updated: {TERMS_UPDATED}</p>
             <p className="text-sm text-gray-400 leading-relaxed">
               These terms cover your use of TableStakes. Using it means you accept them. If you do
               not, do not use it.

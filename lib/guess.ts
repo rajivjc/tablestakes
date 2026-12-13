@@ -39,7 +39,7 @@ export function isUnscoredGuess(guess: GuessResult): guess is UnscoredGuess {
 /** The short line shown in place of the verdict when a guess was not scored. */
 export function unscoredGuessLine(reason: GuessUnscoredReason): string {
   return reason === "already_scored"
-    ? "This session's guess was already scored."
+    ? "This session's guess was already used."
     : "The guess could not be scored right now.";
 }
 

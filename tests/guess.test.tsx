@@ -58,7 +58,7 @@ describe("GuessResultLine", () => {
     const already = renderToStaticMarkup(
       <GuessResultLine guess={{ guessedId: "hardball", scored: false, reason: "already_scored" }} strategyLabel="Evasive" />
     );
-    expect(text(already)).toBe("You guessed Hardball. This session's guess was already scored.");
+    expect(text(already)).toBe("You guessed Hardball. This session's guess was already used.");
     expect(already).toContain('data-scored="false"');
     expect(text(already)).not.toMatch(/read it|They were playing/);
     const down = renderToStaticMarkup(

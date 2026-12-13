@@ -217,6 +217,8 @@ await page.route('**/api/negotiate', async route => {
     // 'expired': the real route's answer for a session past its 24 hours
     if (forced === 'expired') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'This session has expired. Start a new session.', code: 'session_expired' }) });
     if (forced === 'outage') return outage(route);
+    // 'lost': the session's one scored guess was claimed, but the answer never reached the page
+    if (forced === 'lost' && sess.mode === 'personal' && sess.hidden) sess.guessClaimed = true;
     if (forced) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
     // Reveal the sealed strategy (and curveball), and score a Random game's guess, as the real route does
     if (sess.mode === 'client' && 'guess' in b) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Invalid guess' }) });
@@ -1255,6 +1257,31 @@ await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await pa
   await reset();
 }
 {
+  // Game D: the server claimed the session's guess but its answer was lost (as after a reload
+  // during the analysis, §5 #85). Resumed at turn 6, the guess is asked again and answered unscored.
+  expectStubFailures = true; turnIdx = 0; debriefDelay = 300; debriefStatuses = ['lost'];
+  await startBtn().click(); await page.waitForTimeout(700);
+  await play6('09g-guess-lost', { wait: 0 });
+  const actual = lastSession.strategyId;
+  await page.getByTestId('guess-question').waitFor({ timeout: 4000 });
+  await page.getByTestId('guess-question').getByRole('button', { name: STRATEGY_LABELS[actual], exact: true }).click();
+  await page.getByTestId('debrief-failure').waitFor({ timeout: 6000 }).catch(() => {});
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(200);
+  const q = page.getByTestId('guess-question');
+  await q.waitFor({ timeout: 4000 });
+  await q.getByRole('button', { name: STRATEGY_LABELS[actual], exact: true }).click();
+  await page.waitForSelector('[data-testid="guess-result"]', { timeout: 6000 });
+  const line = await page.getByTestId('guess-result').textContent().catch(() => '');
+  const expected = `You guessed ${STRATEGY_LABELS[actual]}. This session's guess was already used.`;
+  await check('resumed debrief with an already-used guess'); await shot('09g-guess-already-used');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')[0]);
+  assert(line === expected && saved && !('strategyGuess' in saved) && saved.unscoredGuess && saved.unscoredGuess.reason === 'already_scored',
+    `G10. a resumed game whose guess was already claimed: "${line}" (expected "${expected}"), saved as unscoredGuess only ${JSON.stringify({ strategyGuess: saved && saved.strategyGuess, unscoredGuess: saved && saved.unscoredGuess })}`);
+  expectStubFailures = false;
+  await reset();
+}
+{
   // G4: three seeded guessed sessions → Read accuracy
   const now = Date.now();
   await page.evaluate((now) => {
@@ -1273,8 +1300,8 @@ await page.getByRole('button', { name: /Salary Negotiation/ }).click(); await pa
   const tags = await page.getByTestId('guess-tag').allTextContents();
   await check('history with read accuracy'); await shot('09e-read-accuracy');
   assert(/Read accuracy 67%/.test(acc) && tags.filter(t => t === 'read').length === 2 && tags.filter(t => t === 'missed').length === 1
-    && tags.filter(t => t === 'guess not scored').length === 1,
-    `G4. three scored guesses and one unscored (left out of the accuracy): "${acc.trim()}" and tags ${JSON.stringify(tags)}`);
+    && tags.filter(t => t === 'guess not scored').length === 2,
+    `G4. three scored guesses and two unscored (left out of the accuracy): "${acc.trim()}" and tags ${JSON.stringify(tags)}`);
   // G7: Export, clear, Import keeps strategyGuess (and drops a malformed one)
   const dlP = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export', exact: true }).click();

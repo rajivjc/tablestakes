@@ -3010,6 +3010,41 @@ describe("one scored guess per session (§5 #33)", () => {
     expect(json.overallScore).toBe(DEBRIEF_OVERALL);
   });
 
+  it("too close to maxDuration the claim is skipped: unscored as unavailable, nothing recorded", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const realNow = Date.now.bind(Date);
+    let elapsed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + elapsed);
+    // The model reply lands 57.5 s after the request arrived: a 2 s claim no longer fits in 60 s
+    mockCreate.mockImplementation(async () => {
+      elapsed = 57_500;
+      return text(JSON.stringify(DEBRIEF_JSON));
+    });
+    const storeFetch = stubStore(true);
+    const res = await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.guess).toEqual({ guessedId: "evasive", scored: false, reason: "unavailable" });
+    expect(json.strategy).toBe("evasive");
+    expect(claimCalls(storeFetch)).toHaveLength(0);
+    expect(errors.mock.calls.flat().join(" ")).toContain("guess claim: skipped");
+    expect(errors.mock.calls.flat().join(" ")).not.toContain(SID);
+  });
+
+  it("a slow model reply that still leaves room for the claim is scored", async () => {
+    const realNow = Date.now.bind(Date);
+    let elapsed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + elapsed);
+    mockCreate.mockImplementation(async () => {
+      elapsed = 55_000;
+      return text(JSON.stringify(DEBRIEF_JSON));
+    });
+    const storeFetch = stubStore(true);
+    const json = await (await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)))).json();
+    expect(json.guess).toEqual({ guessedId: "evasive", correct: true });
+    expect(claimCalls(storeFetch)).toHaveLength(1);
+  });
+
   it("a chosen (visible) strategy never claims, with or without a guess field", async () => {
     mockDebrief();
     const storeFetch = stubStore(true);

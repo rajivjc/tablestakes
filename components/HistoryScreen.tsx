@@ -25,6 +25,7 @@ import PatternInsights from "./PatternInsights";
 import SessionCard from "./SessionCard";
 import DrillHistory from "./DrillHistory";
 import { track } from "@/lib/analytics";
+import type { InProgressGame } from "@/lib/inProgress";
 
 interface HistoryScreenProps {
   onBack: () => void;
@@ -37,6 +38,11 @@ interface HistoryScreenProps {
    * mode only. Default "personal".
    */
   mode?: Mode;
+  /**
+   * Replay from a turn of a saved game (or replay) whose session is under 24 hours old: the
+   * game restored before that turn. Without it, History offers no replay.
+   */
+  onReplay?: (game: InProgressGame) => void;
 }
 
 /** What one mode's history is called in sentences: "client conversations", "Personal sessions". */
@@ -50,7 +56,7 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode = "personal" }: HistoryScreenProps) {
+export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode = "personal", onReplay }: HistoryScreenProps) {
   const [sessions, setSessions] = useState<SessionResult[]>([]);
   // Read for the skill radar only; DrillHistory keeps its own list
   const [drills, setDrills] = useState<DrillResult[]>([]);
@@ -306,7 +312,7 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
                 </div>
                 {groups.map((group) => (
                   <div key={group.session.id} className="space-y-2">
-                    <SessionCard session={group.session} />
+                    <SessionCard session={group.session} onReplay={onReplay} />
                     {group.replays.length > 0 && (
                       <div
                         data-testid="replay-group"
@@ -315,7 +321,7 @@ export default function HistoryScreen({ onBack, onNewSession, onOpenDrills, mode
                         className="ml-4 pl-3 border-l border-accent/30 space-y-2"
                       >
                         {group.replays.map((replay) => (
-                          <SessionCard key={replay.id} session={replay} />
+                          <SessionCard key={replay.id} session={replay} onReplay={onReplay} />
                         ))}
                       </div>
                     )}

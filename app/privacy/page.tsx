@@ -95,6 +95,13 @@ export default function PrivacyPage() {
                 sessionStorage under <Code>tablestakes-inprogress</Code> so a reload can resume it.
                 None of it is sent to us.
               </p>
+              <p data-testid="privacy-replay-keys">
+                Each finished game also keeps its session token and reply signatures in this browser for up to
+                24 hours, so you can replay one of its turns from History. The full text of a scenario you wrote
+                is kept with them (saved history otherwise keeps only its start). They go to our server only
+                when you play that replay, an export never includes them, and once the 24 hours have passed
+                they are removed the next time the app reads your history.
+              </p>
               <p>
                 From History you can export your games and drills to a file, import them again, or
                 clear them. Clearing this site&apos;s data in your browser removes all of it.

@@ -10,7 +10,7 @@ import { validateInput, redactPII, injectionPatternIndex } from "@/lib/security"
 import { type Difficulty } from "@/lib/difficulty";
 import { getStrategyById } from "@/lib/strategies";
 import { getServerStrategyById } from "@/lib/server/strategies";
-import { getServerPackById, packPromptFragment, packScenario, type ClientProfile } from "@/lib/server/packs";
+import { getServerPackById, packOpeningLine, packPromptFragment, packScenario, type ClientProfile } from "@/lib/server/packs";
 import { isMode, type Mode } from "@/lib/modes";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
@@ -29,6 +29,7 @@ import {
   scenarioRef,
   sealSession,
   sessionMode,
+  sessionOpeningIndex,
   sessionsAvailable,
   verifyReplyMacs,
   type SessionClaims,
@@ -297,9 +298,12 @@ function verifySession(
     ? body.packId === claims.packId && claims.scenarioRef === packScenarioRef(claims.packId)
     : body.packId === undefined && claims.scenarioRef === scenarioRef(String(body.scenario));
   const opened = claims.opened === true;
+  // The opening must be the line the session was opened with (its sealed index; 0 on tokens
+  // from before packs had several), word for word
+  const pack = opened ? getServerPackById(claims.packId) : undefined;
   const sameOpening =
     opened === startsWithOpening(messages) &&
-    (!opened || messages[0].content === getServerPackById(claims.packId)?.openingLine);
+    (!opened || (!!pack && messages[0].content === packOpeningLine(pack, sessionOpeningIndex(claims))));
   if (!sameScenario || !sameOpening || !verifyReplyMacs(claims, messages, body.replyMacs)) {
     return { error: NextResponse.json({ error: SESSION_INVALID }, { status: 400 }) };
   }
@@ -321,8 +325,8 @@ function counterpartOf(claims: SessionClaims): Counterpart | null {
   const mode = sessionMode(claims);
   if (claims.packId) {
     const pack = getServerPackById(claims.packId);
-    if (!pack) return null;
-    return { fragment: packPromptFragment(pack), label: pack.profile.label, description: pack.profile.summary, packId: pack.id };
+    if (!pack || packOpeningLine(pack, sessionOpeningIndex(claims)) === undefined) return null;
+    return { fragment: packPromptFragment(pack, sessionOpeningIndex(claims)), label: pack.profile.label, description: pack.profile.summary, packId: pack.id };
   }
   const strategy = getServerStrategyById(claims.strategyId);
   if (!strategy) return null;
@@ -423,10 +427,11 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * A client pack's opening: validate the pack, seal a new session (mode client, the pack, the
- * difficulty and, on Hard, the curveball) and return the pack's opening line as the client's
- * first message with its turn-0 MAC. Counts as a new session, as turn 1 does for every other
- * game; that session's turn 1 does not count again. No model call: the line is fixed per pack.
+ * A client pack's opening: validate the pack, seal a new session (mode client, the pack, which
+ * of its opening lines the client uses, the difficulty and, on Hard, the curveball) and return
+ * that line as the client's first message with its turn-0 MAC. Counts as a new session, as turn
+ * 1 does for every other game; that session's turn 1 does not count again. No model call: each
+ * pack has three fixed lines and the server picks one at random.
  */
 async function handleOpen(body: OpenRequest, ip: string) {
   const requestRateCheck = checkRequestRateLimit(ip);
@@ -447,7 +452,9 @@ async function handleOpen(body: OpenRequest, ip: string) {
   }
   const difficultyId = getServerDifficultyById(body.difficulty)?.id ?? "medium";
   const claims = newSessionClaims({ mode: "client", packId: pack.id }, difficultyId, "");
-  if (!claims) {
+  // The line was picked at random with the claims; its index is sealed in the token
+  const openingLine = claims ? packOpeningLine(pack, sessionOpeningIndex(claims)) : undefined;
+  if (!claims || openingLine === undefined) {
     return NextResponse.json({ error: "Invalid scenario" }, { status: 400 });
   }
   if (!sessionsAvailable()) return sessionsUnavailable();
@@ -458,9 +465,9 @@ async function handleOpen(body: OpenRequest, ip: string) {
     return NextResponse.json({ error: usage.reason }, { status: 429 });
   }
   const sessionToken = sealSession(claims);
-  const mac = openingMac(claims.sid, pack.openingLine);
+  const mac = openingMac(claims.sid, openingLine);
   if (!sessionToken || !mac) return sessionsUnavailable();
-  return NextResponse.json({ message: pack.openingLine, replyMac: mac, sessionToken });
+  return NextResponse.json({ message: openingLine, replyMac: mac, sessionToken });
 }
 
 async function handleTurn(body: TurnRequest, ip: string) {

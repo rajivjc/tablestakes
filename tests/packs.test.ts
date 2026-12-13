@@ -2,7 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLIENT_PACKS, getPackById, packBriefing, packCounterpartLabel } from "@/lib/packs";
-import { SERVER_PACKS, getServerPackById, packPromptFragment, packScenario } from "@/lib/server/packs";
+import {
+  OPENINGS_PER_PACK,
+  SERVER_PACKS,
+  getServerPackById,
+  isOpeningIndex,
+  packOpeningLine,
+  packPromptFragment,
+  packScenario,
+} from "@/lib/server/packs";
+import { validateInput } from "@/lib/security";
 
 const EXPECTED_IDS = [
   "renewal-price-rise",
@@ -58,11 +67,11 @@ describe("client packs (visible half)", () => {
 });
 
 describe("client packs (server half)", () => {
-  it("every visible pack has a hidden brief, an opening line and a profile", () => {
+  it("every visible pack has a hidden brief, opening lines and a profile", () => {
     expect(SERVER_PACKS.map((p) => p.id)).toEqual(EXPECTED_IDS);
     for (const p of SERVER_PACKS) {
       const b = p.brief;
-      for (const v of [b.realConcern, b.constraints, b.room, b.whatMovesThem, b.walkAway, p.openingLine, p.profile.label, p.profile.summary]) {
+      for (const v of [b.realConcern, b.constraints, b.room, b.whatMovesThem, b.walkAway, ...p.openingLines, p.profile.label, p.profile.summary]) {
         expect(v.trim().length).toBeGreaterThan(0);
       }
       expect(b.objections.length).toBeGreaterThanOrEqual(2);
@@ -81,11 +90,11 @@ describe("client packs (server half)", () => {
   it("resolves by id and builds the prompt fragment from the brief", () => {
     const p = getServerPackById("renewal-price-rise")!;
     expect(getServerPackById("nope")).toBeUndefined();
-    const f = packPromptFragment(p);
+    const f = packPromptFragment(p, 0);
     expect(f).toContain(p.clientName);
     expect(f).toContain(p.brief.realConcern);
     expect(f).toContain(p.brief.walkAway);
-    expect(f).toContain(p.openingLine);
+    expect(f).toContain(p.openingLines[0]);
     for (const o of p.brief.objections) expect(f).toContain(o.line);
     expect(f).toMatch(/Do not volunteer your limits/);
     expect(packScenario(p)).toBe(packBriefing(p));
@@ -128,9 +137,66 @@ describe("client packs (server half)", () => {
     expect(renewal.profile.summary).toContain("4%");
   });
 
+  it("every pack has three opening lines: non-empty, distinct, short, and each passes message validation", () => {
+    expect(OPENINGS_PER_PACK).toBe(3);
+    const all: string[] = [];
+    for (const p of SERVER_PACKS) {
+      expect(p.openingLines, p.id).toHaveLength(OPENINGS_PER_PACK);
+      expect(new Set(p.openingLines).size, p.id).toBe(OPENINGS_PER_PACK);
+      for (const line of p.openingLines) {
+        expect(line.trim(), p.id).toBe(line);
+        expect(line.length, p.id).toBeGreaterThan(20);
+        // A client's first line, not a speech: the same short register as the original line
+        expect(line.split(/\s+/).length, `${p.id}: ${line}`).toBeLessThanOrEqual(25);
+        // Every later request sends it back, so it must pass the same checks as any message
+        expect(validateInput(line), `${p.id}: ${line}`).toEqual({ valid: true });
+        // Plain ASCII, like the first line: no curly quotes or dashes to fold
+        expect(line, `${p.id}: ${line}`).toMatch(/^[\x20-\x7e]+$/);
+        all.push(line);
+      }
+    }
+    // No two packs share a line
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("an opening line names only figures the user's own briefing already states (nothing hidden leaks)", () => {
+    for (const p of SERVER_PACKS) {
+      const visible = new Set(figures([p.situation, p.stake, p.goal].join(" ")));
+      for (const line of p.openingLines) {
+        for (const f of figures(line)) expect(visible.has(f), `${p.id}: ${f} in "${line}"`).toBe(true);
+        for (const hidden of [p.brief.realConcern, p.brief.constraints, p.brief.room, p.brief.limit, p.brief.walkAway]) {
+          expect(hidden.includes(line), p.id).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("the prompt tells the client the exact line it opened with, and no other", () => {
+    for (const p of SERVER_PACKS) {
+      for (let i = 0; i < OPENINGS_PER_PACK; i++) {
+        const f = packPromptFragment(p, i);
+        expect(f, `${p.id} ${i}`).toContain(`You opened this conversation with: "${p.openingLines[i]}" Do not repeat it.`);
+        for (let j = 0; j < OPENINGS_PER_PACK; j++) if (j !== i) expect(f, `${p.id} ${i}`).not.toContain(p.openingLines[j]);
+        expect(packOpeningLine(p, i)).toBe(p.openingLines[i]);
+      }
+    }
+  });
+
+  it("an index outside the pack's lines names no opening", () => {
+    const p = SERVER_PACKS[0];
+    for (const bad of [-1, OPENINGS_PER_PACK, 1.5, Number.NaN, "0", null, undefined]) {
+      expect(isOpeningIndex(bad), String(bad)).toBe(false);
+      if (typeof bad === "number") {
+        expect(packOpeningLine(p, bad)).toBeUndefined();
+        expect(() => packPromptFragment(p, bad)).toThrow();
+      }
+    }
+    expect([0, 1, 2].every(isOpeningIndex)).toBe(true);
+  });
+
   it("the client prompt restates the limit and the levers as rules", () => {
     for (const p of SERVER_PACKS) {
-      const fragment = packPromptFragment(p);
+      const fragment = packPromptFragment(p, 0);
       expect(fragment, p.id).toContain("Your limits. These are rules for this whole conversation, not starting points:");
       expect(fragment, p.id).toContain(`- ${p.brief.limit}`);
       expect(fragment, p.id).toContain(`the only things that let you move past that line: ${p.brief.levers.join("; ")}.`);
@@ -144,7 +210,7 @@ describe("client packs (server half)", () => {
     for (const p of SERVER_PACKS) {
       expect(visible).not.toContain(p.brief.realConcern);
       expect(visible).not.toContain(p.brief.walkAway);
-      expect(visible).not.toContain(p.openingLine);
+      for (const line of p.openingLines) expect(visible).not.toContain(line);
       expect(visible).not.toContain(p.profile.summary);
     }
     expect(visible).not.toMatch(/^import .*(server-only|lib\/server)/m);

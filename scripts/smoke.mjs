@@ -122,14 +122,23 @@ const PACK_PROFILES = { 'renewal-price-rise': { label: 'Budget-pressured', summa
   'fee-objection': { label: 'Risk-averse', summary: 'Seeded profile.' } };
 const CLIENT_LABELS = { hardball: 'Hard-line', collaborative: 'Problem-solver', evasive: 'Non-committal', emotional: 'Relationship-led' };
 const stanceReason = (n) => `Turn ${n}: heard the value, still worried about the budget.`;
-// A client pack's conversation is opened by the client: the real route returns the pack's fixed
-// opening line, MAC'd as turn 0, and seals the session. Later requests carry the opening first
+// A client pack's conversation is opened by the client: the real route returns one of the pack's
+// three fixed opening lines (this stub: always the first), MAC'd as turn 0, and seals the session. Later requests carry the opening first
 // (message and MAC). A pack's turn 1 without its opening is refused, as the real route does.
 const PACK_OPENINGS = {
   'renewal-price-rise': "I'll be straight with you: a 9% increase is going to be a hard sell internally this year.",
   'fee-objection': "I'll get to the point: your proposal is more than double the other quote we have.",
 };
 const openingLineOf = (packId) => PACK_OPENINGS[packId] ?? `Opening line for ${packId}.`;
+// The real route picks one of the pack's three opening lines per session and seals its index;
+// the stub above always plays the first. These are the real lines, for the real-route check (F8c).
+const REAL_PACK_OPENINGS = {
+  'renewal-price-rise': [
+    PACK_OPENINGS['renewal-price-rise'],
+    'I wanted to talk about the renewal before it lands on my desk. Nine percent is a lot to explain this year.',
+    "Thanks for making time. I've seen the renewal quote, and I have to say the 9% caught us off guard.",
+  ],
+};
 let openStatuses = [], openDelay = 0;
 // PR10: the next turns answer as the real route does for a session past its 24 hours
 let expireTurns = false;
@@ -2035,7 +2044,7 @@ async function realResume(REAL, packId) {
       const resp = await route.fetch({ headers });
       const json = await resp.json();
       const claims = sidOf(process.env.SMOKE_SIGNING_KEY, json.sessionToken);
-      realOpen = { status: resp.status(), message: json.message, claims: { mode: claims.mode, packId: claims.packId, opened: claims.opened } };
+      realOpen = { status: resp.status(), message: json.message, claims: { mode: claims.mode, packId: claims.packId, opened: claims.opened, openingIndex: claims.openingIndex } };
       minted = { token: json.sessionToken, mac: macFor(process.env.SMOKE_SIGNING_KEY, claims.sid) };
       return route.fulfill({ response: resp, body: JSON.stringify(json) });
     }
@@ -2067,8 +2076,9 @@ async function realResume(REAL, packId) {
   // A pack's conversation starts with the real route's opening: one more message and one more MAC
   const lead = packId ? 1 : 0;
   if (packId) {
-    assert(realOpen && realOpen.status === 200 && realOpen.claims.mode === 'client' && realOpen.claims.packId === packId && realOpen.claims.opened === true && PACK_OPENINGS[packId] === realOpen.message,
-      `${tag}e. the real route opens the pack: its opening line, a sealed opened session ${JSON.stringify(realOpen)}`);
+    assert(realOpen && realOpen.status === 200 && realOpen.claims.mode === 'client' && realOpen.claims.packId === packId && realOpen.claims.opened === true
+      && [0, 1, 2].includes(realOpen.claims.openingIndex) && REAL_PACK_OPENINGS[packId][realOpen.claims.openingIndex] === realOpen.message,
+      `${tag}e. the real route opens the pack: one of its three opening lines, the one at the index sealed in an opened session ${JSON.stringify(realOpen)}`);
   }
   assert(realResult && realResult.turn === 4 && realResult.history === 7 + lead && realResult.macs === 3 + lead && realResult.packId === (packId ?? null) && realResult.status === 500 && !/Invalid|verified|expired/i.test(realResult.body),
     `${tag}. resumed turn 4 passes real validation and session verification (auth 500, not 400) ${JSON.stringify(realResult)}`);
@@ -2089,6 +2099,19 @@ async function realResume(REAL, packId) {
       const r3 = await fetch(REAL + '/api/negotiate', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://' + new URL(REAL).host }, body: JSON.stringify(editedOpening) });
       const body3 = await r3.text();
       assert(r3.status === 400 && body3.includes(SESSION_INVALID), `${tag}f. the real route refuses an edited opening with 400 (${r3.status} ${body3})`);
+      // A pack token from before several openings (no index) opens with the first line: turn 1
+      // passes verification (reaching the model: the auth 500), and with the second line it is a 400
+      const legacy = mintSession(process.env.SMOKE_SIGNING_KEY, null, null, packId);
+      const legacyTurn = async (line) => {
+        const body = { type: 'turn', packId, turnNumber: 1, messages: [{ role: 'assistant', content: line }, { role: 'user', content: 'Move 1: what would make this renewal work for you?' }],
+          sessionToken: legacy.token, replyMacs: [legacy.mac(0, '', line)] };
+        const r = await fetch(REAL + '/api/negotiate', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://' + new URL(REAL).host }, body: JSON.stringify(body) });
+        return { status: r.status, body: await r.text() };
+      };
+      const first = await legacyTurn(REAL_PACK_OPENINGS[packId][0]);
+      const second = await legacyTurn(REAL_PACK_OPENINGS[packId][1]);
+      assert(first.status === 500 && !/Invalid|verified|expired/i.test(first.body) && second.status === 400 && second.body.includes(SESSION_INVALID),
+        `${tag}g. an older pack token (no opening index) verifies with the first line only ${JSON.stringify({ first, second })}`);
     }
   }
   assert(realErrors.length === 0, `${tag}. no other console errors on the real server ${JSON.stringify(realErrors)}`);

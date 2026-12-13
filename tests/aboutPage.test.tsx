@@ -20,10 +20,14 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/A Random game's strategy guess is scored once per session: the first review of the session uses it/);
     expect(text).toMatch(/still names the strategy but scores no guess/);
     expect(text).toMatch(/one-way hash of the session id for at most 2 days, and if it cannot record it, the guess is not scored/);
-    expect(text).toMatch(/invented or edited reply, or a changed opening, is refused before it is scored/);
+    expect(text).toMatch(/invented or edited reply, or a changed or swapped opening, is refused before it is scored/);
     // A client pack's opening line is signed too, and the open request is listed
     expect(text).toMatch(/signs every reply, including a client pack's opening line/);
     expect(text).toMatch(/four handlers picked by a type field: open, turn, debrief and drill/);
+    // Each pack has three opening lines; the server picks one and seals which
+    expect(text).toMatch(/with one of three fixed first lines written for that client, picked at random by the server, and makes no model call/);
+    expect(text).toMatch(/the server picks one of the pack's three and seals which/);
+    expect(text).not.toMatch(/the client's fixed first line/);
   });
 
   it("makes no claim the product cannot back", () => {

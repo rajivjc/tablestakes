@@ -7,8 +7,9 @@
  * with AES-256-GCM, so the browser can neither read the hidden strategy or curveball nor
  * change them (any edit fails the GCM tag). Every opponent reply is returned with a reply
  * MAC, an HMAC over the session id, the turn number, that turn's user message and the reply.
- * A pack session is opened by the client: its fixed opening line is MAC'd as turn 0 (with an
- * empty user message), and the token records that the session was opened. Every later request
+ * A pack session is opened by the client: the server picks one of the pack's fixed opening
+ * lines, seals its index in the token, and MACs the line as turn 0 (with an empty user message);
+ * the token records that the session was opened. Every later request
  * sends the token and one MAC per completed turn (and the opening); a forged, swapped or
  * edited turn, a MAC from another session, a changed scenario or a token older than 24 hours
  * is rejected before any model call.
@@ -35,6 +36,7 @@ import { CURVEBALLS } from "@/lib/curveballs";
 import { TOTAL_TURNS } from "@/lib/config";
 import { isMode, type Mode } from "@/lib/modes";
 import { getPackById } from "@/lib/packs";
+import { OPENINGS_PER_PACK, isOpeningIndex } from "@/lib/server/packs";
 
 /** Label for the key derived from SUPABASE_SECRET_KEY; also the token's associated data. */
 export const SESSION_KEY_LABEL = "tablestakes-session-v1";
@@ -79,6 +81,12 @@ export interface SessionClaims {
    * no longer opens.
    */
   opened?: true;
+  /**
+   * Pack sessions: which of the pack's opening lines the client opened with (0 to
+   * OPENINGS_PER_PACK - 1), picked by the server. Absent on every other session, and on pack
+   * tokens issued before packs had several openings, which read as 0 (`sessionOpeningIndex`).
+   */
+  openingIndex?: number;
   /**
    * True when the server picked who the other side is (Random strategy, a custom client
    * scenario, or a pack's hidden profile): it is revealed only in the debrief.
@@ -162,7 +170,8 @@ export function packScenarioRef(packId: string): string {
  *
  * - Personal: `strategyChoice` is "random" (the server picks, hidden) or a strategy id (visible).
  * - Client, with a pack: the pack's hidden client plays the other side (revealed in the debrief),
- *   and the session is opened (the client's opening line is turn 0).
+ *   and the session is opened with one of the pack's opening lines, picked here at random (the
+ *   line is turn 0; its index is sealed).
  * - Client, custom scenario: the server picks a strategy, hidden, revealed as a client profile.
  *
  * Hard picks a curveball and its turn here, in every mode. `scenario` is the scenario text for
@@ -206,7 +215,7 @@ export function newSessionClaims(
     sid: randomBytes(16).toString("base64url"),
     mode: start.mode,
     ...(strategyId ? { strategyId } : {}),
-    ...(packId ? { packId, opened: true as const } : {}),
+    ...(packId ? { packId, opened: true as const, openingIndex: randomInt(OPENINGS_PER_PACK) } : {}),
     hidden,
     difficulty,
     scenarioRef: packId ? packScenarioRef(packId) : scenarioRef(scenario),
@@ -222,6 +231,11 @@ export function newSessionClaims(
 /** The session's mode: tokens from before modes read as personal. */
 export function sessionMode(claims: SessionClaims): Mode {
   return claims.mode ?? "personal";
+}
+
+/** A pack session's opening line index: tokens from before several openings read as 0. */
+export function sessionOpeningIndex(claims: SessionClaims): number {
+  return claims.openingIndex ?? 0;
 }
 
 /** Encrypt the claims into an opaque token. Null when no key is configured. */
@@ -246,6 +260,10 @@ function isClaims(v: unknown): v is SessionClaims {
     // A pack session: client mode, the pack's client, no strategy
     if (v.mode !== "client" || typeof v.packId !== "string" || !getPackById(v.packId)) return false;
     if (v.strategyId !== undefined || v.hidden !== true || v.opened !== true) return false;
+    if (v.openingIndex !== undefined && !isOpeningIndex(v.openingIndex)) return false;
+  } else if (v.openingIndex !== undefined) {
+    // Only a pack session has an opening line
+    return false;
   } else if (typeof v.strategyId !== "string" || !STRATEGIES.some((s) => s.id === v.strategyId)) {
     return false;
   } else if (v.opened !== undefined) {

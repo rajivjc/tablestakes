@@ -168,7 +168,7 @@ describe("eval harness, client packs set (mock)", () => {
     expect(unknown.stderr).toContain('EVAL_SET must be presets or packs (got "teams")');
   });
 
-  it("refuses a fixture whose opening is not its pack's opening line", () => {
+  it("refuses a fixture whose opening is not one of its pack's opening lines", () => {
     const file = readdirSync(PACK_DIR).find((f) => f.endsWith(".json"))!;
     const edited = editedCopy(PACK_DIR, file, (json) => {
       const messages = json.messages as { role: string; content: string }[];
@@ -176,8 +176,15 @@ describe("eval harness, client packs set (mock)", () => {
     });
     const r = runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: edited });
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/the first message must be pack [a-z-]+'s opening line, exactly as lib\/server\/packs\.ts has it/);
+    expect(r.stderr).toMatch(/the first message must be one of pack [a-z-]+'s opening lines, exactly as lib\/server\/packs\.ts has it/);
     expect(r.files).toEqual([]);
+    // Another pack's opening line is refused too
+    const other = editedCopy(PACK_DIR, file, (json) => {
+      const pack = getServerPackById(json.packId)!;
+      const elsewhere = CLIENT_PACKS.find((p) => p.id !== pack.id)!;
+      (json.messages as { role: string; content: string }[])[0] = { role: "assistant", content: getServerPackById(elsewhere.id)!.openingLines[0] };
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: other }).stderr).toMatch(/must be one of pack [a-z-]+'s opening lines/);
     // A pack transcript with no opening at all is refused too (wrong length)
     const missing = editedCopy(PACK_DIR, file, (json) => {
       json.messages = (json.messages as unknown[]).slice(1);
@@ -185,6 +192,19 @@ describe("eval harness, client packs set (mock)", () => {
     expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: missing }).stderr).toContain("needs 13 messages");
   });
 
+
+  it("accepts a fixture that opens with any of its pack's opening lines (the fixtures use the first)", () => {
+    // A ranked fixture that no minimal pair is built on (a pair must match its base outside one turn)
+    const file = "03-renewal-weak.json";
+    const fixture = JSON.parse(readFileSync(join(PACK_DIR, file), "utf8")) as { packId: string; messages: { content: string }[] };
+    const pack = getServerPackById(fixture.packId)!;
+    expect(fixture.messages[0].content).toBe(pack.openingLines[0]);
+    const edited = editedCopy(PACK_DIR, file, (json) => {
+      (json.messages as { role: string; content: string }[])[0] = { role: "assistant", content: pack.openingLines[2] };
+    });
+    const r = runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: edited });
+    expect(r.status, r.stderr).toBe(0);
+  });
   it("refuses a Hard pack fixture (a Hard game always has a curveball, which the set does not grade)", () => {
     const file = readdirSync(PACK_DIR).find((f) => f.endsWith(".json"))!;
     const edited = editedCopy(PACK_DIR, file, (json) => {

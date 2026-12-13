@@ -84,12 +84,14 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/A replay is practice: it is saved under the original and does not count toward your averages, trend or patterns\./);
   });
 
-  it("says Client games can end from turn 4 and what that does to the evidence, with the wrapped-up eval still pending", () => {
+  it("says Client games can end from turn 4 and what that does to the evidence, and the wrapped-up games' live run", () => {
     expect(text).toMatch(/In Client conversations you can end the game from turn 4: your message on that turn is your last, the client answers once, and the review follows\./);
     expect(text).toMatch(/fewer skills are likely to be observed, and with fewer than 2 there is no overall score/);
     expect(text).toContain("Personal games always run six turns.");
     expect(text).toMatch(/When you wrapped up, the judge is told you chose to end the conversation there\./);
-    expect(text).toMatch(/The live run on them is pending, so there are no figures for them yet\./);
+    expect(text).not.toMatch(/pending/);
+    expect(text).toMatch(/All four landed on the right side of their pack's mediocre conversation/);
+    expect(text).toMatch(/scored above it \(89 against 83\)/);
   });
 
   it("says what the score is not", () => {
@@ -104,8 +106,15 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/Client wording/);
     expect(text).toContain("1,450 / 1,450");
     // The client packs run, with what it found
-    expect(text).toContain("Client packs · live run, 13 December 2026 · n = 240 judge calls (24 conversations × 10 runs) · client wording · temperature 0");
-    expect(text).toContain("1,730 / 1,730");
+    expect(text).toContain("Client packs · live run, 13 December 2026 · n = 280 judge calls (28 conversations × 10 runs) · client wording · temperature 0");
+    expect(text).toContain("1,990 / 2,010");
+    expect(text).toMatch(/Twenty quotes failed the word check/);
+    expect(text).toMatch(/In the third run, with the same prompt and the same conversation, it scored 83 on every run/);
+    // The packs-context run: curveballs and plans, with its caveat
+    expect(text).toMatch(/n = 60 judge calls, 6 conversations × 10 runs, 13 December 2026/);
+    expect(text).toMatch(/strong 94, mediocre 47, weak 33/);
+    expect(text).toMatch(/95, the mixed one 72 and the one that drifts 15/);
+    expect(text).toMatch(/does not yet show that the plan score measures the plan rather than the play/);
     expect(text).toMatch(/In the first run, on the strong scope-creep conversation only closing came through/);
     expect(text).toMatch(/in the second run that conversation scored 89 on every run/);
     expect(text).toMatch(/The fault was in the app, not the judge/);

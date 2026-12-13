@@ -41,9 +41,9 @@ One item per PR, in this order. None adds model calls per game.
 |---|---|---|
 | B1 | Custom domain | On hold |
 | B2 | Voice input | Built (session log row 74); needs a real iPhone test |
-| B3 | Wrap up from turn 4 | Built (session log row 75); the live packs eval run is pending |
+| B3 | Wrap up from turn 4 | Built (session log row 75); live packs eval run published (row 78) |
 | B4 | Review: headline first | Built (session log row 77) |
-| B5 | Setup: positioning line and desktop spacing | Built (session log row 78); the Personal part is on hold (Personal is unchanged) |
+| B5 | Setup: positioning line and desktop spacing | Built (session log row 79); the Personal part is on hold (Personal's wording and features unchanged; its setup layout follows the new grid) |
 | B6 | Feedback link, fairness question, who made this | Decided: email + fairness question |
 | B7 | Returning-user signal | Approved |
 

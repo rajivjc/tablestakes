@@ -351,7 +351,7 @@ async function setupOverlaps(p) {
 // draws that bar where it sat in the first viewport and leaves its slot blank, which is not a
 // gap in the page). Returns the footer's distance to the nearest block above it, the largest
 // vertical gap between consecutive blocks (the page's top-level blocks and each column's
-// items), and the space under the footer.
+// items), the space under the footer and, from lg, the left column's blank tail (logged only).
 async function setupGaps(p) {
   return p.evaluate(() => {
     window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
@@ -373,8 +373,12 @@ async function setupGaps(p) {
         if (gap > maxGap) { maxGap = Math.round(gap); where = (bs[i].el.dataset.testid || bs[i].el.tagName) + ':' + bs[i].el.textContent.trim().slice(0, 20); }
       }
     }
+    // The left column's tail from lg: the blank between How this works and the footer while the
+    // form runs on beside it (not a gap between blocks, so maxGap cannot see it; tracked, §5 #108)
+    const more = box(byId('setup-more')), form = box(byId('setup-form'));
+    const leftTail = more.right <= form.left + 1 ? Math.round(footer.top - more.bottom) : null;
     window.scrollTo({ top: 0, behavior: 'instant' });
-    return { aboveFooter, belowFooter, maxGap, where, footerH: Math.round(footer.h) };
+    return { aboveFooter, belowFooter, maxGap, where, footerH: Math.round(footer.h), leftTail };
   });
 }
 const gapsOk = (g) => g.aboveFooter >= 0 && g.aboveFooter <= 40 && g.belowFooter <= 48 && g.maxGap <= 48;
@@ -753,7 +757,7 @@ await check('first run setup'); await shot('00-first-run');
     assert(pos.found && pos.text === POSITIONING_LINE && pos.lines === 1 && pos.bottom <= pos.heroTop && pos.inColumn && pos.inView,
       `POS-1c. 1280px: the positioning line on one line above the hero, in the left column ${JSON.stringify(pos)}`);
     const gaps = await setupGaps(p2);
-    assert(gapsOk(gaps), `GAP-1c. 1280px client setup: footer ${gaps.aboveFooter}px under the taller column (<= 40), largest gap between blocks ${gaps.maxGap}px (<= 48) ${JSON.stringify(gaps)}`);
+    assert(gapsOk(gaps), `GAP-1c. 1280px client setup: footer ${gaps.aboveFooter}px under the taller column (<= 40), largest gap between blocks ${gaps.maxGap}px (<= 48); left column blank below How this works ${gaps.leftTail}px (logged, §5 #108) ${JSON.stringify(gaps)}`);
   }
   await p2.screenshot({ path: `${OUT}/00e-setup-1280.png`, fullPage: true });
   await settledShot(p2, '00h3-setup-settled-1280');
@@ -766,7 +770,7 @@ await check('first run setup'); await shot('00-first-run');
     assert(ovP.length === 0 && strat && form && strat.x >= form.x - 1, `L1c. 1280px Personal setup: nothing overlaps, the strategy picker is in the form column ${JSON.stringify({ ovP, strat: strat && Math.round(strat.x), form })}`);
     const gapsP = await setupGaps(p2);
     const posP = await positioningLine(p2);
-    assert(gapsOk(gapsP) && !posP.found, `GAP-1d. 1280px Personal setup: no positioning line; footer ${gapsP.aboveFooter}px under the taller column, largest gap ${gapsP.maxGap}px ${JSON.stringify({ gapsP, posP })}`);
+    assert(gapsOk(gapsP) && !posP.found, `GAP-1d. 1280px Personal setup: no positioning line; footer ${gapsP.aboveFooter}px under the taller column, largest gap ${gapsP.maxGap}px; left column blank below How this works ${gapsP.leftTail}px (logged, §5 #108) ${JSON.stringify({ gapsP, posP })}`);
     await p2.screenshot({ path: `${OUT}/00e2-setup-personal-1280.png`, fullPage: true });
     await settledShot(p2, '00h4-setup-personal-settled-1280');
   }
@@ -2722,7 +2726,7 @@ for (const width of [375, 1280]) {
   });
   const ok = a.assess && a.judge && /The stance observer/.test(a.assess.text) && /What the score is not/.test(a.assess.text) &&
     /Rubric v2 · live run, 12 December 2026 · n = 400 judge calls/.test(a.judge.text) && /Personal wording/.test(a.judge.text) && /Client wording/.test(a.judge.text) &&
-    /Known weaknesses of v2\./.test(a.judge.text) && /Client packs · live run, 13 December 2026 · n = 240 judge calls/.test(a.judge.text) && /What it found\./.test(a.judge.text) && /Client drills · live run, 13 December 2026 · n = 315 grader calls/.test(a.judge.text) && /Rubric v1, as history\..*280 calls/.test(a.judge.text) && /This is rubric v2/.test(a.assess.text) && a.judge.top >= 0 && a.judge.top < 200 && a.sw <= a.vw &&
+    /Known weaknesses of v2\./.test(a.judge.text) && /Client packs · live run, 13 December 2026 · n = 280 judge calls/.test(a.judge.text) && /What it found\./.test(a.judge.text) && /Client drills · live run, 13 December 2026 · n = 315 grader calls/.test(a.judge.text) && /Rubric v1, as history\..*280 calls/.test(a.judge.text) && /This is rubric v2/.test(a.assess.text) && a.judge.top >= 0 && a.judge.top < 200 && a.sw <= a.vw &&
     !/\b(accurate|validated|certified|readiness|compliance review)\b/i.test(a.assess.text + a.judge.text);
   assert(ok, `AB1. /about at ${width}px: assessment (rubric v2) and judge sections present, the v2 run per wording with its weaknesses, the client packs and client drills runs with what they found, and the v1 run as history, #judge-testing lands under the header, no overflow, no over-claim ${JSON.stringify({ judgeTop: a.judge && a.judge.top, sw: a.sw })}`);
   await pa.screenshot({ path: `${OUT}/14-about-${width}.png`, fullPage: true });

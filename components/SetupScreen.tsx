@@ -19,9 +19,10 @@ export const POSITIONING_LINE = "Practice the conversation. Get feedback you can
  * return strip, example); the form (the scenario or client pack, the opponent in Personal,
  * difficulty, then Plan first and Start in the sticky bar); "How this works" and the drills
  * link; the legal links. From lg the intro and the "How this works" block share the left
- * column, the form takes the right, and the legal links run under both, so neither column
- * ends in a blank stretch above the footer. Placement only: the DOM keeps the phone order, so
- * the tab order stays the reading order.
+ * column, the form takes the right, and the legal links run under both, so the left column
+ * fills the first viewport (beside a long form, it is still blank below the drills link at the
+ * end of the scroll). Placement only: the DOM keeps the phone order, so the tab order follows
+ * the phone reading order (from lg: intro, the form, then How this works on the left).
  */
 export default function SetupScreen({ game }: { game: GameController }) {
   const {

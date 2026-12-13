@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { buildDebriefPrompt } from "@/lib/prompts";
 import { RUBRIC_VERSION } from "@/lib/rubric";
 import { CLIENT_PACKS } from "@/lib/packs";
@@ -17,6 +17,11 @@ import { drillRequestBody } from "@/lib/server/drillRequest";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
 import { getServerPackById } from "@/lib/server/packs";
 import { getServerCurveballById } from "@/lib/server/curveballs";
+
+// Each test spawns the harness as a child process, some up to seven times (the loader refusals),
+// so the default 5 s per test is too tight on a busy CI runner (one timed out at 5,031 ms on
+// main). Every spawn has its own 60 s limit; the test gets room for several.
+vi.setConfig({ testTimeout: 120_000 });
 
 const ROOT = join(__dirname, "..");
 const outDirs: string[] = [];

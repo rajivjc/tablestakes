@@ -18,14 +18,16 @@ import TurnTimeline, { turnRowId } from "@/components/TurnTimeline";
 import PassOffer from "@/components/PassOffer";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import GuessResultLine from "@/components/GuessResultLine";
+import ReviewFeedback from "@/components/ReviewFeedback";
 
 /**
  * The review, headline first: the overall, what to change next time, one rewrite and the
  * suggested replay, then the competency strip, the other rewrites and the flags, in the left
- * column (from lg), with share and actions under it; who they were, turn by turn, delivery and
- * the plan on the right; the AI line and "Practice feedback, not a performance rating." at the
- * bottom. A replay's review opens with its comparison (and suggests no replay). Mounted fresh
- * for each review, so the expanded turn rows and the share state start empty every time.
+ * column (from lg), with share, actions, the fairness question and the feedback link under it;
+ * who they were, turn by turn, delivery and the plan on the right; the AI line and "Practice
+ * feedback, not a performance rating." at the bottom. A replay's review opens with its
+ * comparison (and suggests no replay). Mounted fresh for each review, so the expanded turn rows
+ * and the share state start empty every time.
  */
 export default function DebriefScreen({ game }: { game: GameController }) {
   const {
@@ -421,6 +423,9 @@ export default function DebriefScreen({ game }: { game: GameController }) {
               </button>
             )}
           </div>
+
+          {/* Was this feedback fair? (optional, one enum-only event) and the feedback mail link */}
+          <ReviewFeedback mode={mode} gameKey={sessionToken} isReplay={!!replayOrigin} />
 
           {/* Week Pass interest test (Personal only): nothing is sold; see components/PassOffer.tsx */}
           {!isClient && <PassOffer />}

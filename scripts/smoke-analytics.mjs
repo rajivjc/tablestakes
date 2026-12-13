@@ -34,7 +34,8 @@ const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specif
 
 /** Run the main flow; returns analytics logs, all requests, console errors. */
 // client: play a Client conversations pack; otherwise Personal mode (set in tablestakes-prefs before load).
-async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false, openFail = false } = {}) {
+// fairAnswer: press that answer ("Yes" / "Partly" / "No") on the review's fairness question, then try another.
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false, openFail = false, fairAnswer = null } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   await ctx.addInitScript((mode) => {
@@ -44,6 +45,7 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
   const page = await ctx.newPage();
   const analytics = [], requests = [], errors = [], events = [];
   let debriefErrorVisible = false, limitCardVisible = false, offerNoteVisible = false, openErrorVisible = false;
+  let fair = null;
   // /api/events is answered here, so the check never writes to a real store; bodies are kept.
   await page.route('**/api/events', (route) => {
     events.push(route.request().postData() || '');
@@ -135,6 +137,30 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
       await page.waitForTimeout(2500);
       debriefErrorVisible = await page.getByTestId('debrief-failure').isVisible().catch(() => false);
     }
+    // FAIR-1: one answer per review, then "Thanks." and every button aria-disabled (the pressed one
+    // keeps keyboard focus); the feedback link is a mailto with the subject only
+    if (fairAnswer && !debriefFail && !limitCardVisible) {
+      const q = page.getByTestId('fairness-question');
+      await q.scrollIntoViewIfNeeded();
+      // Answer from the keyboard, as a keyboard or switch user would
+      const chosen = q.getByRole('button', { name: fairAnswer, exact: true });
+      await chosen.focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+      const focusAfter = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName);
+      const other = q.getByRole('button', { name: fairAnswer === 'Yes' ? 'No' : 'Yes', exact: true });
+      // A second press is refused: the buttons are aria-disabled, so a forced click does nothing
+      await other.click({ force: true, timeout: 1000 }).catch(() => {}); await page.waitForTimeout(300);
+      fair = {
+        status: (await page.getByTestId('fairness-status').textContent())?.trim(),
+        focusAfter,
+        chosenId: `fairness-${fairAnswer.toLowerCase()}`,
+        ariaDisabled: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-disabled'))),
+        disabled: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => b.disabled)),
+        pressed: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-pressed'))),
+        heights: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().height))),
+        href: await page.getByTestId('review-feedback-link').getAttribute('href'),
+      };
+      await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(200);
+    }
     // PASS-1: the Week Pass card logs a view when scrolled into sight, and a click explains itself
     const offer = page.getByTestId('pass-offer');
     if (!debriefFail && !limitCardVisible && await offer.isVisible().catch(() => false)) {
@@ -147,7 +173,7 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
     await page.waitForTimeout(500);
   }
   await browser.close();
-  return { analytics, requests, errors, events, debriefErrorVisible, limitCardVisible, offerNoteVisible, openErrorVisible };
+  return { analytics, requests, errors, events, debriefErrorVisible, limitCardVisible, offerNoteVisible, openErrorVisible, fair };
 }
 
 const names = (logs) => logs.map((l) => l.split(' ')[1]);
@@ -246,6 +272,41 @@ expectTrue('failed opening: api_error {"kind":"open"} once, before the first tur
   !of.analytics.includes('[analytics] api_error {"kind":"turn"}'), of.analytics.filter((l) => l.includes('api_error')).join(' | '));
 expectTrue('failed opening: the event is sent as {"e":"api_error","p":{"kind":"open"}}', of.events.includes('{"e":"api_error","p":{"kind":"open"}}'), of.events.filter((b) => b.includes('api_error')).join(' | '));
 expectTrue('failed opening: after Retry the game plays to its review', of.analytics.some((l) => l.includes('debrief_viewed')));
+
+// ── FAIR-1: "Was this feedback fair?" on the review, both modes ──
+console.log('── Fairness question: one answer per review, one enum-only event ──');
+const MAILTO = 'mailto:hello@kitarun.com?subject=TableStakes%20feedback';
+for (const [label, opts, answer, mode] of [['personal', {}, 'Partly', 'personal'], ['client', { client: true }, 'No', 'client']]) {
+  const f = await runFlow('?debug_analytics=1', { ...opts, fairAnswer: answer });
+  const logs = f.analytics.filter((l) => l.startsWith('[analytics] feedback_fair'));
+  const want = `[analytics] feedback_fair {"answer":"${answer.toLowerCase()}","mode":"${mode}"}`;
+  expectTrue(`${label}: feedback_fair logged once with the answer and the mode, after debrief_viewed`,
+    logs.length === 1 && logs[0] === want &&
+    f.analytics.findIndex((l) => l.includes('debrief_viewed')) < f.analytics.indexOf(want), logs.join(' | '));
+  const bodies = f.events.filter((b) => b.includes('feedback_fair'));
+  expectTrue(`${label}: sent once as exactly {e, p} with the answer and the mode`,
+    bodies.length === 1 && bodies[0] === `{"e":"feedback_fair","p":{"answer":"${answer.toLowerCase()}","mode":"${mode}"}}`, bodies.join(' | '));
+  expectTrue(`${label}: then "Thanks.", the three buttons aria-disabled (not disabled), the chosen one pressed, 44px tall`,
+    f.fair && f.fair.status === 'Thanks.' && f.fair.ariaDisabled.length === 3 && f.fair.ariaDisabled.every((x) => x === 'true') &&
+    f.fair.disabled.every((x) => x === false) &&
+    f.fair.pressed.filter((x) => x === 'true').length === 1 && f.fair.heights.every((h) => h >= 44), JSON.stringify(f.fair));
+  expectTrue(`${label}: answered from the keyboard, focus stays on the chosen button`, f.fair && f.fair.focusAfter === f.fair.chosenId,
+    f.fair && `${f.fair.focusAfter} vs ${f.fair.chosenId}`);
+  expectTrue(`${label}: the review's Send feedback link is the mailto with the subject only`, f.fair && f.fair.href === MAILTO, f.fair && f.fair.href);
+  expectTrue(`${label}: no console errors`, f.errors.length === 0, f.errors.slice(0, 3).join(' | '));
+}
+expectTrue('no fairness answer, no feedback_fair event', ![a, c].some((run) => run.analytics.some((l) => l.includes('feedback_fair'))));
+{
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+  await page.route('**/api/events', (route) => route.fulfill({ status: 204, body: '' }));
+  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+  const link = page.getByTestId('footer-feedback-link');
+  const box = await link.boundingBox();
+  expectTrue('setup footer: Send feedback is the same mailto, 44px tall', (await link.getAttribute('href')) === MAILTO && !!box && box.height >= 44,
+    `${await link.getAttribute('href')} ${box && box.height}`);
+  await browser.close();
+}
 
 // ── 4 + 5: no debug ──
 console.log('── 4–5. Without debug_analytics ──');

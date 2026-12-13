@@ -10,6 +10,7 @@ import { track } from "@/lib/analytics";
 import { presetsFor } from "@/lib/game";
 import type { GameController } from "@/lib/useGame";
 import ScoreDial from "@/components/ScoreDial";
+import { FeedbackLink } from "@/components/ReviewFeedback";
 
 /** The positioning line at the top of the Client conversations hero. */
 export const POSITIONING_LINE = "Practice the conversation. Get feedback you can check.";
@@ -534,10 +535,10 @@ export default function SetupScreen({ game }: { game: GameController }) {
           <span className="text-muted" aria-hidden="true">&rarr;</span>
         </button>
 
-        {/* Legal footer: on phones 32px under the drills link, as before; from lg centred under both
-            columns. */}
+        {/* Legal footer and the feedback mail link: on phones 32px under the drills link, as
+            before; from lg centred under both columns. */}
         <nav
-          aria-label="Legal"
+          aria-label="Legal and feedback"
           data-testid="setup-footer"
           className="flex items-center justify-center gap-2 font-mono text-[11px] text-muted lg:col-span-2 lg:row-start-5"
         >
@@ -548,6 +549,11 @@ export default function SetupScreen({ game }: { game: GameController }) {
           <Link href="/terms" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
             Terms
           </Link>
+          <span aria-hidden="true">·</span>
+          <FeedbackLink
+            testId="footer-feedback-link"
+            className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors"
+          />
         </nav>
       </div>
     </div>

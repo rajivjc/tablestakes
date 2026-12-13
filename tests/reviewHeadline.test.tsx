@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReviewHeadline, { SuggestedReplay } from "@/components/ReviewHeadline";
 import DebriefScreen from "@/components/DebriefScreen";
@@ -10,6 +10,7 @@ import type { GameController } from "@/lib/useGame";
 import type { Scorecard } from "@/lib/scorecard";
 import type { Mode } from "@/lib/modes";
 import { CURVEBALLS } from "@/lib/curveballs";
+import { markFairnessAnswered, resetFairnessForTests } from "@/lib/feedback";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -160,6 +161,37 @@ function review({
   } as unknown as GameController;
   return renderToStaticMarkup(<DebriefScreen game={game} />);
 }
+
+describe("DebriefScreen: feedback", () => {
+  afterEach(() => resetFairnessForTests());
+
+  for (const mode of ["client", "personal"] as Mode[]) {
+    it(`${mode}: the fairness question and the feedback link sit under the actions, above the footnote`, () => {
+      const html = review({ mode });
+      expect(at(html, "review-feedback")).toBeGreaterThan(at(html, "debrief-actions-column"));
+      expect(at(html, "review-feedback")).toBeLessThan(at(html, "debrief-footnote"));
+      expect(at(html, "fairness-question")).toBeGreaterThan(-1);
+      expect(text(html)).toContain("Was this feedback fair?");
+      expect(html).toContain('href="mailto:hello@kitarun.com?subject=TableStakes%20feedback"');
+      expect(count(html, 'data-testid="review-feedback-link"')).toBe(1);
+    });
+  }
+
+  it("a replay's review leaves the question out once its game was answered, and keeps the link", () => {
+    const origin: ReplayOrigin = {
+      of: "g1",
+      fromTurn: 3,
+      beforeLine: USER[2],
+      beforeLevels: levelsOf(scorecard().competencies),
+      strategyId: "hardball",
+    };
+    expect(at(review({ replayOrigin: origin }), "fairness-question")).toBeGreaterThan(-1);
+    markFairnessAnswered("tok");
+    const html = review({ replayOrigin: origin });
+    expect(at(html, "fairness-question")).toBe(-1);
+    expect(at(html, "review-feedback-link")).toBeGreaterThan(-1);
+  });
+});
 
 describe("DebriefScreen: headline first", () => {
   it("reads headline, scorecard, more rewrites, flags, who they were, turn by turn, then the footnote", () => {

@@ -198,7 +198,10 @@ export default function PrivacyPage() {
               example the difficulty, the mode, or a score band like 60-79). The server adds one to that
               day&apos;s total in the Supabase database and stores nothing else: no IP address, no
               cookie or id, no time of day and nothing you typed, said or the AI wrote. Pressing the
-              mic counts as one event, with no labels at all. Totals are deleted after 13 months.
+              mic counts as one event, with no labels at all. Answering &quot;Was this feedback
+              fair?&quot; on a review counts as one event with your answer (yes, partly or no) and
+              the mode, added to that day&apos;s anonymous total like the rest. Totals are deleted
+              after 13 months.
             </p>
             <p className="text-sm text-gray-400 leading-relaxed">
               If your browser sends Global Privacy Control or Do Not Track, nothing is sent. No

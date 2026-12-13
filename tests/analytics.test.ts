@@ -15,6 +15,7 @@ import {
   type EventName,
   type EventProps,
 } from "@/lib/analytics";
+import { FAIR_ANSWERS } from "@/lib/feedback";
 
 const ROOT = join(__dirname, "..");
 
@@ -60,6 +61,7 @@ const VALID: { [E in EventName]: EventProps[E] } = {
   replay_completed: { mode: "client", from_turn: 1 },
   voice_used: {},
   wrapped_up: { n: 4 },
+  feedback_fair: { answer: "partly", mode: "client" },
 };
 
 describe("scoreBucket", () => {
@@ -126,6 +128,20 @@ describe("isValidEvent", () => {
         expect(isValidEvent("replay_completed", { mode, from_turn: t })).toBe(true);
       }
     }
+  });
+
+  it("accepts feedback_fair with one of the three answers and a mode, and nothing else", () => {
+    for (const answer of FAIR_ANSWERS.map((a) => a.id)) {
+      for (const mode of ["client", "personal"]) expect(isValidEvent("feedback_fair", { answer, mode })).toBe(true);
+    }
+    for (const answer of ["Yes", "maybe", "unfair", "", 1, true, null]) {
+      expect(isValidEvent("feedback_fair", { answer, mode: "client" })).toBe(false);
+    }
+    expect(isValidEvent("feedback_fair", { answer: "yes" })).toBe(false);
+    expect(isValidEvent("feedback_fair", { mode: "client" })).toBe(false);
+    expect(isValidEvent("feedback_fair", { answer: "yes", mode: "drill" })).toBe(false);
+    expect(isValidEvent("feedback_fair", { answer: "no", mode: "client", text: "The judge missed my question" })).toBe(false);
+    expect(isValidEvent("feedback_fair", { answer: "no", mode: "client", turn: 3 })).toBe(false);
   });
 
   it("accepts wrapped_up on turn 4 or 5 only, with nothing else", () => {

@@ -44,7 +44,7 @@ One item per PR, in this order. None adds model calls per game.
 | B3 | Wrap up from turn 4 | Built (session log row 75); live packs eval run published (row 78) |
 | B4 | Review: headline first | Built (session log row 77) |
 | B5 | Setup: positioning line and desktop spacing | Built (session log row 79); the Personal part is on hold (Personal unchanged: on phones setup reads exactly as before in both modes; from `lg` Personal shares the new desktop grid) |
-| B6 | Feedback link, fairness question, who made this | Decided: email + fairness question |
+| B6 | Feedback link, fairness question, who made this | Built (session log row 81) |
 | B7 | Returning-user signal | Approved |
 
 - **B1. Custom domain.** Move the address into one constant, keep the old address allowed during the move, redirect it. On hold: do not change the site address anywhere.

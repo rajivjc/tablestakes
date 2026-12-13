@@ -72,6 +72,14 @@ describe("POST /api/events", () => {
     });
   });
 
+  it("stores feedback_fair with its answer and mode only", async () => {
+    expect((await route.POST(req({ e: "feedback_fair", p: { mode: "personal", answer: "no" } }))).status).toBe(204);
+    expect(JSON.parse(String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
+      p_event: "feedback_fair",
+      p_props: '{"answer":"no","mode":"personal"}',
+    });
+  });
+
   it("stores wrapped_up with its turn only", async () => {
     expect((await route.POST(req({ e: "wrapped_up", p: { n: 5 } }))).status).toBe(204);
     expect(JSON.parse(String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
@@ -107,6 +115,9 @@ describe("POST /api/events", () => {
     ["a wrap-up on turn 3", { e: "wrapped_up", p: { n: 3 } }],
     ["a wrap-up carrying the mode", { e: "wrapped_up", p: { n: 4, mode: "client" } }],
     ["voice_used carrying what was said", { e: "voice_used", p: { text: "I need 170K" } }],
+    ["a fairness answer outside the three", { e: "feedback_fair", p: { answer: "unfair", mode: "client" } }],
+    ["a fairness answer without the mode", { e: "feedback_fair", p: { answer: "yes" } }],
+    ["a fairness answer carrying a comment", { e: "feedback_fair", p: { answer: "no", mode: "client", comment: "too harsh" } }],
     ["extra top-level key", { e: "history_opened", p: {}, id: "abc" }],
     ["missing props", { e: "history_opened" }],
     ["array body", [1, 2]],

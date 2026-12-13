@@ -10,7 +10,6 @@ import { STRATEGIES } from "@/lib/strategies";
 import { DIFFICULTIES, type Difficulty } from "@/lib/difficulty";
 import {
   saveSession,
-  type StrategyGuess,
   isStorageAvailable,
   getSessions,
   getDrillResults,
@@ -56,6 +55,8 @@ import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
 import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
 import { TOTAL_TURNS } from "@/lib/config";
 import { serviceUnavailableMessage } from "@/lib/serviceUnavailable";
+import { guessSessionFields, isUnscoredGuess, readGuessResult, type GuessResult } from "@/lib/guess";
+import GuessResultLine from "@/components/GuessResultLine";
 
 const ANALYZING_MIN_MS = 800;
 // The opponent's reply bubble appears no sooner than this after Send
@@ -218,8 +219,12 @@ interface DebriefData {
   planAdherence?: PlanAdherenceData;
   /** The sealed curveball, revealed with the debrief (Hard games). */
   curveball?: { id: string; turn: number };
-  /** Random games: the guess as the server scored it against the sealed strategy. */
-  guess?: StrategyGuess;
+  /**
+   * Random games: the guess as the server scored it against the sealed strategy, or unscored
+   * (`scored: false` and a reason) when the session's one scored guess was already used or could
+   * not be recorded. Read with readGuessResult.
+   */
+  guess?: unknown;
 }
 
 /**
@@ -360,7 +365,7 @@ export default function Home() {
   // guessed strategy id. The analysis waits for the answer (awaitingGuess holds the game).
   const guessRef = useRef<string | null | undefined>(undefined);
   const [guessAnswered, setGuessAnswered] = useState(false);
-  const [strategyGuess, setStrategyGuess] = useState<StrategyGuess | null>(null);
+  const [strategyGuess, setStrategyGuess] = useState<GuessResult | null>(null);
   const [awaitingGuess, setAwaitingGuess] = useState<{ finalMessages: Message[]; macs: string[] } | null>(null);
   const sessionSavedRef = useRef(false);
 
@@ -713,7 +718,8 @@ export default function Home() {
         ...(playedCurveball && debriefData.curveball
           ? { curveballLabel: playedCurveball.label, curveballTurn: debriefData.curveball.turn }
           : {}),
-        ...(mode === "personal" && debriefData.guess ? { strategyGuess: debriefData.guess } : {}),
+        // The guess as the server answered it: scored, or unscored (kept apart, never in accuracy)
+        ...(mode === "personal" ? guessSessionFields(readGuessResult(debriefData.guess)) : {}),
         // A replay names the turn it replays from and the original game (practice, not averaged)
         ...(replayOrigin
           ? { replayFromTurn: replayOrigin.fromTurn, ...(replayOrigin.of ? { replayOf: replayOrigin.of } : {}) }
@@ -928,9 +934,10 @@ export default function Home() {
 
   // Reveal the debrief and save the session (exactly once per game)
   const showDebrief = (data: DebriefData, finalMessages: Message[]) => {
-    const guess = data.guess && STRATEGIES.some((s) => s.id === data.guess?.guessedId) ? data.guess : null;
+    const guess = readGuessResult(data.guess);
     setStrategyGuess(guess);
-    if (guess) track("strategy_guessed", { correct: guess.correct });
+    // Only a scored guess is an outcome; an unscored one records nothing
+    if (guess && !isUnscoredGuess(guess)) track("strategy_guessed", { correct: guess.correct });
     const landed = data.curveball ? CURVEBALLS.find((c) => c.id === data.curveball?.id) : undefined;
     if (landed && data.curveball) {
       setCurveball(landed);
@@ -1221,7 +1228,8 @@ export default function Home() {
       scenario: { title: preset ? preset.label : "Custom Scenario", isCustom: isCustomScenario || !preset },
       momentum: momentumHistory.slice(1),
       curveballLabel: curveball?.label,
-      strategyGuess,
+      // Only a scored guess is shown on the card
+      strategyGuess: strategyGuess && !isUnscoredGuess(strategyGuess) ? strategyGuess : null,
     });
     if (!cardUrl) {
       setShareError(true);
@@ -2187,11 +2195,7 @@ export default function Home() {
                           ?.description || ""}
                       </p>
                       {strategyGuess && (
-                        <p data-testid="guess-result" className="text-sm text-gray-200 pt-1">
-                          {strategyGuess.correct
-                            ? "You read it."
-                            : `You guessed ${STRATEGIES.find((s) => s.id === strategyGuess.guessedId)?.label ?? strategyGuess.guessedId}. They were playing ${debrief.strategyLabel}.`}
-                        </p>
+                        <GuessResultLine guess={strategyGuess} strategyLabel={debrief.strategyLabel ?? ""} />
                       )}
                     </>
                   ) : (

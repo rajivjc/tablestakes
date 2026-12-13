@@ -12,7 +12,7 @@ const SHORT_VERSION: string[] = [
   "No accounts. No cookies. No database of your games.",
   "Your history stays in your browser.",
   "What you type is sent to Anthropic to generate the replies and scores.",
-  "The server keeps hashed daily request counts, deleted within 2 days.",
+  "The server keeps hashed daily request counts, and a hashed id of each Random game, deleted within 2 days.",
   "And anonymous daily totals of what was used: no IP, no id, nothing you typed.",
 ];
 
@@ -150,8 +150,15 @@ export default function PrivacyPage() {
             <p className="text-sm text-gray-400 leading-relaxed">
               To enforce daily limits, the server stores a one-way hash of your IP address and that
               day&apos;s request counts in a database run by Supabase in Singapore. They are deleted
-              after at most 2 days. This is the only data about you that TableStakes itself keeps on
-              a server.
+              after at most 2 days.
+            </p>
+            <p data-testid="privacy-guess-claim" className="text-sm text-gray-400 leading-relaxed">
+              To score each Random game&apos;s strategy guess once, the server also stores a one-way
+              hash of that game&apos;s session id (a random id the server made for the game, not
+              linked to your IP address) in the same database, deleted after at most 2 days.
+            </p>
+            <p className="text-sm text-gray-400 leading-relaxed">
+              These are the only data about you that TableStakes itself keeps on a server.
             </p>
           </section>
 
@@ -196,7 +203,7 @@ export default function PrivacyPage() {
                 {GOVERNING_LAW}&apos;s Personal Data Protection Act 2012 (PDPA) is the framework we
                 follow. In practice we hold almost nothing: your history is in your browser, and your
                 text passes through to Anthropic without being saved by us. The only thing we keep is
-                the hashed counters above, and they expire on their own.
+                the hashed counters and game ids above, and they expire on their own.
               </p>
               <p>
                 TableStakes is for people aged {MIN_AGE} and over.

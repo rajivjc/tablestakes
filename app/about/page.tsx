@@ -143,7 +143,7 @@ const EVIDENCE: Item[] = [
   {
     term: "Sealed sessions",
     detail:
-      "The server, not your browser, picks any random strategy and curveball, seals who plays the other side in a token, and signs every reply, including a client pack's opening line. The judge only reads a transcript whose every reply the server signed, so an invented or edited reply never reaches the score. It does not stop a retry: a turn or a review can be requested again and the preferred version kept.",
+      "The server, not your browser, picks any random strategy and curveball, seals who plays the other side in a token, and signs every reply, including a client pack's opening line. The judge only reads a transcript whose every reply the server signed, so an invented or edited reply never reaches the score. It does not stop a retry: a turn or a review can be requested again and the preferred version kept. A Random game's strategy guess is scored once per session: the first review of the session uses it, so a review requested again, or on a branch of the session, still names the strategy but scores no guess.",
   },
 ];
 
@@ -250,7 +250,7 @@ const SAFETY: Item[] = [
   {
     term: "Sealed sessions",
     detail:
-      "The server picks a Random opponent and any curveball and keeps them in a sealed token your browser cannot read or change, and every reply is signed (in a client pack, the client's opening line too), so a transcript with an invented or edited reply, or a changed opening, is refused before it is scored.",
+      "The server picks a Random opponent and any curveball and keeps them in a sealed token your browser cannot read or change, and every reply is signed (in a client pack, the client's opening line too), so a transcript with an invented or edited reply, or a changed opening, is refused before it is scored. A Random game's guess is scored once per session: the server keeps a one-way hash of the session id for at most 2 days, and if it cannot record it, the guess is not scored.",
   },
   {
     term: "Rate limits",

@@ -5,6 +5,7 @@
 
 import { type Difficulty } from "@/lib/difficulty";
 import { STRATEGIES } from "@/lib/strategies";
+import { isGuessUnscoredReason, type GuessUnscoredReason } from "@/lib/guess";
 import { isKnownRubricVersion, overallFromLevels } from "@/lib/rubric";
 import { verifyScorecard, type Scorecard } from "@/lib/scorecard";
 import { isMode, type Mode } from "@/lib/modes";
@@ -52,6 +53,12 @@ export interface StrategyGuess {
   correct: boolean;
 }
 
+/** A guess the server answered without a score, as saved with the session. */
+export interface StoredUnscoredGuess {
+  guessedId: string;
+  reason: GuessUnscoredReason;
+}
+
 export interface SessionResult {
   /** 2 or 3 for scorecard sessions (3: may be a replay); absent or 1 for legacy sessions. */
   schemaVersion?: 1 | 2 | 3;
@@ -96,6 +103,12 @@ export interface SessionResult {
   curveballTurn?: number;
   /** Random-strategy games only: the player's guess before the reveal. Absent if skipped. */
   strategyGuess?: StrategyGuess;
+  /**
+   * Random-strategy games only: a guess the server did not score (the session's one scored guess
+   * was already used, or could not be recorded). Never counted in the guess accuracy. Optional:
+   * sessions saved before it read unchanged. Never present together with `strategyGuess`.
+   */
+  unscoredGuess?: StoredUnscoredGuess;
   /**
    * A replay (schema 3): the turn the player went back to. Present on every replay; a session
    * without it is a game. Replays are practice and are left out of the trend, the averages and
@@ -530,6 +543,9 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   // The strategy guess exists in Personal mode only
   const guess = result.mode === "client" ? null : sanitizeStrategyGuess(raw.strategyGuess, result.strategy.id);
   if (guess) result.strategyGuess = guess;
+  // An unscored guess: Personal only, and never alongside a scored one
+  const unscored = result.mode === "client" || guess ? null : sanitizeUnscoredGuess(raw.unscoredGuess);
+  if (unscored) result.unscoredGuess = unscored;
   return result;
 }
 
@@ -561,7 +577,19 @@ export function sanitizeStrategyGuess(raw: unknown, actualStrategyId: string): S
   return { guessedId, correct };
 }
 
-/** Share of guessed sessions that were read correctly, or null below `minGuesses` guesses. */
+/** An unscored guess is kept only with a known strategy id and a known reason. */
+export function sanitizeUnscoredGuess(raw: unknown): StoredUnscoredGuess | null {
+  if (!isObj(raw)) return null;
+  const { guessedId, reason } = raw;
+  if (typeof guessedId !== "string" || !STRATEGIES.some((s) => s.id === guessedId)) return null;
+  if (!isGuessUnscoredReason(reason)) return null;
+  return { guessedId, reason };
+}
+
+/**
+ * Share of guessed sessions that were read correctly, or null below `minGuesses` guesses. Only
+ * scored guesses count: an unscored guess (`unscoredGuess`) is neither right nor wrong here.
+ */
 export function readAccuracy(sessions: SessionResult[], minGuesses = 3): { percent: number; guesses: number } | null {
   const guessed = sessions.filter((s) => s.strategyGuess);
   if (guessed.length < minGuesses) return null;

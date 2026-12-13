@@ -2000,14 +2000,17 @@ describe("sealed sessions", () => {
 
   it("scores the guess against the sealed strategy", async () => {
     mockAll();
-    const hidden = { hidden: true, strategyId: "evasive" };
-    const right = await (await POST(makeRequest(debriefBody({ guess: "evasive" }, hidden)))).json();
+    // One scored guess per session: each case is its own session
+    const hidden = (sid: string) => ({ hidden: true, strategyId: "evasive", sid });
+    const right = await (await POST(makeRequest(debriefBody({ guess: "evasive" }, hidden("c2Vzc2lvbi1nLTAwMDAwMQ"))))).json();
     expect(right.guess).toEqual({ guessedId: "evasive", correct: true });
     expect(right.strategy).toBe("evasive");
-    const wrong = await (await POST(makeRequest(debriefBody({ guess: "hardball" }, hidden)))).json();
+    const wrong = await (await POST(makeRequest(debriefBody({ guess: "hardball" }, hidden("c2Vzc2lvbi1nLTAwMDAwMg"))))).json();
     expect(wrong.guess).toEqual({ guessedId: "hardball", correct: false });
     // The client's claim about the strategy is ignored
-    const claimed = await (await POST(makeRequest(debriefBody({ guess: "hardball", strategyId: "hardball" }, hidden)))).json();
+    const claimed = await (
+      await POST(makeRequest(debriefBody({ guess: "hardball", strategyId: "hardball" }, hidden("c2Vzc2lvbi1nLTAwMDAwMw"))))
+    ).json();
     expect(claimed.guess).toEqual({ guessedId: "hardball", correct: false });
     // A named (visible) strategy has nothing to guess
     const named = await (await POST(makeRequest(debriefBody({ guess: "hardball" }, { hidden: false })))).json();
@@ -2301,6 +2304,25 @@ describe("client conversations (modes and packs)", () => {
     const system = callArgs()[0].system;
     expect(system).toContain(`The client was played with the "${pack.profile.label}" profile: ${pack.profile.summary}`);
     expect(system).toContain(packBriefing(pack));
+  });
+
+  it("a pack session's debrief never claims a guess score in the shared store", async () => {
+    mockAll();
+    const game = await playClient(6);
+    vi.stubEnv("SUPABASE_URL", "https://example-ref.supabase.co");
+    vi.stubEnv("SUPABASE_SECRET_KEY", "sb_secret_test_only");
+    const storeFetch = vi.fn(async () => new Response(JSON.stringify("ok"), { status: 200 }));
+    vi.stubGlobal("fetch", storeFetch);
+    try {
+      const res = await POST(
+        makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
+      );
+      expect(res.status).toBe(200);
+      const urls = storeFetch.mock.calls.map((c) => String((c as unknown as [string])[0]));
+      expect(urls).toEqual(["https://example-ref.supabase.co/rest/v1/rpc/take_tokens"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("a client debrief calls the other side the client: prompt, transcript labels and wording rule", async () => {
@@ -2851,3 +2873,187 @@ const PACK_DEBRIEF_SHA = "b450529c6028f7c202cc33e6c83a3ebc19ab14a0df5ede53942a2c
 const PERSONAL_DEBRIEF_SHA = "b81253fc69b0cd5f21a645219638e9c9a1aebda3a6517dfa5ac028e74e594610";
 const CLIENT_DRILL_SHA = "292ba73b70bcf32aa4dd667d46f6b804396ba6331d5dd02d6a534470d9890014";
 const PERSONAL_DRILL_SHA = "933578dba11b8b3c149be294d03c9c8351cba697f17331a1f843244ae56e2b0f";
+
+describe("one scored guess per session (§5 #33)", () => {
+  const SID = "c2Vzc2lvbi1ndWVzcy0wMD";
+  const HIDDEN = { hidden: true, strategyId: "evasive", sid: SID };
+  const STORE = "https://example-ref.supabase.co";
+
+  function mockDebrief() {
+    mockCreate.mockResolvedValue(text(JSON.stringify(DEBRIEF_JSON)));
+  }
+
+  /** A fetch stub for the shared store: take_tokens answers ok, claim_guess answers `claim`. */
+  function stubStore(claim: (() => Promise<Response>) | unknown) {
+    vi.stubEnv("SUPABASE_URL", STORE);
+    vi.stubEnv("SUPABASE_SECRET_KEY", "sb_secret_test_only");
+    const storeFetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/rpc/take_tokens")) return new Response(JSON.stringify("ok"), { status: 200 });
+      if (typeof claim === "function") return (claim as () => Promise<Response>)();
+      return new Response(JSON.stringify(claim), { status: 200 });
+    });
+    vi.stubGlobal("fetch", storeFetch);
+    return storeFetch;
+  }
+  function claimCalls(storeFetch: ReturnType<typeof vi.fn>) {
+    return storeFetch.mock.calls.filter((c) => String(c[0]).endsWith("/rpc/claim_guess"));
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("the first debrief scores the guess; a second debrief of the same session names the strategy but does not score", async () => {
+    mockDebrief();
+    const first = await (await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)))).json();
+    expect(first.guess).toEqual({ guessedId: "evasive", correct: true });
+
+    const again = await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)));
+    expect(again.status).toBe(200);
+    const json = await again.json();
+    expect(json.guess).toEqual({ guessedId: "evasive", scored: false, reason: "already_scored" });
+    expect(json.guess).not.toHaveProperty("correct");
+    expect(json.strategy).toBe("evasive");
+    expect(json.overallScore).toBe(DEBRIEF_OVERALL);
+  });
+
+  it("a debrief with no guess still uses the session's one score, so learning the strategy first gains nothing", async () => {
+    mockDebrief();
+    const reveal = await (await POST(makeRequest(debriefBody({ guess: null }, HIDDEN)))).json();
+    expect(reveal).not.toHaveProperty("guess");
+    expect(reveal.strategy).toBe("evasive");
+    const informed = await (await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)))).json();
+    expect(informed.guess).toEqual({ guessedId: "evasive", scored: false, reason: "already_scored" });
+  });
+
+  it("a branch of the session played through the route cannot earn a second scored guess", async () => {
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":50}');
+      if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
+      return text(JSON.stringify({ message: "No." }));
+    });
+    const messages: { role: "user" | "assistant"; content: string }[] = [];
+    const macs: string[] = [];
+    let token = "";
+    for (let t = 1; t <= 6; t++) {
+      messages.push({ role: "user", content: `Ask ${t}` });
+      const body =
+        t === 1
+          ? { type: "turn", scenario: SCENARIOS[0].briefing, strategyId: "random", difficulty: "medium", turnNumber: 1, messages }
+          : { type: "turn", scenario: SCENARIOS[0].briefing, turnNumber: t, messages, sessionToken: token, replyMacs: macs };
+      const json = await (await POST(makeRequest(body))).json();
+      if (t === 1) token = json.sessionToken;
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    const debrief = { type: "debrief", scenario: SCENARIOS[0].briefing, isCustomScenario: false, messages, sessionToken: token, replyMacs: macs };
+    // The throwaway branch's debrief reveals the strategy...
+    const branch = await (await POST(makeRequest({ ...debrief, guess: null }))).json();
+    expect(typeof branch.strategy).toBe("string");
+    // ...and the real game's guess, now right, is not scored
+    const real = await (await POST(makeRequest({ ...debrief, guess: branch.strategy }))).json();
+    expect(real.guess).toEqual({ guessedId: branch.strategy, scored: false, reason: "already_scored" });
+  });
+
+  it.each([
+    ["a failed model call", () => mockCreate.mockRejectedValueOnce(new Error("boom"))],
+    ["an unreadable reply", () => mockCreate.mockResolvedValueOnce(text("not json"))],
+    ["a truncated reply", () => mockCreate.mockResolvedValueOnce(truncated(JSON.stringify(DEBRIEF_JSON).slice(0, 40)))],
+  ])("claims only after a successful parse: %s, then a retry still gets the first scored guess", async (_label, fail) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fail();
+    const failed = await POST(makeRequest(debriefBody({ guess: "hardball" }, HIDDEN)));
+    expect(failed.status).toBe(500);
+    mockDebrief();
+    const retry = await (await POST(makeRequest(debriefBody({ guess: "hardball" }, HIDDEN)))).json();
+    expect(retry.guess).toEqual({ guessedId: "hardball", correct: false });
+  });
+
+  it("with the shared store: one claim call with an HMAC of the session id, after the model call", async () => {
+    mockDebrief();
+    const storeFetch = stubStore(true);
+    const res = await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)));
+    expect(res.status).toBe(200);
+    expect((await res.json()).guess).toEqual({ guessedId: "evasive", correct: true });
+    const calls = claimCalls(storeFetch);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe(`${STORE}/rest/v1/rpc/claim_guess`);
+    const sent = JSON.parse((calls[0][1] as RequestInit).body as string);
+    expect(Object.keys(sent)).toEqual(["p_key"]);
+    expect(sent.p_key).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(sent)).not.toContain(SID);
+    // The store is asked after the model replied, never before
+    expect(storeFetch.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(mockCreate.mock.invocationCallOrder[0]);
+  });
+
+  it("with the shared store: false reads as already scored", async () => {
+    mockDebrief();
+    stubStore(false);
+    const json = await (await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)))).json();
+    expect(json.guess).toEqual({ guessedId: "evasive", scored: false, reason: "already_scored" });
+  });
+
+  it.each([
+    ["answers 500", () => Promise.resolve(new Response("{}", { status: 500 }))],
+    ["is unreachable", () => Promise.reject(new TypeError("fetch failed"))],
+    ["answers something else", () => Promise.resolve(new Response(JSON.stringify(null), { status: 200 }))],
+    ["times out", () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError"))],
+  ])("store %s: the debrief is returned and the guess is not scored", async (_label, claim) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockDebrief();
+    stubStore(claim);
+    const res = await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.guess).toEqual({ guessedId: "evasive", scored: false, reason: "unavailable" });
+    expect(json.strategy).toBe("evasive");
+    expect(json.overallScore).toBe(DEBRIEF_OVERALL);
+  });
+
+  it("a chosen (visible) strategy never claims, with or without a guess field", async () => {
+    mockDebrief();
+    const storeFetch = stubStore(true);
+    const json = await (await POST(makeRequest(debriefBody({ guess: "hardball" }, { hidden: false, sid: SID })))).json();
+    expect(json).not.toHaveProperty("guess");
+    expect(claimCalls(storeFetch)).toHaveLength(0);
+  });
+
+  it("a failed debrief makes no claim call", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCreate.mockResolvedValue(text("not json"));
+    const storeFetch = stubStore(true);
+    expect((await POST(makeRequest(debriefBody({ guess: "evasive" }, HIDDEN)))).status).toBe(500);
+    expect(claimCalls(storeFetch)).toHaveLength(0);
+  });
+
+  it("Client conversations never claim: a custom scenario with a hidden strategy", async () => {
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":50}');
+      if (args.max_tokens === 3000) return text(JSON.stringify(DEBRIEF_JSON));
+      return text(JSON.stringify({ message: "That is a hard sell." }));
+    });
+    // A custom client scenario: the server picks a hidden strategy
+    const custom = "A client wants a 20% discount on a two-year support renewal.";
+    const messages: { role: "user" | "assistant"; content: string }[] = [];
+    const macs: string[] = [];
+    let token = "";
+    for (let t = 1; t <= 6; t++) {
+      messages.push({ role: "user", content: `Ask ${t}` });
+      const body =
+        t === 1
+          ? { type: "turn", mode: "client", scenario: custom, difficulty: "medium", turnNumber: 1, messages }
+          : { type: "turn", scenario: custom, turnNumber: t, messages, sessionToken: token, replyMacs: macs };
+      const json = await (await POST(makeRequest(body))).json();
+      if (t === 1) token = json.sessionToken;
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    const opened = openSession(token);
+    expect(opened.ok && opened.claims.hidden && opened.claims.mode).toBe("client");
+    const storeFetch = stubStore(true);
+    const res = await POST(makeRequest({ type: "debrief", scenario: custom, isCustomScenario: true, messages, sessionToken: token, replyMacs: macs }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty("guess");
+    expect(claimCalls(storeFetch)).toHaveLength(0);
+  });
+});

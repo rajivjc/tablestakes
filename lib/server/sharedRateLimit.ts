@@ -35,9 +35,9 @@ const REASONS: Record<string, string> = {
 
 export const SHARED_LIMIT_TIMEOUT_MS = 2_000;
 
-type Env = Record<string, string | undefined>;
+export type Env = Record<string, string | undefined>;
 
-interface StoreConfig {
+export interface StoreConfig {
   url: string;
   key: string;
 }
@@ -47,6 +47,17 @@ export function sharedStoreConfig(env: Env = process.env): StoreConfig | null {
   const key = env.SUPABASE_SECRET_KEY?.trim();
   if (!url || !key) return null;
   return { url: url.replace(/\/+$/, ""), key };
+}
+
+/** Headers for a call to a Supabase database function with the service key. */
+export function storeHeaders(config: StoreConfig): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    apikey: config.key,
+  };
+  // Legacy service_role keys are JWTs and also go in Authorization; sb_secret_ keys do not.
+  if (config.key.startsWith("eyJ")) headers.Authorization = `Bearer ${config.key}`;
+  return headers;
 }
 
 /** Keyed one-way hash of the client IP: 64 lowercase hex characters. */
@@ -72,12 +83,7 @@ export async function takeUsage(
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    apikey: config.key,
-  };
-  // Legacy service_role keys are JWTs and also go in Authorization; sb_secret_ keys do not.
-  if (config.key.startsWith("eyJ")) headers.Authorization = `Bearer ${config.key}`;
+  const headers = storeHeaders(config);
 
   try {
     const res = await fetchImpl(`${config.url}/rest/v1/rpc/take_tokens`, {

@@ -14,7 +14,7 @@ const text = html
 describe("Privacy page (server render)", () => {
   it("shows the date and the operator facts", () => {
     expect(text).toContain(`Last updated: ${LEGAL_UPDATED}`);
-    expect(LEGAL_UPDATED).toBe("12 December 2026");
+    expect(LEGAL_UPDATED).toBe("13 December 2026");
     expect(html).toContain(`href="mailto:${CONTACT_EMAIL}"`);
     expect(CONTACT_EMAIL).toBe("hello@kitarun.com");
     expect(MIN_AGE).toBe(18);
@@ -45,6 +45,10 @@ describe("Privacy page (server render)", () => {
     expect(text).toMatch(/one-way hash of your IP address/);
     expect(text).toMatch(/Supabase in Singapore/);
     expect(text).toMatch(/deleted after at most 2 days/);
+    // One scored guess per Random game: a hashed session id, kept 2 days at most
+    expect(text).toMatch(/To score each Random game's strategy guess once, the server also stores a one-way hash of that game's session id/);
+    expect(text).toMatch(/not linked to your IP address\) in the same database, deleted after at most 2 days/);
+    expect(text).toMatch(/the hashed counters and game ids above/);
     expect(text).toMatch(/ids and numbers only/);
     expect(text).toContain("Nothing you typed is in the link or the image.");
     expect(text).toMatch(/anonymous daily totals/);

@@ -2,12 +2,10 @@
 
 import { useState } from "react";
 import type { Mode } from "@/lib/modes";
+import type { PrepPlan } from "@/lib/game";
 
-export interface PrepPlan {
-  batna: string;
-  walkAway: string;
-  openingStrategy: string;
-}
+// The type lives with the game's data in lib/game.ts; re-exported for the screen's callers
+export type { PrepPlan };
 
 interface PrepScreenProps {
   onStart: (plan: PrepPlan) => void;

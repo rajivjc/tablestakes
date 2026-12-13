@@ -347,7 +347,16 @@ describe("source guards", () => {
   });
 
   it("call sites never pass text, ids or timestamps", () => {
-    const files = ["app/page.tsx", "components/DrillActive.tsx", "components/HistoryScreen.tsx"];
+    // The game's calls live in lib/useGame.ts and the screens it renders (moved out of the page)
+    const files = [
+      "app/page.tsx",
+      "lib/useGame.ts",
+      "components/SetupScreen.tsx",
+      "components/NegotiationScreen.tsx",
+      "components/DebriefScreen.tsx",
+      "components/DrillActive.tsx",
+      "components/HistoryScreen.tsx",
+    ];
     const forbidden =
       /userInput|userResponse|trimmed|messages|content|briefing|keyTakeaway|verdict|prepPlan|timestamp|Date\.now|scenario\.(id|title|briefing)|crypto|\.label|\.message|error/;
     let calls = 0;

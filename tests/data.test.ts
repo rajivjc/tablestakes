@@ -236,6 +236,9 @@ describe("server-only prompt data", () => {
   it("is never imported by client code", () => {
     const files = [
       path.join(ROOT, "app/page.tsx"),
+      path.join(ROOT, "lib/useGame.ts"),
+      path.join(ROOT, "lib/game.ts"),
+      path.join(ROOT, "lib/gameState.ts"),
       ...fs.readdirSync(path.join(ROOT, "components")).map((f) => path.join(ROOT, "components", f)),
     ];
     for (const file of files) {

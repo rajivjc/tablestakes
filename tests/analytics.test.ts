@@ -18,6 +18,7 @@ import {
   type EventProps,
 } from "@/lib/analytics";
 import { FAIR_ANSWERS } from "@/lib/feedback";
+import { gameSessions } from "@/lib/storage";
 import { packGame, personalGame } from "./helpers/sealedSession";
 
 const ROOT = join(__dirname, "..");
@@ -89,13 +90,16 @@ describe("scoreBucket", () => {
 });
 
 describe("historyBand", () => {
-  // Saved sessions as lib/storage.ts reads them: Personal and client-pack games, and replays
+  // Saved sessions as lib/storage.ts reads them: Personal and client-pack games, and replays.
+  // The start event counts them the way lib/useGame.ts does: gameSessions(getSessions()).length
   const game = (i: number) => (i % 2 ? packGame(`g${i}`) : personalGame(`g${i}`));
   const replay = (i: number) => personalGame(`r${i}`, { replayFromTurn: 3, replayOf: `g${i}` });
   const games = (n: number) => Array.from({ length: n }, (_, i) => game(i));
+  const bandOf = (sessions: ReturnType<typeof game>[]) => historyBand(gameSessions(sessions).length);
 
   it("is none with no saved games", () => {
-    expect(historyBand([])).toBe("none");
+    expect(historyBand(0)).toBe("none");
+    expect(bandOf([])).toBe("none");
   });
 
   it.each([
@@ -106,25 +110,29 @@ describe("historyBand", () => {
     [6, "5+"],
     [50, "5+"],
   ] as const)("%i saved games → %s", (n, band) => {
-    expect(historyBand(games(n))).toBe(band);
+    expect(historyBand(n)).toBe(band);
+    expect(bandOf(games(n))).toBe(band);
   });
 
   it("ignores replays: they are practice on a game already counted", () => {
-    expect(historyBand([replay(1), replay(2)])).toBe("none");
-    expect(historyBand([game(1), replay(1), replay(2), replay(3), replay(4)])).toBe("1-4");
-    expect(historyBand([...games(4), replay(1), replay(2), replay(3)])).toBe("1-4");
-    expect(historyBand([...games(5), replay(1)])).toBe("5+");
+    expect(bandOf([replay(1), replay(2)])).toBe("none");
+    expect(bandOf([game(1), replay(1), replay(2), replay(3), replay(4)])).toBe("1-4");
+    expect(bandOf([...games(4), replay(1), replay(2), replay(3)])).toBe("1-4");
+    expect(bandOf([...games(5), replay(1)])).toBe("5+");
   });
 
-  it("reads anything that is not a list as none", () => {
+  it("reads anything that is not a finite count as none", () => {
+    expect(historyBand(-1)).toBe("none");
+    expect(historyBand(Number.NaN)).toBe("none");
+    expect(historyBand(Number.POSITIVE_INFINITY)).toBe("none");
     expect(historyBand(null as never)).toBe("none");
     expect(historyBand(undefined as never)).toBe("none");
-    expect(historyBand({ length: 9 } as never)).toBe("none");
+    expect(historyBand("9" as never)).toBe("none");
   });
 
   it("gives a band every start event accepts", () => {
     for (const n of [0, 1, 4, 5, 30]) {
-      expect(isValidEvent("start", { mode: "skip", history: historyBand(games(n)) })).toBe(true);
+      expect(isValidEvent("start", { mode: "skip", history: historyBand(n) })).toBe(true);
     }
   });
 });
@@ -437,6 +445,8 @@ describe("source guards", () => {
     expect(src).not.toMatch(
       /sendBeacon|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie|new Image\(|credentials:/
     );
+    // The history band takes a count; the module does not depend on the saved-history module
+    expect(src).not.toMatch(/from "(\.\/|@\/lib\/)storage"/);
   });
 
   it("call sites never pass text, ids or timestamps", () => {

@@ -14,7 +14,6 @@
 
 import { TOTAL_TURNS, WRAP_UP_FROM_TURN } from "./config";
 import { FAIR_ANSWERS, type FairAnswer } from "./feedback";
-import { gameSessions, type SessionResult } from "./storage";
 
 export type ReferralSource = "direct" | "x" | "li" | "copy" | "hn" | "ph" | "reddit" | "native";
 export type ScoreBucket = "0-19" | "20-39" | "40-59" | "60-79" | "80-100";
@@ -158,12 +157,13 @@ export function scoreBucket(score: number): ScoreBucket {
 }
 
 /**
- * The returning-user band for `start`: this browser's saved games, replays left out (a replay
- * is practice on a game already counted). 0 is "none", 1 to 4 "1-4", 5 or more "5+". Takes the
- * sessions already read (lib/storage.ts `getSessions`); reads no storage itself.
+ * The returning-user band for `start`, from the number of games this browser has saved (the
+ * caller counts them: lib/useGame.ts passes `gameSessions(getSessions()).length`, so replays are
+ * left out). 0 is "none", 1 to 4 "1-4", 5 or more "5+"; anything that is not a finite number
+ * reads as "none". Takes a count so this module stays free of lib/storage.ts.
  */
-export function historyBand(sessions: readonly Pick<SessionResult, "replayFromTurn">[]): HistoryBand {
-  const games = Array.isArray(sessions) ? gameSessions(sessions).length : 0;
+export function historyBand(games: number): HistoryBand {
+  if (typeof games !== "number" || !Number.isFinite(games)) return "none";
   if (games >= 5) return "5+";
   if (games >= 1) return "1-4";
   return "none";

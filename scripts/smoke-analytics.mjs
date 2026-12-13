@@ -36,7 +36,8 @@ const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specif
 // client: play a Client conversations pack; otherwise Personal mode (set in tablestakes-prefs before load).
 // fairAnswer: press that answer ("Yes" / "Partly" / "No") on the review's fairness question, then try another.
 // after: called with the page and the run's logs once the flow is done (browser still open); its result is returned as `after`.
-async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false, openFail = false, fairAnswer = null, after = null } = {}) {
+// toHistory: false leaves the page on the review instead of opening History at the end.
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false, openFail = false, fairAnswer = null, after = null, toHistory = true } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   await ctx.addInitScript((mode) => {
@@ -170,8 +171,10 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
       offerNoteVisible = await page.getByTestId('pass-offer-note').isVisible().catch(() => false);
       await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(200);
     }
-    await page.getByRole('button', { name: /History/ }).first().click().catch(() => {});
-    await page.waitForTimeout(500);
+    if (toHistory) {
+      await page.getByRole('button', { name: /History/ }).first().click().catch(() => {});
+      await page.waitForTimeout(500);
+    }
   }
   const afterResult = after ? await after(page, { analytics, events }) : null;
   await browser.close();
@@ -315,10 +318,12 @@ expectTrue('no fairness answer, no feedback_fair event', ![a, c].some((run) => r
 // ── HIST-1: the start event's history band, from this browser's saved games (replays not counted) ──
 console.log('── HIST-1. start carries this browser\'s saved games as a band ──');
 {
-  // After one finished game: open the drills (band 1-4); then the same game plus four replays of it
-  // (still 1-4: replays are not counted); then five games (5+), from the drills and from a new game.
+  // After one finished game: Start over from the review's first turn row (band 1-4); open the drills
+  // (1-4); then the same game plus four replays of it (still 1-4: replays are not counted); then
+  // five games (5+), from the drills and from a new game.
   const startsSince = (analytics, from) => analytics.slice(from).filter((l) => l.startsWith('[analytics] start '));
   const h = await runFlow('?debug_analytics=1', {
+    toHistory: false,
     after: async (page, { analytics, events }) => {
       const out = {};
       const reopen = async () => { await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(300); };
@@ -328,6 +333,13 @@ console.log('── HIST-1. start carries this browser\'s saved games as a band 
         return startsSince(analytics, from);
       };
       out.saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
+      // Start over on the review (turn 1's row): a new game from the same scenario, one game saved
+      {
+        const from = analytics.length;
+        await page.getByTestId('turn-row-1').getByRole('button').first().click(); await page.waitForTimeout(200);
+        await page.getByTestId('start-over-1').click(); await page.waitForTimeout(500);
+        out.startOver = startsSince(analytics, from);
+      }
       await reopen();
       out.oneGame = await drills();
       // Four replays of the saved game, made from the game the app itself saved
@@ -364,6 +376,7 @@ console.log('── HIST-1. start carries this browser\'s saved games as a band 
   const x = h.after;
   console.log('    ' + JSON.stringify(x));
   expectTrue('HIST-1: the finished game was saved', x.saved === 1, String(x.saved));
+  expectTrue('HIST-1: Start over on the review after one saved game → start {"mode":"skip","history":"1-4"}', x.startOver.join('|') === '[analytics] start {"mode":"skip","history":"1-4"}', x.startOver.join(' | '));
   expectTrue('HIST-1: one saved game → start {"mode":"drill","history":"1-4"}', x.oneGame.join('|') === '[analytics] start {"mode":"drill","history":"1-4"}', x.oneGame.join(' | '));
   expectTrue('HIST-1: one game and four replays of it → still 1-4 (replays not counted)',
     x.withReplays === 5 && x.replayTags === 4 && x.replaysIgnored.join('|') === '[analytics] start {"mode":"drill","history":"1-4"}',
@@ -373,6 +386,7 @@ console.log('── HIST-1. start carries this browser\'s saved games as a band 
   expectTrue('HIST-1: each start is sent as exactly {e, p} with mode and history, nothing else',
     JSON.stringify(x.startBodies) === JSON.stringify([
       '{"e":"start","p":{"mode":"skip","history":"none"}}',
+      '{"e":"start","p":{"mode":"skip","history":"1-4"}}',
       '{"e":"start","p":{"mode":"drill","history":"1-4"}}',
       '{"e":"start","p":{"mode":"drill","history":"1-4"}}',
       '{"e":"start","p":{"mode":"drill","history":"5+"}}',

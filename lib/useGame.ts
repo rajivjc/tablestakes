@@ -284,9 +284,11 @@ export function useGame() {
   const clearScenario = () => updateSetup({ scenario: "", selectedPreset: null, isCustomScenario: false });
 
   // The start event, with this browser's saved games as a band (read now, so a game finished
-  // a moment ago counts; replays and drills are not counted; no storage reads as none)
+  // a moment ago counts; replays and drills are not counted; no storage reads as none). The read
+  // re-sanitises the saved history (at most 50 sessions, scorecards re-verified) on the click and
+  // may write it back if a replay seal has expired; cheap at that size, and only on a start.
   const trackStart = (startMode: "prep" | "skip" | "drill") =>
-    track("start", { mode: startMode, history: historyBand(getSessions()) });
+    track("start", { mode: startMode, history: historyBand(gameSessions(getSessions()).length) });
 
   // Primary CTA: plan first routes to prep, otherwise straight into the negotiation
   const startFromSetup = () => {

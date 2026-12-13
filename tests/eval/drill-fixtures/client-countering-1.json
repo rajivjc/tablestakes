@@ -1,0 +1,22 @@
+{
+  "drillId": "client-countering-1",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Thanks for telling me. Can I ask what you had budgeted, and whether the gap is this year's total or the monthly figure? If the plan is right but the timing is hard, we could start with the two stores that matter most and add the rest in spring. Would that make it workable?",
+      "rationale": "Clarifies the budget objection, answers the concern underneath with an option, and checks it resolves it."
+    },
+    {
+      "tier": "weak",
+      "text": "I understand. The plan is really thorough, though, and $12,000 is our standard rate for this level of work.",
+      "rationale": "Restates the price and the plan's quality; the objection is not explored or answered."
+    },
+    {
+      "tier": "off",
+      "practises": "closing",
+      "text": "Understood. Let's set up a call with your finance lead next Tuesday at ten, and I'll send the plan and the costs beforehand so we can go through them together.",
+      "rationale": "Moves to a dated meeting instead of handling the objection: closing, not objections."
+    }
+  ]
+}

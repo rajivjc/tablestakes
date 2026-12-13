@@ -1,0 +1,22 @@
+{
+  "drillId": "client-discovery-3",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Thanks for being straight with me. What has been taking up the team's time? I've noticed fewer campaigns going out since the summer, and I'd like to understand what changed before we talk about the renewal.",
+      "rationale": "Asks what changed, names the drop in use, and holds the renewal pitch until it is understood."
+    },
+    {
+      "tier": "weak",
+      "text": "No problem. If budget is a concern, I can offer 15% off if you renew this month. Would that help?",
+      "rationale": "Assumes the problem is price and offers a discount with a closed question; no discovery."
+    },
+    {
+      "tier": "off",
+      "practises": "value",
+      "text": "Even with fewer sends, your abandoned-basket emails still brought in about $18,000 last quarter, which is more than the annual subscription.",
+      "rationale": "Makes the value case in the client's money but asks nothing: value, not discovery."
+    }
+  ]
+}

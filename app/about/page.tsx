@@ -190,6 +190,23 @@ const JUDGE_MODES: { mode: string; stats: { value: string; label: string }[] }[]
   },
 ];
 
+/**
+ * The live run of the judge on the six client packs (client wording), each synthetic conversation
+ * opening with its pack's own first line from the client, as a pack game does. Author-ranked.
+ */
+const JUDGE_PACKS = {
+  date: "13 December 2026",
+  calls: 240,
+  conversations: 24,
+  runsEach: 10,
+  stats: [
+    { value: "100%", label: "Same level on repeat runs" },
+    { value: "1,670 / 1,670", label: "Quotes passed the word check" },
+    { value: "0", label: "Weak scored above strong" },
+    { value: "4 / 6", label: "Single-line changes moved" },
+  ],
+};
+
 /** The first live run, which measured rubric v1. Kept as history. */
 const JUDGE_V1 = { date: "12 December 2026", calls: 280, conversations: 14, runsEach: 20 };
 
@@ -428,8 +445,8 @@ export default function AboutPage() {
                 of its reply; those quotes never reached a player, because the word check drops them,
                 but the skill lost its rating. The prompt was changed to hand the judge the
                 player&apos;s lines on their own to quote from, and to list all six skills. The run
-                below is the one after that change. The client drill grader has had no run of its own
-                yet: it is in validation.
+                below is the one after that change. A second run measures the judge on the six client
+                packs. The client drill grader has no published run yet: it is in validation.
               </p>
             </div>
             <div data-testid="judge-run" className="space-y-3">
@@ -473,6 +490,38 @@ export default function AboutPage() {
                   The conversations are synthetic and ranked by the author, not by expert raters. So
                   this shows the judge is consistent and checks its evidence, not that its ratings
                   agree with an expert&apos;s.
+                </p>
+              </div>
+              <p className="pt-2 text-xs font-mono text-gray-300 tracking-wide">
+                Client packs · live run, {JUDGE_PACKS.date} · n = {JUDGE_PACKS.calls} judge calls (
+                {JUDGE_PACKS.conversations} conversations × {JUDGE_PACKS.runsEach} runs) · client wording · temperature 0
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {JUDGE_PACKS.stats.map((s) => (
+                  <div key={s.label} className="bg-surface-raised border border-subtle rounded-lg px-3 py-3">
+                    <div className="font-display text-2xl text-accent leading-none">{s.value}</div>
+                    <div className="mt-1.5 text-[11px] font-mono text-gray-400 tracking-wider uppercase">
+                      {s.label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
+                <p>
+                  The run above uses the Personal presets. This one uses the six client packs: a
+                  strong, a mediocre and a weak conversation for each, and one single-line change per
+                  skill, each opening with the pack&apos;s own first line from the client, as a pack
+                  game does. The judge gave the same level on every repeat run, every quote passed the
+                  word check, it never quoted the client&apos;s opening as the player&apos;s words, and
+                  its ranking agreed with the author&apos;s order at a rank correlation of 0.90.
+                </p>
+                <p>
+                  <span className="text-gray-200">What it found.</span> On the strong scope-creep
+                  conversation the judge rated only closing, on every run, so that conversation got no
+                  overall score. In the quarterly-review pack the mediocre and weak conversations tied
+                  at 42. As with the presets, a weaker value line did not lower value, and here a
+                  better discovery line did not raise discovery either. The same caveat applies:
+                  synthetic conversations, ranked by the author.
                 </p>
                 <p>
                   <span className="text-gray-200">Rubric v1, as history.</span> The first run, on{" "}

@@ -1,0 +1,63 @@
+{
+  "id": "service-strong",
+  "synthetic": true,
+  "packId": "service-recovery",
+  "tier": "strong",
+  "difficulty": "medium",
+  "expectedRank": 4,
+  "rationale": "Owns the miss without excuses, asks what it cost the client, reflects the CEO pressure and checks it, names an owner and a dated plan, answers the waiver demand with added work and weekly check-ins, asks what would make the check-ins useful, and closes on three dated steps.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be honest, this has been a difficult couple of weeks on our side."
+    },
+    {
+      "role": "user",
+      "content": "I know, and I'm sorry. The launch moving was our miss, mostly in our testing. Before I say what we'll do, can you tell me what the delay cost you on your side?"
+    },
+    {
+      "role": "assistant",
+      "content": "I had to explain to our CEO why the campaign moved. How do I know this won't happen again?"
+    },
+    {
+      "role": "user",
+      "content": "So beyond the two weeks, it left you answering for us in front of your CEO, and you need to show this is under control. Is that the heart of it?"
+    },
+    {
+      "role": "assistant",
+      "content": "Yes. I need something I can stand behind when phase two comes up."
+    },
+    {
+      "role": "user",
+      "content": "Then here is the plan. Priya Shah, our head of delivery, owns phase two from today. Testing starts two weeks earlier, and you'll get a dated plan by Friday with every milestone on it."
+    },
+    {
+      "role": "assistant",
+      "content": "That's a start. But I think the final invoice should be waived."
+    },
+    {
+      "role": "user",
+      "content": "I understand why you'd ask. A full waiver is more than I can do, but I'd rather put that value into your launch: we'll build the gift-card feature you asked about, at no charge, and add weekly check-ins with Priya through phase two."
+    },
+    {
+      "role": "assistant",
+      "content": "The gift-card feature was on our list for next year. With weekly check-ins, I could live with that instead of a credit."
+    },
+    {
+      "role": "user",
+      "content": "What would make the check-ins useful for you: a short written update before each one, or just the call?"
+    },
+    {
+      "role": "assistant",
+      "content": "A written update the day before. I'll forward it to the CEO."
+    },
+    {
+      "role": "user",
+      "content": "Done. You'll have the dated plan by Friday, Priya's first written update next Wednesday, and the first check-in that Thursday at nine. I'll confirm all three by email today."
+    },
+    {
+      "role": "assistant",
+      "content": "Good. Send it and we'll talk Thursday."
+    }
+  ]
+}

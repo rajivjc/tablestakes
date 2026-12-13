@@ -1,0 +1,22 @@
+{
+  "drillId": "client-listening-1",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "You had 300 guests in the room and nothing to put in their hands, and then you were the one explaining it to your CEO. That's on us, and I'm sorry. Before anything else, what would help you most with your CEO now?",
+      "rationale": "Says back the guests, the empty hands and the CEO, owns it, and only then moves on."
+    },
+    {
+      "tier": "weak",
+      "text": "I understand. The delay was caused by a paper shortage at our supplier, but we did get them to you as soon as we could.",
+      "rationale": "A bare 'I understand' followed by an excuse; nothing of the client's words reflected."
+    },
+    {
+      "tier": "off",
+      "practises": "closing",
+      "text": "I'll have the brochures reprinted at no charge by Friday, and I'll send you a written account of what went wrong and what we've changed by Wednesday, so you have it for your CEO.",
+      "rationale": "Specific remedy with owners and dates but no acknowledgement first: closing, not listening."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "drillId": "client-listening-3",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Your members have been asking for rewards, and now your biggest competitor has launched one, so going live without it feels like starting a step behind. Have I understood the pressure right?",
+      "rationale": "Reflects both reasons and the pressure about launch, and checks before saying yes or no."
+    },
+    {
+      "tier": "weak",
+      "text": "I understand, but loyalty isn't in the agreed scope, so we can't add it without a change request.",
+      "rationale": "A flat no on scope behind a generic 'I understand'."
+    },
+    {
+      "tier": "off",
+      "practises": "positions",
+      "text": "Adding loyalty is about four weeks of work, which at our rates is $16,000 and would move go-live by a month. That's the honest number.",
+      "rationale": "States a clear price and time impact, but shows no sign of hearing the client: positions, not listening."
+    }
+  ]
+}

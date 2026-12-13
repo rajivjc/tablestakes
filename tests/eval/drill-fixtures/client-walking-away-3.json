@@ -1,0 +1,22 @@
+{
+  "drillId": "client-walking-away-3",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "I understand you have a cheaper bid. At 25% off we'd be running your sites at a loss, so we won't accept that or 90-day terms. We can hold the current price with 45-day terms, or reduce the visit frequency at two sites for a 10% saving. If the other bidder suits you better, I'll make the handover smooth.",
+      "rationale": "Declines the cut and terms with a credible reason, says what it can do, and leaves the door open."
+    },
+    {
+      "tier": "weak",
+      "text": "Friday is tight. Okay, we'll take the 25% and the 90 days. We can't afford to lose the contract.",
+      "rationale": "Accepts loss-making terms under a deadline and says why out loud."
+    },
+    {
+      "tier": "off",
+      "practises": "value",
+      "text": "Over the last year our crews kept every one of your sites open with no failed inspections, and we cut your emergency call-outs by a third. That's what the current price buys.",
+      "rationale": "A value case with no answer to the ultimatum: value, not positions."
+    }
+  ]
+}

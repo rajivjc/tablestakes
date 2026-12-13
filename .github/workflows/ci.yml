@@ -34,6 +34,15 @@ jobs:
         run: npm run eval:debrief -- --yes
         env:
           EVAL_MOCK: "1"
+      - name: Debrief eval, client packs set (mock client, no key)
+        run: npm run eval:debrief -- --yes
+        env:
+          EVAL_MOCK: "1"
+          EVAL_SET: packs
+      - name: Client drill grader eval (mock client, no key)
+        run: npm run eval:drill -- --yes
+        env:
+          EVAL_MOCK: "1"
       - name: Build
         run: npm run build
         env:

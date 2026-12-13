@@ -1,0 +1,22 @@
+{
+  "drillId": "client-discovery-2",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Congratulations on the new site. What will it be used for, and how big is it compared with the other three? When you say not sure yet, what's still open for you: cost, timing, or who runs it?",
+      "rationale": "Open questions about the site's use and size, and explores what 'not sure yet' means before any quote."
+    },
+    {
+      "tier": "weak",
+      "text": "Great news. We'd be happy to quote for it. Shall I send you a price based on the other sites?",
+      "rationale": "Jumps to quoting with a closed question; learns nothing about the new site."
+    },
+    {
+      "tier": "off",
+      "practises": "closing",
+      "text": "That's great news. Let's put a site visit in the diary for the first week of March, and I'll bring a draft cleaning plan for you to review with your facilities lead.",
+      "rationale": "A concrete dated next step, but no questions: closing, not discovery."
+    }
+  ]
+}

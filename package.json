@@ -9,7 +9,8 @@
     "lint": "eslint app components lib tests vitest.config.ts",
     "test": "vitest run",
     "test:bundle": "vitest run tests/bundle.test.ts",
-    "eval:debrief": "node --import ./tests/eval/register.mjs tests/eval/debrief.eval.ts"
+    "eval:debrief": "node --import ./tests/eval/register.mjs tests/eval/debrief.eval.ts",
+    "eval:drill": "node --import ./tests/eval/register.mjs tests/eval/drill.eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.137.0",

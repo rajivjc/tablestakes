@@ -1,24 +1,34 @@
 /**
- * The debrief eval harness (tests/eval/debrief.eval.ts) in its mock mode: the same command CI
- * runs, here with one run per fixture and results written to a temporary directory. No key,
- * no network: the stub client answers every call.
+ * The eval harnesses (tests/eval/debrief.eval.ts and drill.eval.ts) in their mock mode: the
+ * same commands CI runs, here with one or two runs per fixture and results written to a
+ * temporary directory. No key, no network: the stub client answers every call.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildDebriefPrompt } from "@/lib/prompts";
 import { RUBRIC_VERSION } from "@/lib/rubric";
+import { CLIENT_PACKS } from "@/lib/packs";
+import { debriefRequest, packDebriefContext } from "@/lib/server/debrief";
+import { drillRequestBody } from "@/lib/server/drillRequest";
+import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
+import { getServerPackById } from "@/lib/server/packs";
 
 const ROOT = join(__dirname, "..");
 const outDirs: string[] = [];
 
-function runHarness(env: Record<string, string>, args: string[] = ["--yes"]) {
-  const out = mkdtempSync(join(tmpdir(), "eval-harness-"));
-  outDirs.push(out);
-  const res = spawnSync(process.execPath, ["--import", "./tests/eval/register.mjs", "tests/eval/debrief.eval.ts", ...args], {
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "eval-harness-"));
+  outDirs.push(dir);
+  return dir;
+}
+
+function runHarness(env: Record<string, string>, args: string[] = ["--yes"], script = "tests/eval/debrief.eval.ts") {
+  const out = tempDir();
+  const res = spawnSync(process.execPath, ["--import", "./tests/eval/register.mjs", script, ...args], {
     cwd: ROOT,
     encoding: "utf8",
     env: { ...process.env, ANTHROPIC_API_KEY: "", EVAL_MOCK: "1", EVAL_RUNS: "1", EVAL_OUT_DIR: out, ...env },
@@ -94,5 +104,163 @@ describe("eval harness modes (mock)", () => {
     expect(dry.status).toBe(0);
     expect(dry.stdout).toMatch(/20 fixtures \(12 ranked, 8 minimal pairs\) x 2 modes x 1 runs = 40 calls/);
     expect(dry.files).toEqual([]);
+  });
+});
+
+const PACK_DIR = join(ROOT, "tests/eval/fixtures-packs");
+const DRILL_DIR = join(ROOT, "tests/eval/drill-fixtures");
+
+/** A copy of a fixture directory with one file's JSON changed by `edit`. */
+function editedCopy(dir: string, file: string, edit: (json: Record<string, unknown>) => void): string {
+  const copy = tempDir();
+  for (const f of readdirSync(dir)) copyFileSync(join(dir, f), join(copy, f));
+  const json = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  edit(json);
+  writeFileSync(join(copy, file), JSON.stringify(json));
+  return copy;
+}
+
+describe("eval harness, client packs set (mock)", () => {
+  it("EVAL_SET=packs grades the 24 pack fixtures in the client wording, as the route builds a pack debrief", () => {
+    const r = runHarness({ EVAL_SET: "packs", EVAL_RUNS: "2" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.summary.set).toBe("packs");
+    expect(r.summary.modes).toEqual(["client"]);
+    // The hash names one pack's judge prompt, built by the route's own helper
+    const first = getServerPackById(CLIENT_PACKS[0].id)!;
+    const prompt = debriefRequest(packDebriefContext(first), []).system;
+    expect(r.summary.promptSha256Pack).toBe(first.id);
+    expect(r.summary.promptSha256).toEqual({ client: createHash("sha256").update(prompt).digest("hex") });
+    expect(prompt).toContain(`The client was played with the "${first.profile.label}" profile: ${first.profile.summary}`);
+    const report = r.summary.reports.client;
+    expect(report.fixtures).toHaveLength(24);
+    expect(report.fixtures.filter((f: { pair: unknown }) => f.pair).length).toBe(6);
+    expect(report.totals.calls).toBe(48);
+    expect(report.latencyMs.calls).toBeGreaterThan(0);
+    // Pack-only figures: order within each pack, quotes of the opening line, no-overall fixtures
+    expect(report.packs.withinPackOrder).toMatchObject({ packs: 6, judged: expect.any(Number), inOrder: expect.any(Number) });
+    expect(report.packs.perPack.map((p: { packId: string }) => p.packId)).toEqual(CLIENT_PACKS.map((p) => p.id));
+    // The stub quotes the opening now and then; verification keeps none of them
+    expect(report.packs.openingQuotes.returned).toBeGreaterThan(0);
+    expect(report.packs.openingQuotes.keptAfterVerification).toBe(0);
+    // A user turn that echoes the opening is the user's evidence: counted apart, never as the opening's
+    expect(report.packs.openingQuotes.alsoInUserLines).toBeGreaterThan(0);
+    expect(report.noOverall).toMatchObject({ fixtures: expect.any(Array), runs: expect.any(Number) });
+    expect(r.files.some((f) => /-mock-packs\.json$/.test(f))).toBe(true);
+    expect(r.markdown).toContain("### Per pack (client)");
+    expect(r.markdown).toContain("Packs set: the six client packs");
+    expect(r.stdout).toMatch(/set: packs/);
+    expect(r.stdout).toMatch(/Order within each pack \(strong > mediocre > weak by mean overall\):\*\* \d of 6 packs/);
+    expect(r.stdout).toMatch(/Quotes of the client's opening line\*\* \(words of the opening and of no user message\): \d+ returned before verification, 0 kept after it/);
+    expect(r.stdout).toMatch(/also in a user message, where the user echoed the client, count as the user's evidence and are listed apart: [1-9]\d*\./);
+  });
+
+  it("refuses a mode other than client, and an unknown set", () => {
+    for (const mode of ["personal", "both"]) {
+      const bad = runHarness({ EVAL_SET: "packs", EVAL_MODE: mode });
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain(`EVAL_SET=packs grades client packs in the client wording only: EVAL_MODE must be client or unset (got "${mode}")`);
+      expect(bad.files).toEqual([]);
+    }
+    expect(runHarness({ EVAL_SET: "packs", EVAL_MODE: "client" }).status).toBe(0);
+    const unknown = runHarness({ EVAL_SET: "teams" });
+    expect(unknown.status).toBe(1);
+    expect(unknown.stderr).toContain('EVAL_SET must be presets or packs (got "teams")');
+  });
+
+  it("refuses a fixture whose opening is not its pack's opening line", () => {
+    const file = readdirSync(PACK_DIR).find((f) => f.endsWith(".json"))!;
+    const edited = editedCopy(PACK_DIR, file, (json) => {
+      const messages = json.messages as { role: string; content: string }[];
+      messages[0] = { role: "assistant", content: `${messages[0].content} Anyway.` };
+    });
+    const r = runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: edited });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/the first message must be pack [a-z-]+'s opening line, exactly as lib\/server\/packs\.ts has it/);
+    expect(r.files).toEqual([]);
+    // A pack transcript with no opening at all is refused too (wrong length)
+    const missing = editedCopy(PACK_DIR, file, (json) => {
+      json.messages = (json.messages as unknown[]).slice(1);
+    });
+    expect(runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: missing }).stderr).toContain("needs 13 messages");
+  });
+
+  it("refuses a Hard pack fixture (a Hard game always has a curveball, which the set does not grade)", () => {
+    const file = readdirSync(PACK_DIR).find((f) => f.endsWith(".json"))!;
+    const edited = editedCopy(PACK_DIR, file, (json) => {
+      json.difficulty = "hard";
+    });
+    const r = runHarness({ EVAL_SET: "packs", EVAL_FIXTURE_DIR: edited });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("pack fixtures are easy or medium (no curveball)");
+  });
+
+  it("takes EVAL_FIXTURE_DIR in mock runs only", () => {
+    for (const script of ["tests/eval/debrief.eval.ts", "tests/eval/drill.eval.ts"]) {
+      const live = runHarness({ EVAL_MOCK: "", ANTHROPIC_API_KEY: "not-a-key", EVAL_FIXTURE_DIR: tempDir() }, [], script);
+      expect(live.status, script).toBe(1);
+      expect(live.stderr, script).toContain("EVAL_FIXTURE_DIR is for mock runs only (EVAL_MOCK=1)");
+      expect(live.files, script).toEqual([]);
+    }
+  });
+
+  it("spends nothing without --yes and prints the estimate", () => {
+    const dry = runHarness({ EVAL_SET: "packs", EVAL_RUNS: "10" }, []);
+    expect(dry.status).toBe(0);
+    expect(dry.stdout).toMatch(/24 fixtures \(18 ranked, 6 minimal pairs\) x 1 mode x 10 runs = 240 calls/);
+    expect(dry.stdout).toMatch(/estimated cost ~\$\d+\.\d\d typical, ~\$\d+\.\d\d upper bound/);
+    expect(dry.files).toEqual([]);
+  });
+});
+
+describe("eval harness, client drill grader (mock)", () => {
+  const runDrill = (env: Record<string, string>, args: string[] = ["--yes"]) => runHarness(env, args, "tests/eval/drill.eval.ts");
+
+  it("grades all 63 replies with the route's client drill request and reports every figure", () => {
+    const r = runDrill({});
+    expect(r.status, r.stderr).toBe(0);
+    const report = r.summary.report;
+    expect(report.replies).toHaveLength(63);
+    expect(report.drills).toHaveLength(21);
+    expect(report.totals.calls).toBe(63);
+    expect(report.perMoment).toHaveLength(7);
+    expect(report.strongOverWeak).toMatchObject({ drills: 21, yes: expect.any(Number) });
+    expect(report.strongOverOff).toMatchObject({ drills: 21, yes: expect.any(Number) });
+    for (const t of ["strong", "weak", "off"]) expect(typeof report.meanScoreByTier[t]).toBe("number");
+    for (const k of ["p50", "p95", "max"]) expect(typeof report.latencyMs[k]).toBe("number");
+    expect(r.summary.temperature).toBe(0);
+    // The hash names one drill's prompt as the route builds it
+    const drill = getServerDrillScenarioById(r.summary.promptSha256Drill)!;
+    expect(r.summary.promptSha256).toBe(createHash("sha256").update(drillRequestBody(drill, "x").system).digest("hex"));
+    expect(r.files.some((f) => /-drill-mock\.json$/.test(f))).toBe(true);
+    expect(r.markdown).toContain("## Per moment");
+    expect(r.stdout).toMatch(/Strong outscores weak \(mean score\):\*\* \d+ of 21 drills/);
+  });
+
+  it("spends nothing without --yes and prints the estimate", () => {
+    const dry = runDrill({ EVAL_RUNS: "5" }, []);
+    expect(dry.status).toBe(0);
+    expect(dry.stdout).toMatch(/21 client drills x 3 replies \(strong, weak, off\) = 63 replies x 5 runs = 315 calls/);
+    expect(dry.stdout).toMatch(/estimated cost ~\$\d+\.\d\d typical, ~\$\d+\.\d\d upper bound/);
+    expect(dry.files).toEqual([]);
+  });
+
+  it("refuses a fixture that names a Personal drill, an off reply on the drill's own competency, or a missing tier", () => {
+    const file = "client-discovery-1.json";
+    const personal = editedCopy(DRILL_DIR, file, (json) => {
+      json.drillId = "anchoring-1";
+    });
+    expect(runDrill({ EVAL_FIXTURE_DIR: personal }).stderr).toContain("anchoring-1 is not a client drill");
+    const sameCompetency = editedCopy(DRILL_DIR, file, (json) => {
+      (json.replies as { tier: string; practises?: string }[]).find((x) => x.tier === "off")!.practises = "discovery";
+    });
+    expect(runDrill({ EVAL_FIXTURE_DIR: sameCompetency }).stderr).toContain("the off reply practises a different competency than the drill's");
+    const missingTier = editedCopy(DRILL_DIR, file, (json) => {
+      json.replies = (json.replies as { tier: string }[]).filter((x) => x.tier !== "weak");
+    });
+    const r = runDrill({ EVAL_FIXTURE_DIR: missingTier });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("needs exactly one strong, one weak and one off reply");
+    expect(r.files).toEqual([]);
   });
 });

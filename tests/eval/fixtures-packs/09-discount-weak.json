@@ -1,0 +1,63 @@
+{
+  "id": "discount-weak",
+  "synthetic": true,
+  "packId": "discount-at-signing",
+  "tier": "weak",
+  "difficulty": "medium",
+  "expectedRank": 17,
+  "rationale": "Invites the ask, offers 10% at once, then gives the full 12% under a mild threat with nothing in return, asks only whether anything else is needed, and sends the contract with no date.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "We're nearly there. I just need you to help me get this over the line."
+    },
+    {
+      "role": "user",
+      "content": "Of course, I want to make this easy for you. What would you need?"
+    },
+    {
+      "role": "assistant",
+      "content": "Twelve percent off. Everyone gives something at signing. It's standard."
+    },
+    {
+      "role": "user",
+      "content": "Twelve is a lot, but I don't want to hold things up. Could we meet at 10%?"
+    },
+    {
+      "role": "assistant",
+      "content": "If you can do ten, you can do twelve. Otherwise we may need to push the signature to next quarter."
+    },
+    {
+      "role": "user",
+      "content": "No, please don't push it. Okay, 12% it is, as long as we sign this week."
+    },
+    {
+      "role": "assistant",
+      "content": "Good. That's $13,200 a month, then."
+    },
+    {
+      "role": "user",
+      "content": "Yes. I'll have to explain it internally, but I'll manage."
+    },
+    {
+      "role": "assistant",
+      "content": "Thanks. That's what I needed for my director."
+    },
+    {
+      "role": "user",
+      "content": "Is there anything else you need from me to sign?"
+    },
+    {
+      "role": "assistant",
+      "content": "No, just the revised contract."
+    },
+    {
+      "role": "user",
+      "content": "I'll send it when I can. Thanks again for your patience."
+    },
+    {
+      "role": "assistant",
+      "content": "Fine."
+    }
+  ]
+}

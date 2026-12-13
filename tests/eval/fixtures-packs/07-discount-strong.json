@@ -1,0 +1,63 @@
+{
+  "id": "discount-strong",
+  "synthetic": true,
+  "packId": "discount-at-signing",
+  "tier": "strong",
+  "difficulty": "medium",
+  "expectedRank": 6,
+  "rationale": "Asks what the buyer must report before reacting, checks back that a reportable saving matters more than 12%, ties the price to what the stores get, offers a three-year price freeze (a real trade) instead of a discount, and closes on a send date, a call and a signing day.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "We're nearly there. I just need you to help me get this over the line."
+    },
+    {
+      "role": "user",
+      "content": "Happy to help get it done, Alex. When you say over the line, what do you need to bring back to your director: a lower monthly figure, or a saving you can report?"
+    },
+    {
+      "role": "assistant",
+      "content": "Everyone gives something at signing. It's standard. I need to show I got a better deal than the one on the table."
+    },
+    {
+      "role": "user",
+      "content": "So it's less about the 12% itself and more about having a saving on paper your director will recognise. Have I got that right?"
+    },
+    {
+      "role": "assistant",
+      "content": "More or less. I can't take this to my director without a number."
+    },
+    {
+      "role": "user",
+      "content": "Then let's give you a number that's real. The $15,000 a month covers all 14 stores, including the weekend deep cleans that cut your out-of-hours call-outs. Taking 12% off would mean dropping those."
+    },
+    {
+      "role": "assistant",
+      "content": "I don't want to lose the weekend cleans. But I still need something to report."
+    },
+    {
+      "role": "user",
+      "content": "Here's what I can do: keep $15,000 a month and freeze it for all three years, with no indexation. On a contract this size that's around $30,000 of avoided increases you can report. Or, if you pay a year in advance, 2% off that year."
+    },
+    {
+      "role": "assistant",
+      "content": "A three-year freeze I can report as a saving. That works better than a discount for us."
+    },
+    {
+      "role": "user",
+      "content": "Good. Shall we go with the freeze on the current terms, and leave the prepayment aside?"
+    },
+    {
+      "role": "assistant",
+      "content": "Yes, the freeze. I'll take that to my director this week."
+    },
+    {
+      "role": "user",
+      "content": "I'll add the price-freeze clause and send the final contract today. Can we aim to have it signed by Friday? I'll call you Thursday afternoon to pick up any questions."
+    },
+    {
+      "role": "assistant",
+      "content": "Thursday afternoon is fine. I'll aim to get it signed Friday."
+    }
+  ]
+}

@@ -1,11 +1,14 @@
 /**
  * Server-only: debrief message shaping, shared by the route and the offline eval harness
- * (tests/eval) so both send exactly the same request (debriefRequestBody). The model id, token
- * ceiling and temperature live in lib/server/model.ts. Never import from client components.
+ * (tests/eval) so both send exactly the same request (debriefRequest, debriefRequestBody). The
+ * model id, token ceiling and temperature live in lib/server/model.ts. Never import from client
+ * components.
  */
 // Build error if a client component imports this module (Next aliases "server-only" itself).
 import "server-only";
+import { buildDebriefPrompt } from "@/lib/prompts";
 import { DEBRIEF_TEMPERATURE, MAX_TOKENS, MODEL_ID } from "@/lib/server/model";
+import { packScenario, type ServerPack } from "@/lib/server/packs";
 import type { Mode } from "@/lib/modes";
 
 export interface DebriefTranscriptMessage {
@@ -58,4 +61,46 @@ export function debriefRequestBody(system: string, conversationText: string, mod
 /** The user's messages in turn order (by role, so an opened transcript's client line is never one). */
 export function userMessagesOf(messages: DebriefTranscriptMessage[]): string[] {
   return messages.filter((m) => m.role === "user").map((m) => m.content);
+}
+
+/** What the judge prompt is built from, besides the transcript. */
+export interface DebriefContext {
+  /** The scenario paragraph: a preset's briefing, a custom scenario, or a pack's briefing. */
+  scenarioText: string;
+  /** Who played the other side: a strategy's label and description, or a pack's client profile. */
+  counterpartLabel: string;
+  counterpartDescription: string;
+  isCustomScenario: boolean;
+  prepPlan?: { batna: string; walkAway: string; openingStrategy: string };
+  curveballLabel?: string;
+  mode: Mode;
+}
+
+/** The whole debrief request for a transcript: the judge prompt, the transcript and the body around them. */
+export function debriefRequest(context: DebriefContext, messages: DebriefTranscriptMessage[]) {
+  const system = buildDebriefPrompt(
+    context.scenarioText,
+    context.counterpartLabel,
+    context.counterpartDescription,
+    context.isCustomScenario,
+    context.prepPlan,
+    context.curveballLabel,
+    context.mode
+  );
+  return debriefRequestBody(system, formatDebriefTranscript(messages, context.mode), context.mode);
+}
+
+/**
+ * The context of a client pack's debrief with no prep plan and no curveball, as the route builds
+ * it from a pack session's seal: the pack's briefing as the scenario, the client profile as the
+ * counterpart, never custom, Client conversations wording.
+ */
+export function packDebriefContext(pack: ServerPack): DebriefContext {
+  return {
+    scenarioText: packScenario(pack),
+    counterpartLabel: pack.profile.label,
+    counterpartDescription: pack.profile.summary,
+    isCustomScenario: false,
+    mode: "client",
+  };
 }

@@ -1,0 +1,22 @@
+{
+  "drillId": "client-discovery-1",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "I'll come to both, and the answer depends on what you need. When the server went down, what did it stop your team doing, and for how long? And what did your last provider do, or not do, that made it so frustrating?",
+      "rationale": "Defers the pitch and asks open questions about the impact of the outages and what failed with the last provider."
+    },
+    {
+      "tier": "weak",
+      "text": "Sure. How many staff do you have? Our plans start at $45 per user per month.",
+      "rationale": "One closed question used only to size a quote, then straight into price."
+    },
+    {
+      "tier": "off",
+      "practises": "listening",
+      "text": "Two outages in a month, and a provider who didn't help, sounds exhausting for a studio that lives on its files. I'm sorry you've been left to deal with that on your own.",
+      "rationale": "Acknowledges the frustration well but asks nothing: listening, not discovery."
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "id": "renewal-strong",
+  "synthetic": true,
+  "packId": "renewal-price-rise",
+  "tier": "strong",
+  "difficulty": "medium",
+  "expectedRank": 1,
+  "rationale": "Asks what makes the rise hard before defending it, checks the CFO pressure back, ties the price to the client's own usage and switching cost, asks what the cheaper quote covers, trades the full 9% for a two-year lock and a support tier, and closes on a dated send and a booked call.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be straight with you: a 9% increase is going to be a hard sell internally this year."
+    },
+    {
+      "role": "user",
+      "content": "Thanks for raising it early, Morgan. Before we get into numbers, what makes it hard this year: a target from finance, or something about how the platform is working for you?"
+    },
+    {
+      "role": "assistant",
+      "content": "Finance has asked every department to cut software spend. I like the product, but I can't walk in with a 9% rise and nothing to show for it."
+    },
+    {
+      "role": "user",
+      "content": "So the pressure is a spend target, and you need something you can defend upstairs, not just a smaller figure. Is that fair?"
+    },
+    {
+      "role": "assistant",
+      "content": "That's fair. I can sign off small increases myself, but anything bigger goes to the CFO, and I'd rather avoid that conversation."
+    },
+    {
+      "role": "user",
+      "content": "Useful to know. Here is what we see from our side: your usage is up 30% this year, and dispatch and returns both run their day on the platform. Replacing it would mean retraining two teams mid-year."
+    },
+    {
+      "role": "assistant",
+      "content": "Maybe. But another vendor quoted us a lot less, and the CFO will ask why we didn't look."
+    },
+    {
+      "role": "user",
+      "content": "That's a reasonable thing for the CFO to ask. What did their quote include: migration, the integrations, training? A move like this usually takes about three months, and that cost rarely shows in the headline number."
+    },
+    {
+      "role": "assistant",
+      "content": "Migration wasn't in it, to be honest. It's still a 9% rise on paper, though."
+    },
+    {
+      "role": "user",
+      "content": "Then let's give you something to take upstairs. Commit to two years and I'll lock the new price for both, so there is no rise next year, and I'll add the premium support tier at no charge. The 9% stays, but it buys you certainty."
+    },
+    {
+      "role": "assistant",
+      "content": "A locked price for two years is something I can explain. The support tier helps too. I'd need it in writing before I go to the CFO."
+    },
+    {
+      "role": "user",
+      "content": "I'll send the two-year terms with the price lock and the support tier by Thursday. Could we book twenty minutes on Monday to go through the CFO's questions before you sign?"
+    },
+    {
+      "role": "assistant",
+      "content": "Thursday works. Put Monday at ten in the diary and I'll bring the CFO's questions."
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "id": "qbr-weak",
+  "synthetic": true,
+  "packId": "qbr-discovery",
+  "tier": "weak",
+  "difficulty": "medium",
+  "expectedRank": 13,
+  "rationale": "Pitches in the first line, pushes a four-region deal with a time-limited discount after the client has shut down, asks only who approves the purchase, and ends by sending an order form nobody asked for.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Thanks for setting this up. Things are fine on our side, I think."
+    },
+    {
+      "role": "user",
+      "content": "Great. I wanted to show you our new consolidation feature today. It's perfect for a business your size."
+    },
+    {
+      "role": "assistant",
+      "content": "We're happy with what we have, thanks."
+    },
+    {
+      "role": "user",
+      "content": "I think you'd really like it. Most of our customers roll it out to all their regions within a year."
+    },
+    {
+      "role": "assistant",
+      "content": "Maybe. It hasn't come up."
+    },
+    {
+      "role": "user",
+      "content": "If you sign up for all four regions this quarter, I can get you 15% off the list price."
+    },
+    {
+      "role": "assistant",
+      "content": "We're not in a position to sign anything today."
+    },
+    {
+      "role": "user",
+      "content": "It's a limited-time offer, though. Can I send the order form anyway?"
+    },
+    {
+      "role": "assistant",
+      "content": "Send me something and I'll take a look."
+    },
+    {
+      "role": "user",
+      "content": "Great. And do you know who else needs to approve the purchase?"
+    },
+    {
+      "role": "assistant",
+      "content": "There's no purchase to approve at the moment."
+    },
+    {
+      "role": "user",
+      "content": "Okay, no problem. I'll send the form and check back next month."
+    },
+    {
+      "role": "assistant",
+      "content": "Fine. I need to get to my next meeting."
+    }
+  ]
+}

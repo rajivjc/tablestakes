@@ -23,6 +23,8 @@ import { CLIENT_PACKS, packBriefing } from "@/lib/packs";
 import { STANCE_REASON_MAX_WORDS } from "@/lib/momentum";
 import { buildClientDrillPrompt, clientDrillUserMessage, getDrillSystemPrompt } from "@/lib/prompts";
 import { DRILL_COMPETENCY, competencyInfo } from "@/lib/rubric";
+import { debriefRequest, packDebriefContext } from "@/lib/server/debrief";
+import { drillRequestBody } from "@/lib/server/drillRequest";
 
 const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
 
@@ -2690,3 +2692,99 @@ describe("the client opens a pack's conversation (open)", () => {
     expect(custom.status).toBe(400);
   });
 });
+
+/**
+ * The requests the offline evals reuse (tests/eval): the body the SDK receives for a pack debrief,
+ * a Personal debrief with a prep plan and a curveball, every client drill and a Personal drill.
+ * Each is pinned by SHA-256 of its JSON, taken before the request builders moved into shared
+ * helpers, so the route's requests stay byte-identical; and each equals what the shared helper
+ * builds, which is what the evals send.
+ */
+describe("requests shared with the evals (byte-identical)", () => {
+  type Msg = { role: "user" | "assistant"; content: string };
+  const sha = async (value: unknown) => (await import("node:crypto")).createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+  function mockAll() {
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":55,"reason":"Heard the value."}');
+      if (args.max_tokens === MAX_TOKENS.debrief) return text(JSON.stringify(DEBRIEF_JSON));
+      if (args.max_tokens === MAX_TOKENS.drill) return text(JSON.stringify(DRILL_JSON));
+      return text(JSON.stringify({ message: "Go on." }));
+    });
+  }
+
+  /** Open a pack, play six turns, send the debrief; returns the debrief request body and the transcript. */
+  async function packDebrief(packId: string) {
+    mockAll();
+    const opened = await (await POST(makeRequest({ type: "open", mode: "client", packId, difficulty: "medium" }))).json();
+    const messages: Msg[] = [{ role: "assistant", content: opened.message }];
+    const macs: string[] = [opened.replyMac];
+    for (let t = 1; t <= 6; t++) {
+      messages.push({ role: "user", content: `Ask ${t}` });
+      const r = await (await POST(makeRequest({ type: "turn", packId, turnNumber: t, messages, sessionToken: opened.sessionToken, replyMacs: macs }))).json();
+      messages.push({ role: "assistant", content: r.message });
+      macs.push(r.replyMac);
+    }
+    mockCreate.mockClear();
+    const res = await POST(
+      makeRequest({ type: "debrief", packId, isCustomScenario: false, messages, sessionToken: opened.sessionToken, replyMacs: macs })
+    );
+    expect(res.status).toBe(200);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    return { body: callArgs()[0], messages };
+  }
+
+  async function drillRequest(scenarioId: string, userResponse: string) {
+    mockAll();
+    mockCreate.mockClear();
+    const res = await POST(makeRequest(drillBody({ scenarioId, userResponse })));
+    expect(res.status).toBe(200);
+    return callArgs()[0];
+  }
+
+  const DRILL_REPLY = "What would a good outcome look like for you by the end of the quarter?";
+
+  it("a pack debrief, for every pack", async () => {
+    const bodies = [];
+    for (const pack of CLIENT_PACKS) {
+      const { body, messages } = await packDebrief(pack.id);
+      // What the pack eval sends for the same transcript
+      expect(body).toEqual(debriefRequest(packDebriefContext(getServerPackById(pack.id)!), messages));
+      bodies.push(body);
+    }
+    expect(await sha(bodies)).toBe(PACK_DEBRIEF_SHA);
+  });
+
+  it("a Personal debrief with a prep plan and a curveball", async () => {
+    mockCreate.mockResolvedValue(text(JSON.stringify(DEBRIEF_JSON)));
+    const res = await POST(
+      makeRequest(
+        debriefBody(
+          { prepPlan: { batna: "An offer at $170K", walkAway: "$165K", openingStrategy: "Anchor high with data" } },
+          { curveballId: CURVEBALLS[0].id, curveballTurn: 3, difficulty: "hard" }
+        )
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(await sha(callArgs()[0])).toBe(PERSONAL_DEBRIEF_SHA);
+  });
+
+  it("every client drill, and a Personal drill", async () => {
+    const client = [];
+    for (const s of DRILL_SCENARIOS.filter((d) => d.mode === "client")) {
+      const body = await drillRequest(s.id, DRILL_REPLY);
+      // What the drill eval sends for the same reply
+      expect(body).toEqual(drillRequestBody(getServerDrillScenarioById(s.id)!, DRILL_REPLY));
+      expect(body.temperature).toBe(0);
+      client.push(body);
+    }
+    expect(client).toHaveLength(21);
+    expect(await sha(client)).toBe(CLIENT_DRILL_SHA);
+    expect(await sha(await drillRequest("anchoring-1", DRILL_REPLY))).toBe(PERSONAL_DRILL_SHA);
+  });
+});
+
+const PACK_DEBRIEF_SHA = "b450529c6028f7c202cc33e6c83a3ebc19ab14a0df5ede53942a2cead5181f02";
+const PERSONAL_DEBRIEF_SHA = "b81253fc69b0cd5f21a645219638e9c9a1aebda3a6517dfa5ac028e74e594610";
+const CLIENT_DRILL_SHA = "292ba73b70bcf32aa4dd667d46f6b804396ba6331d5dd02d6a534470d9890014";
+const PERSONAL_DRILL_SHA = "933578dba11b8b3c149be294d03c9c8351cba697f17331a1f843244ae56e2b0f";

@@ -1,0 +1,63 @@
+{
+  "id": "service-weak",
+  "synthetic": true,
+  "packId": "service-recovery",
+  "tier": "weak",
+  "difficulty": "medium",
+  "expectedRank": 18,
+  "rationale": "Opens by blaming the client's content, defends the team's weekends, offers 'we'll try harder' as the plan, then waives the whole invoice to end the argument and leaves phase two to chance.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be honest, this has been a difficult couple of weeks on our side."
+    },
+    {
+      "role": "user",
+      "content": "To be fair, a lot of the delay came from your product content arriving late. We couldn't test without it."
+    },
+    {
+      "role": "assistant",
+      "content": "So this is our fault now?"
+    },
+    {
+      "role": "user",
+      "content": "I'm not saying that, but we can't take all the blame either. Our team worked weekends to get it out."
+    },
+    {
+      "role": "assistant",
+      "content": "My CEO doesn't care about your weekends. How do I know this won't happen again?"
+    },
+    {
+      "role": "user",
+      "content": "These things happen on software projects. We'll try harder next time."
+    },
+    {
+      "role": "assistant",
+      "content": "That isn't a plan. I think the final invoice should be waived."
+    },
+    {
+      "role": "user",
+      "content": "Okay, I really don't want to fall out over this. We'll waive the final invoice."
+    },
+    {
+      "role": "assistant",
+      "content": "Fine. And phase two?"
+    },
+    {
+      "role": "user",
+      "content": "I'm sure phase two will be smoother."
+    },
+    {
+      "role": "assistant",
+      "content": "I'm not sure. We may give phase two to another agency."
+    },
+    {
+      "role": "user",
+      "content": "That's a shame. Well, let us know what you decide."
+    },
+    {
+      "role": "assistant",
+      "content": "We will."
+    }
+  ]
+}

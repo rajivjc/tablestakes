@@ -1,0 +1,63 @@
+{
+  "id": "fee-strong",
+  "synthetic": true,
+  "packId": "fee-objection",
+  "tier": "strong",
+  "difficulty": "medium",
+  "expectedRank": 5,
+  "rationale": "Asks what the other quote covers and what the refresh must achieve, reflects that delivery risk is the real worry, explains where the gap comes from in outcomes, trades a lower fee for fixed scope with sign-offs and a late-delivery credit, asks what the approver needs, and closes with a dated plan and call.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll get to the point: your proposal is more than double the other quote we have."
+    },
+    {
+      "role": "user",
+      "content": "Thanks for being direct, Jordan. Before I respond on price, can I ask what the other quote covers, and what you most need this refresh to achieve?"
+    },
+    {
+      "role": "assistant",
+      "content": "It's one freelancer, identity and guidelines. We need the brand working on pack and in stores by autumn. And the last agency we used ran two months late."
+    },
+    {
+      "role": "user",
+      "content": "So the timing matters as much as the work, because a slip hit you last time. Is that the bigger worry, more than the fee itself?"
+    },
+    {
+      "role": "assistant",
+      "content": "It's both. But yes, if this runs late again it lands on me."
+    },
+    {
+      "role": "user",
+      "content": "That makes sense. The research phase is what stops the identity being redone once it reaches the shelf, and one designer can't run store testing inside twelve weeks. That's where most of the gap between the two quotes sits."
+    },
+    {
+      "role": "assistant",
+      "content": "I can see that. But I only have $40,000 approved, and $48,000 is a stretch."
+    },
+    {
+      "role": "user",
+      "content": "Then let's protect what matters to you. We fix the scope with sign-offs at weeks 4, 8 and 12, and if we miss one you get a 5% credit. On that basis I'd need $45,000, with the launch assets handed to your in-house team to finish."
+    },
+    {
+      "role": "assistant",
+      "content": "A credit if you're late is new. $45,000 is above what I have, but I could take it to my MD with that protection in it."
+    },
+    {
+      "role": "user",
+      "content": "What would your MD need to see to approve it? I can put the milestone plan and the credit terms on one page."
+    },
+    {
+      "role": "assistant",
+      "content": "A one-page plan with dates and the credit terms would do it. He'll want to see the research isn't padding."
+    },
+    {
+      "role": "user",
+      "content": "I'll send the one-pager, with the research plan and the three sign-off dates, by Wednesday. Can we pencil in Friday at two to confirm once your MD has seen it?"
+    },
+    {
+      "role": "assistant",
+      "content": "Friday at two works. If he's comfortable, we'll go ahead at $45,000."
+    }
+  ]
+}

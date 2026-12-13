@@ -1,0 +1,22 @@
+{
+  "drillId": "client-anchoring-3",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "It's a fair ask, but it isn't small: linking to your stock system is about three weeks of work, which is $21,000 at our rates. I'll write it up as a change request so you can see exactly what it covers.",
+      "rationale": "Puts a specific price and time on the change, justified by the work, without giving it away."
+    },
+    {
+      "tier": "weak",
+      "text": "It's a bit more than small, but I don't want to make a fuss. Maybe we can fold most of it in and charge a little extra?",
+      "rationale": "Hedges, gives most of it away, and names no number."
+    },
+    {
+      "tier": "off",
+      "practises": "listening",
+      "text": "So the stock link matters because your team wants to see live stock in the app without switching systems. I can see why it feels like a small step from where we are.",
+      "rationale": "Reflects the client's reason well but puts no price on it: listening, not positions."
+    }
+  ]
+}

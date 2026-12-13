@@ -1,0 +1,22 @@
+{
+  "drillId": "client-anchoring-2",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "The renewal is $16 per seat a month, so $2,400 a month for your 150 seats. It's up from $14 because storage and support costs both rose this year, and it keeps the same response times you have now.",
+      "rationale": "States the new price plainly with the total and the reason, no apology or unasked discount."
+    },
+    {
+      "tier": "weak",
+      "text": "I'm afraid it's going up a bit this year, sorry. It'll be around $16, but if that's a problem we can probably look at it.",
+      "rationale": "Apologises, hedges the figure and invites a discount in the same breath."
+    },
+    {
+      "tier": "off",
+      "practises": "discovery",
+      "text": "Before I give you the figure, how has the year gone on your side? Are you expecting the team to grow beyond 150?",
+      "rationale": "Open questions in place of the number: discovery, not positions."
+    }
+  ]
+}

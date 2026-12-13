@@ -238,7 +238,7 @@ const SEED = intEnv("EVAL_SEED", 1);
 const PRICE_IN = numEnv("EVAL_PRICE_INPUT_PER_MTOK", 1);
 const PRICE_OUT = numEnv("EVAL_PRICE_OUTPUT_PER_MTOK", 5);
 const CONFIRMED = process.argv.slice(2).includes("--yes");
-/** The pack whose judge prompt is hashed into a packs result (the prompt differs per pack; packs-context also hashes each fixture's). */
+/** The pack whose judge prompt is hashed into a packs result (the prompt differs per pack; packs-context hashes each fixture's instead). */
 const PROMPT_SHA_PACK = CLIENT_PACKS[0].id;
 
 // ---------- fixtures ----------
@@ -1070,15 +1070,16 @@ async function main() {
     rubricVersion: RUBRIC_VERSION,
     set: SET,
     modes: MODES,
-    // SHA-256 of each mode's judge prompt, so a result names the exact wording it measured: for
-    // presets, the reference inputs pinned in tests/debriefPrompt.test.ts; for packs, the prompt
-    // of one pack (promptSha256Pack), as the route builds it
-    promptSha256: Object.fromEntries(MODES.map((mode) => [mode, createHash("sha256").update(referencePrompt(mode)).digest("hex")])),
-    ...(PACK_SET ? { promptSha256Pack: PROMPT_SHA_PACK } : {}),
-    // Packs-context: each fixture's own judge prompt differs (its pack, and its curveball or plan)
+    // SHA-256 of the judge prompt, so a result names the exact wording it measured: for presets,
+    // each mode's prompt for the reference inputs pinned in tests/debriefPrompt.test.ts; for packs,
+    // the prompt of one pack (promptSha256Pack), as the route builds it. Packs-context grades no
+    // plain pack prompt, so it carries only each fixture's own (its pack, and its curveball or plan)
     ...(SET === "packs-context"
       ? { promptSha256PerFixture: Object.fromEntries(prepared.map((p) => [p.fixture.id, createHash("sha256").update(p.system).digest("hex")])) }
-      : {}),
+      : {
+          promptSha256: Object.fromEntries(MODES.map((mode) => [mode, createHash("sha256").update(referencePrompt(mode)).digest("hex")])),
+          ...(PACK_SET ? { promptSha256Pack: PROMPT_SHA_PACK } : {}),
+        }),
     runsPerFixture: RUNS,
     concurrency: CONCURRENCY,
     seed: MOCK ? SEED : undefined,

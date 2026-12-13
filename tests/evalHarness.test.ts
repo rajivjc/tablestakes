@@ -286,6 +286,9 @@ describe("eval harness, packs with a curveball or a plan (mock)", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.summary.set).toBe("packs-context");
     expect(r.summary.modes).toEqual(["client"]);
+    // No plain pack prompt is graded here, so the result names only each fixture's own prompt
+    expect(r.summary.promptSha256).toBeUndefined();
+    expect(r.summary.promptSha256Pack).toBeUndefined();
     // Each fixture's judge prompt is the one the route's helper builds for its pack and its curveball or plan
     for (const f of fixtures) {
       const pack = getServerPackById(f.packId)!;

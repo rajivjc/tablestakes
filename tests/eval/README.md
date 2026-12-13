@@ -274,7 +274,8 @@ quotes, opening quotes, latency; there are no minimal pairs):
 - **curveballs**: per Hard fixture its curveball, turn and mean overall, and whether the Hard
   fixtures' strong > mediocre > weak by mean overall
 - `promptSha256PerFixture`: the SHA-256 of each fixture's own judge prompt (each differs by pack
-  and by its curveball or plan), next to `promptSha256` for the plain prompt of one pack
+  and by its curveball or plan). The result has no `promptSha256` or `promptSha256Pack`: no fixture
+  in this set is graded with a plain pack prompt
 
 **Cost.** `EVAL_RUNS=10` is 60 calls: about $0.53 typical and $1.13 upper bound at $1/$5 per
 million tokens; the default 20 runs is 120 calls, about $1.06 and $2.26 (the harness prints the

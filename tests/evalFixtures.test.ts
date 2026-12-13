@@ -190,6 +190,24 @@ describe("pack fixtures with a curveball or a plan (debrief eval, EVAL_SET=packs
     }
   });
 
+  it("the client's reply on the curveball's turn brings it in, and no earlier reply does", () => {
+    // A word the curveball's arrival must use, per id of the three in this set. Messages open
+    // with the client's line, so the reply to turn t is at index 2t.
+    const cue: Record<string, RegExp> = {
+      "stakeholder-objection": /managing director/i,
+      "budget-cut": /budget/i,
+      "deadline-change": /earlier/i,
+    };
+    for (const f of hard) {
+      const word = cue[f.curveball!.id];
+      expect(word, `${f.id}: no cue word for ${f.curveball!.id}`).toBeDefined();
+      const at = 2 * f.curveball!.turn;
+      expect(f.messages[at].role, f.id).toBe("assistant");
+      expect(f.messages[at].content, f.id).toMatch(word);
+      for (let i = 0; i < at; i += 2) expect(f.messages[i].content, `${f.id} reply ${i}`).not.toMatch(word);
+    }
+  });
+
   it("the plan fixtures: one pack and one plan, followed, mixed and drifted from, never Hard", () => {
     expect(new Set(plan.map((f) => f.packId)).size).toBe(1);
     expect(new Set(plan.map((f) => JSON.stringify(f.prepPlan))).size).toBe(1);

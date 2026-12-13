@@ -82,6 +82,12 @@ describe("Privacy page (server render)", () => {
     expect(text).toMatch(/Pressing the mic counts as one event, with no labels at all/);
   });
 
+  it("says starting a game or the drills sends how many past games as a band, not the number", () => {
+    expect(text).toContain(
+      "Starting a game or the drills also says how many past games this browser has saved, as a band (none, 1-4 or 5+), not the number."
+    );
+  });
+
   it("names the fairness answer in the analytics paragraph as an anonymous daily count", () => {
     expect(text).toMatch(
       /Answering "Was this feedback fair\?" on a review counts as one event with your answer \(yes, partly or no\) and the mode, added to that day's anonymous total like the rest/

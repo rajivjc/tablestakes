@@ -35,7 +35,8 @@ const drillPayload = { score: 71, verdict: 'Solid anchor.', whatWorked: ['Specif
 /** Run the main flow; returns analytics logs, all requests, console errors. */
 // client: play a Client conversations pack; otherwise Personal mode (set in tablestakes-prefs before load).
 // fairAnswer: press that answer ("Yes" / "Partly" / "No") on the review's fairness question, then try another.
-async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false, openFail = false, fairAnswer = null } = {}) {
+// after: called with the page and the run's logs once the flow is done (browser still open); its result is returned as `after`.
+async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = false, debriefFail = false, guessPick = null, gpc = false, client = false, openFail = false, fairAnswer = null, after = null } = {}) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 1 });
   await ctx.addInitScript((mode) => {
@@ -172,8 +173,9 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
     await page.getByRole('button', { name: /History/ }).first().click().catch(() => {});
     await page.waitForTimeout(500);
   }
+  const afterResult = after ? await after(page, { analytics, events }) : null;
   await browser.close();
-  return { analytics, requests, errors, events, debriefErrorVisible, limitCardVisible, offerNoteVisible, openErrorVisible, fair };
+  return { analytics, requests, errors, events, debriefErrorVisible, limitCardVisible, offerNoteVisible, openErrorVisible, fair, after: afterResult };
 }
 
 const names = (logs) => logs.map((l) => l.split(' ')[1]);
@@ -187,7 +189,7 @@ expectTrue('order: landing_view, scenario_selected, start, turn_sent x6, debrief
   JSON.stringify(flow) === JSON.stringify(['landing_view', 'scenario_selected', 'start', ...Array(6).fill('turn_sent'), 'debrief_viewed']), flow.join(', '));
 expectTrue('landing_view {"src":"x"} logged once', a.analytics.filter((l) => l.startsWith('[analytics] landing_view')).join('|') === '[analytics] landing_view {"src":"x"}');
 expectTrue('scenario_selected is custom', a.analytics.includes('[analytics] scenario_selected {"kind":"custom"}'));
-expectTrue('start mode skip', a.analytics.includes('[analytics] start {"mode":"skip"}'));
+expectTrue('start mode skip, history none (a fresh browser)', a.analytics.includes('[analytics] start {"mode":"skip","history":"none"}'));
 const turns = a.analytics.filter((l) => l.startsWith('[analytics] turn_sent')).map((l) => JSON.parse(l.slice(l.indexOf('{'))).n);
 expectTrue('turn_sent n = 1..6', JSON.stringify(turns) === '[1,2,3,4,5,6]', JSON.stringify(turns));
 expectTrue('debrief_viewed has score_bucket 60-79 and difficulty', a.analytics.includes('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium","mode":"personal"}'));
@@ -214,7 +216,7 @@ console.log('── Drill flow and a 429 ──');
 const d = await runFlow('?debug_analytics=1', { drill: true });
 expectTrue('drill: start{drill}, drill_started, drill_completed',
   JSON.stringify(d.analytics.slice(1)) === JSON.stringify([
-    '[analytics] start {"mode":"drill"}',
+    '[analytics] start {"mode":"drill","history":"none"}',
     '[analytics] drill_started {"type":"anchoring"}',
     '[analytics] drill_completed {"type":"anchoring","score_bucket":"60-79"}',
   ]), d.analytics.slice(1).join(' | '));
@@ -229,7 +231,7 @@ expectTrue('debrief 500: api_error {debrief} then debrief_failed, no debrief_vie
   df.analytics.indexOf('[analytics] api_error {"kind":"debrief"}') < df.analytics.indexOf('[analytics] debrief_failed {}') &&
   !df.analytics.some((l) => l.includes('debrief_viewed')), df.analytics.slice(-3).join(' | '));
 const pf = await runFlow('?debug_analytics=1', { planFirst: true });
-expectTrue('Plan first on: CTA logs start {"mode":"prep"} once', pf.analytics.filter((l) => l.startsWith('[analytics] start ')).join('|') === '[analytics] start {"mode":"prep"}', pf.analytics.filter((l) => l.includes(' start ')).join(' | '));
+expectTrue('Plan first on: CTA logs start {"mode":"prep","history":"none"} once', pf.analytics.filter((l) => l.startsWith('[analytics] start ')).join('|') === '[analytics] start {"mode":"prep","history":"none"}', pf.analytics.filter((l) => l.includes(' start ')).join(' | '));
 expectTrue('Plan first on: turns and debrief still logged', pf.analytics.filter((l) => l.includes('turn_sent')).length === 6 && pf.analytics.some((l) => l.includes('debrief_viewed')));
 
 const g = await runFlow('?debug_analytics=1', { guessPick: 'Evasive' });
@@ -259,6 +261,8 @@ const cflow = names(c.analytics).filter((x) => ['landing_view', 'scenario_select
 expectTrue('client: landing_view, scenario_selected, start, turn_sent x6, debrief_viewed',
   JSON.stringify(cflow) === JSON.stringify(['landing_view', 'scenario_selected', 'start', ...Array(6).fill('turn_sent'), 'debrief_viewed']), cflow.join(', '));
 expectTrue('client: scenario_selected is a pack', c.analytics.includes('[analytics] scenario_selected {"kind":"pack"}'));
+expectTrue('client: start {"mode":"skip","history":"none"} once', c.analytics.filter((l) => l.startsWith('[analytics] start ')).join('|') === '[analytics] start {"mode":"skip","history":"none"}',
+  c.analytics.filter((l) => l.startsWith('[analytics] start ')).join(' | '));
 expectTrue('client: debrief_viewed carries mode "client"', c.analytics.includes('[analytics] debrief_viewed {"score_bucket":"60-79","difficulty":"medium","mode":"client"}'));
 expectTrue('client: no strategy guess, no Week Pass events', !c.analytics.some((l) => /strategy_guessed|pass_offer/.test(l)));
 expectTrue('client: sent events equal the logged events', JSON.stringify(sent(c).map(asLog)) === JSON.stringify(c.analytics));
@@ -306,6 +310,76 @@ expectTrue('no fairness answer, no feedback_fair event', ![a, c].some((run) => r
   expectTrue('setup footer: Send feedback is the same mailto, 44px tall', (await link.getAttribute('href')) === MAILTO && !!box && box.height >= 44,
     `${await link.getAttribute('href')} ${box && box.height}`);
   await browser.close();
+}
+
+// ── HIST-1: the start event's history band, from this browser's saved games (replays not counted) ──
+console.log('── HIST-1. start carries this browser\'s saved games as a band ──');
+{
+  // After one finished game: open the drills (band 1-4); then the same game plus four replays of it
+  // (still 1-4: replays are not counted); then five games (5+), from the drills and from a new game.
+  const startsSince = (analytics, from) => analytics.slice(from).filter((l) => l.startsWith('[analytics] start '));
+  const h = await runFlow('?debug_analytics=1', {
+    after: async (page, { analytics, events }) => {
+      const out = {};
+      const reopen = async () => { await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(300); };
+      const drills = async () => {
+        const from = analytics.length;
+        await page.getByRole('button', { name: /One-move drills/ }).click(); await page.waitForTimeout(400);
+        return startsSince(analytics, from);
+      };
+      out.saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').length);
+      await reopen();
+      out.oneGame = await drills();
+      // Four replays of the saved game, made from the game the app itself saved
+      out.withReplays = await page.evaluate(() => {
+        const [g] = JSON.parse(localStorage.getItem('tablestakes_sessions'));
+        const replays = [1, 2, 3, 4].map((i) => ({ ...g, id: `${g.id}-r${i}`, replayFromTurn: 2, replayOf: g.id }));
+        localStorage.setItem('tablestakes_sessions', JSON.stringify([...replays, g]));
+        return JSON.parse(localStorage.getItem('tablestakes_sessions')).length;
+      });
+      await reopen();
+      out.replaysIgnored = await drills();
+      // The app read the four replays back (they are shown in History, under their game), so the
+      // band above left them out rather than storage dropping them
+      await reopen();
+      await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(500);
+      out.replayTags = await page.getByTestId('replay-tag').count();
+      await page.evaluate(() => {
+        const all = JSON.parse(localStorage.getItem('tablestakes_sessions'));
+        const g = all.find((s) => s.replayFromTurn === undefined);
+        const games = [1, 2, 3, 4].map((i) => ({ ...g, id: `${g.id}-g${i}` }));
+        localStorage.setItem('tablestakes_sessions', JSON.stringify([...all, ...games]));
+      });
+      await reopen();
+      out.fiveGames = await drills();
+      await reopen();
+      const from = analytics.length;
+      await page.locator('textarea').first().fill(`Custom scenario ${TOKEN}: a second lease negotiation.`);
+      await page.getByRole('button', { name: 'Start negotiation', exact: true }).click(); await page.waitForTimeout(700);
+      out.fiveGamesGame = startsSince(analytics, from);
+      out.startBodies = events.filter((b) => b.includes('"e":"start"'));
+      return out;
+    },
+  });
+  const x = h.after;
+  console.log('    ' + JSON.stringify(x));
+  expectTrue('HIST-1: the finished game was saved', x.saved === 1, String(x.saved));
+  expectTrue('HIST-1: one saved game → start {"mode":"drill","history":"1-4"}', x.oneGame.join('|') === '[analytics] start {"mode":"drill","history":"1-4"}', x.oneGame.join(' | '));
+  expectTrue('HIST-1: one game and four replays of it → still 1-4 (replays not counted)',
+    x.withReplays === 5 && x.replayTags === 4 && x.replaysIgnored.join('|') === '[analytics] start {"mode":"drill","history":"1-4"}',
+    `${x.withReplays} saved, ${x.replayTags} replays in History; ${x.replaysIgnored.join(' | ')}`);
+  expectTrue('HIST-1: five saved games → 5+ from the drills', x.fiveGames.join('|') === '[analytics] start {"mode":"drill","history":"5+"}', x.fiveGames.join(' | '));
+  expectTrue('HIST-1: five saved games → 5+ from a new game', x.fiveGamesGame.join('|') === '[analytics] start {"mode":"skip","history":"5+"}', x.fiveGamesGame.join(' | '));
+  expectTrue('HIST-1: each start is sent as exactly {e, p} with mode and history, nothing else',
+    JSON.stringify(x.startBodies) === JSON.stringify([
+      '{"e":"start","p":{"mode":"skip","history":"none"}}',
+      '{"e":"start","p":{"mode":"drill","history":"1-4"}}',
+      '{"e":"start","p":{"mode":"drill","history":"1-4"}}',
+      '{"e":"start","p":{"mode":"drill","history":"5+"}}',
+      '{"e":"start","p":{"mode":"skip","history":"5+"}}',
+    ]), x.startBodies.join(' | '));
+  expectTrue(`HIST-1: token "${TOKEN}" never sent`, !h.events.some((b) => b.includes(TOKEN)));
+  expectTrue('HIST-1: no invalid events dropped, no console errors', !h.analytics.some((l) => l.includes('dropped invalid')) && h.errors.length === 0, h.errors.slice(0, 3).join(' | '));
 }
 
 // ── 4 + 5: no debug ──

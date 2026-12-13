@@ -195,7 +195,9 @@ export default function PrivacyPage() {
               We count how the app is used, as anonymous daily totals. When you do certain things,
               such as finishing a game, opening history or pressing a button on the debrief, your
               browser sends our own server the name of that event and a few fixed labels (for
-              example the difficulty, the mode, or a score band like 60-79). The server adds one to that
+              example the difficulty, the mode, or a score band like 60-79). Starting a game or the
+              drills also says how many past games this browser has saved, as a band (none, 1-4 or
+              5+), not the number. The server adds one to that
               day&apos;s total in the Supabase database and stores nothing else: no IP address, no
               cookie or id, no time of day and nothing you typed, said or the AI wrote. Pressing the
               mic counts as one event, with no labels at all. Answering &quot;Was this feedback

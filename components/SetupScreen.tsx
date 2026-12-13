@@ -6,7 +6,6 @@ import { MODE_LABELS, MODES } from "@/lib/modes";
 import { STRATEGIES } from "@/lib/strategies";
 import { DIFFICULTIES } from "@/lib/difficulty";
 import { TOTAL_TURNS } from "@/lib/config";
-import { track } from "@/lib/analytics";
 import { presetsFor } from "@/lib/game";
 import type { GameController } from "@/lib/useGame";
 import ScoreDial from "@/components/ScoreDial";
@@ -40,6 +39,7 @@ export default function SetupScreen({ game }: { game: GameController }) {
     lastGame,
     drillRec,
     startDrill,
+    trackStart,
     selectPreset,
     handleScenarioChange,
     clearScenario,
@@ -172,7 +172,7 @@ export default function SetupScreen({ game }: { game: GameController }) {
               {drillRec && drillRec.rule !== "default" && (
                 <button
                   onClick={() => {
-                    track("start", { mode: "drill" });
+                    trackStart("drill");
                     startDrill(drillRec.type, drillRec.scenarioId);
                   }}
                   className="min-h-[44px] -my-1 text-left text-xs font-mono text-accent hover:text-accent-bright transition-colors underline decoration-accent/40 underline-offset-4"

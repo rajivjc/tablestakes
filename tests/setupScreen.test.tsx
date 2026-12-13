@@ -40,6 +40,7 @@ function setup(mode: Mode, over: Partial<GameController> = {}): string {
     togglePlanFirst: noop,
     startFromSetup: noop,
     startDrillPicker: noop,
+    trackStart: noop,
     updateSetup: noop,
     ...over,
   } as unknown as GameController;

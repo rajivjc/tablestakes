@@ -15,14 +15,16 @@ import ScoreDial from "@/components/ScoreDial";
 export const POSITIONING_LINE = "Practice the conversation. Get feedback you can check.";
 
 /**
- * Setup, in reading order (one column on phones): the resume banner; the intro (hero, mode,
- * return strip, example); the form (the scenario or client pack, the opponent in Personal,
- * difficulty, then Plan first and Start in the sticky bar); "How this works" and the drills
- * link; the legal links. From lg the intro and the "How this works" block share the left
- * column, the form takes the right, and the legal links run under both, so the left column
- * fills the first viewport (beside a long form, it is still blank below the drills link at the
- * end of the scroll). Placement only: the DOM keeps the phone order, so the tab order follows
- * the phone reading order (from lg: intro, the form, then How this works on the left).
+ * Setup, in reading order on phones (one column, the same order and spacing as before the
+ * desktop grid, in both modes): the resume banner; the intro (hero, mode, return strip,
+ * example); the form (the scenario or client pack, the opponent in Personal, difficulty);
+ * "How this works"; the sticky bar with Plan first and Start; the drills link; the legal links.
+ * From lg the intro, How this works and the drills link share the left column, the form and
+ * the Start bar (still sticky) take the right, and the legal links run under both, so the left
+ * column fills the first viewport (beside a long form, it is still blank below the drills link
+ * at the end of the scroll). Placement only: the DOM keeps the phone order and nothing is
+ * rendered twice, so from lg the tab order runs intro, the form, How this works (left), Plan
+ * first and Start (right), the drills link (left), the legal links.
  */
 export default function SetupScreen({ game }: { game: GameController }) {
   const {
@@ -101,12 +103,13 @@ export default function SetupScreen({ game }: { game: GameController }) {
         </div>
       )}
 
-      {/* Phones: one column in DOM order. From lg: the intro (row 1) and "How this works" (row 2)
-          on the left, the form on the right across both rows (the second row takes whatever
-          height the form needs beyond the intro), the legal links under both. */}
+      {/* Phones: one column in DOM order, the order setup had before the grid. From lg, five rows:
+          left, the intro (1), How this works (2) and the drills link (3, its area running on into
+          4); right, the form (1-3; row 3 takes whatever height the form needs beyond the intro and
+          How this works) and the sticky Start bar (4); the legal links under both (5). */}
       <div
         data-testid="setup-grid"
-        className="space-y-8 lg:space-y-0 lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:grid-rows-[auto_1fr_auto] lg:gap-x-12 lg:gap-y-8 lg:items-start"
+        className="space-y-8 lg:space-y-0 lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:grid-rows-[auto_auto_1fr_auto_auto] lg:gap-x-12 lg:gap-y-8 lg:items-start"
       >
         {/* Left column on desktop, top: hero, mode, return strip, example */}
         <div data-testid="setup-intro" data-setup-column="" className="space-y-8 lg:col-start-1 lg:row-start-1">
@@ -215,8 +218,8 @@ export default function SetupScreen({ game }: { game: GameController }) {
 
         </div>
 
-        {/* Right column on desktop, both rows: what to practise, then start */}
-        <div data-testid="setup-form" data-setup-column="" className="space-y-8 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+        {/* Right column on desktop, rows 1-3: what to practise (the Start bar follows in row 4) */}
+        <div data-testid="setup-form" data-setup-column="" className="space-y-8 lg:col-start-2 lg:row-start-1 lg:row-span-3">
           {/* Scenario Selection */}
           <section className="space-y-3">
             <label className="text-xs font-mono text-muted tracking-wider uppercase block">
@@ -421,121 +424,122 @@ export default function SetupScreen({ game }: { game: GameController }) {
               {difficulty === "hard" && " Expect one surprise."}
             </p>
           </section>
+        </div>
 
-          {/* Sticky CTA bar */}
-          <div className="sticky bottom-0 z-40 -mx-4 px-4 pt-3 bg-surface border-t border-subtle/30 pb-[env(safe-area-inset-bottom)]">
-            <div className="pb-3 space-y-3">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={planFirst}
-                onClick={togglePlanFirst}
-                className="w-full min-h-[44px] flex items-center gap-3 text-left"
+        {/* How this works (collapsible): on phones it closes the form, above the Start bar; from
+            lg it sits in the left column under the intro. */}
+        <details data-testid="setup-how" className="group lg:col-start-1 lg:row-start-2">
+          <summary className="min-h-[44px] text-xs font-mono text-muted tracking-wider uppercase cursor-pointer hover:text-gray-400 transition-colors flex items-center gap-1.5">
+            <span className="transition-transform group-open:rotate-90">
+              ▸
+            </span>
+            How this works
+          </summary>
+          <div className="mt-3 space-y-2 text-sm text-gray-400 pl-4 border-l border-subtle">
+            {isClient ? (
+              <>
+                <p>
+                  You have {TOTAL_TURNS} exchanges with an AI client who has a hidden brief: a
+                  real concern, limits and objections. A stance meter shows how open they are
+                  after each reply.
+                </p>
+                <p>
+                  At the end you get a scorecard of six competencies with your own words as
+                  evidence, rewrites of your weakest lines, and turn-by-turn notes. Then the
+                  client&apos;s profile is revealed. It is practice feedback, not a performance
+                  rating.
+                </p>
+              </>
+            ) : (
+              <>
+                <p>
+                  You negotiate for {TOTAL_TURNS} rounds against an AI opponent. A momentum
+                  meter tracks who has the upper hand after each exchange.
+                </p>
+                <p>
+                  When the negotiation ends, you get a scorecard of six
+                  competencies with your own words as evidence, rewrites of
+                  your weakest lines, and turn-by-turn notes. If you chose
+                  Random, the opponent&apos;s strategy is revealed.
+                </p>
+              </>
+            )}
+            <p>
+              Your sessions are saved locally so you can track your progress
+              over time.
+            </p>
+            <Link
+              href="/about"
+              className="inline-block py-1 text-xs font-mono text-gray-400 hover:text-accent transition-colors tracking-wide uppercase underline decoration-subtle underline-offset-4"
+            >
+              How it&apos;s built &rarr;
+            </Link>
+          </div>
+        </details>
+
+        {/* Sticky CTA bar: on phones after How this works, pinned to the viewport bottom while the
+            page scrolls; from lg in the right column under the form. A grid item sticks within the
+            whole grid, so it stays pinned beside the form from the first viewport down. */}
+        <div data-testid="setup-bar" className="sticky bottom-0 z-40 -mx-4 px-4 pt-3 bg-surface border-t border-subtle/30 pb-[env(safe-area-inset-bottom)] lg:col-start-2 lg:row-start-4">
+          <div className="pb-3 space-y-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={planFirst}
+              onClick={togglePlanFirst}
+              className="w-full min-h-[44px] flex items-center gap-3 text-left"
+            >
+              <span
+                className={`relative shrink-0 w-9 h-5 rounded-full border transition-colors ${
+                  planFirst ? "bg-accent/80 border-accent" : "bg-surface-raised border-subtle"
+                }`}
               >
                 <span
-                  className={`relative shrink-0 w-9 h-5 rounded-full border transition-colors ${
-                    planFirst ? "bg-accent/80 border-accent" : "bg-surface-raised border-subtle"
+                  className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full transition-transform ${
+                    planFirst ? "translate-x-4 bg-surface" : "bg-muted"
                   }`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full transition-transform ${
-                      planFirst ? "translate-x-4 bg-surface" : "bg-muted"
-                    }`}
-                  />
-                </span>
-                <span className="text-xs text-gray-400 leading-snug">
-                  {isClient
-                    ? "Plan first: set your fallback and your limit, and the review checks you against them"
-                    : "Plan first: set your walk-away and BATNA, and we'll grade you against it"}
-                </span>
-              </button>
-              <button
-                onClick={startFromSetup}
-                disabled={!scenario.trim()}
-                className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
-              >
-                {isClient ? "Start conversation" : "Start negotiation"}
-              </button>
-              {!scenario.trim() && (
-                <p className="text-xs text-muted text-center">
-                  {isClient ? "Pick a client conversation or write your own." : "Write a scenario or pick one above."}
-                </p>
-              )}
-            </div>
+                />
+              </span>
+              <span className="text-xs text-gray-400 leading-snug">
+                {isClient
+                  ? "Plan first: set your fallback and your limit, and the review checks you against them"
+                  : "Plan first: set your walk-away and BATNA, and we'll grade you against it"}
+              </span>
+            </button>
+            <button
+              onClick={startFromSetup}
+              disabled={!scenario.trim()}
+              className="btn-primary w-full py-3.5 rounded-lg text-sm tracking-wide"
+            >
+              {isClient ? "Start conversation" : "Start negotiation"}
+            </button>
+            {!scenario.trim() && (
+              <p className="text-xs text-muted text-center">
+                {isClient ? "Pick a client conversation or write your own." : "Write a scenario or pick one above."}
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Left column on desktop, under the intro: how it works and the drills link. On phones
-            they follow the Start bar. */}
-        <div data-testid="setup-more" data-setup-column="" className="space-y-4 lg:col-start-1 lg:row-start-2">
-          {/* How this works (collapsible) */}
-          <details className="group">
-            <summary className="min-h-[44px] text-xs font-mono text-muted tracking-wider uppercase cursor-pointer hover:text-gray-400 transition-colors flex items-center gap-1.5">
-              <span className="transition-transform group-open:rotate-90">
-                ▸
-              </span>
-              How this works
-            </summary>
-            <div className="mt-3 space-y-2 text-sm text-gray-400 pl-4 border-l border-subtle">
-              {isClient ? (
-                <>
-                  <p>
-                    You have {TOTAL_TURNS} exchanges with an AI client who has a hidden brief: a
-                    real concern, limits and objections. A stance meter shows how open they are
-                    after each reply.
-                  </p>
-                  <p>
-                    At the end you get a scorecard of six competencies with your own words as
-                    evidence, rewrites of your weakest lines, and turn-by-turn notes. Then the
-                    client&apos;s profile is revealed. It is practice feedback, not a performance
-                    rating.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p>
-                    You negotiate for {TOTAL_TURNS} rounds against an AI opponent. A momentum
-                    meter tracks who has the upper hand after each exchange.
-                  </p>
-                  <p>
-                    When the negotiation ends, you get a scorecard of six
-                    competencies with your own words as evidence, rewrites of
-                    your weakest lines, and turn-by-turn notes. If you chose
-                    Random, the opponent&apos;s strategy is revealed.
-                  </p>
-                </>
-              )}
-              <p>
-                Your sessions are saved locally so you can track your progress
-                over time.
-              </p>
-              <Link
-                href="/about"
-                className="inline-block py-1 text-xs font-mono text-gray-400 hover:text-accent transition-colors tracking-wide uppercase underline decoration-subtle underline-offset-4"
-              >
-                How it&apos;s built &rarr;
-              </Link>
-            </div>
-          </details>
+        {/* Secondary: drills. On phones after the Start bar; from lg under How this works on the
+            left (16px under it, the row gap less 16px), its area running beside the Start bar's row. */}
+        <button
+          data-testid="setup-drills"
+          onClick={startDrillPicker}
+          className="w-full text-left px-4 py-3 rounded-lg border border-subtle hover:border-muted transition-colors flex items-center justify-between gap-3 lg:col-start-1 lg:row-start-3 lg:row-span-2 lg:self-start lg:!-mt-4"
+        >
+          <span className="text-sm text-gray-300">
+            {isClient ? "Short on time? Practice one moment" : "Short on time? One-move drills"}
+          </span>
+          <span className="text-muted" aria-hidden="true">&rarr;</span>
+        </button>
 
-          {/* Secondary: drills */}
-          <button
-            onClick={startDrillPicker}
-            className="w-full text-left px-4 py-3 rounded-lg border border-subtle hover:border-muted transition-colors flex items-center justify-between gap-3"
-          >
-            <span className="text-sm text-gray-300">
-              {isClient ? "Short on time? Practice one moment" : "Short on time? One-move drills"}
-            </span>
-            <span className="text-muted" aria-hidden="true">&rarr;</span>
-          </button>
-        </div>
-
-        {/* Legal footer, under both columns on desktop. Its links are 44px tall, so on phones it
-            sits 16px under the drills link (the column's 32px is overridden) and still reads apart. */}
+        {/* Legal footer: on phones 32px under the drills link, as before; from lg centred under both
+            columns. */}
         <nav
           aria-label="Legal"
           data-testid="setup-footer"
-          className="!mt-4 flex items-center justify-center gap-2 font-mono text-[11px] text-muted lg:!mt-0 lg:col-span-2 lg:row-start-3"
+          className="flex items-center justify-center gap-2 font-mono text-[11px] text-muted lg:col-span-2 lg:row-start-5"
         >
           <Link href="/privacy" className="min-h-[44px] inline-flex items-center px-1 hover:text-accent transition-colors">
             Privacy

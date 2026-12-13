@@ -358,7 +358,7 @@ async function setupGaps(p) {
     const box = el => { const r = el.getBoundingClientRect(); return { top: r.top + scrollY, bottom: r.bottom + scrollY, left: r.left, right: r.right, h: r.height }; };
     const byId = id => document.querySelector(`[data-testid="${id}"]`);
     const footer = box(byId('setup-footer'));
-    const above = ['setup-intro', 'setup-form', 'setup-more'].map(id => box(byId(id))).filter(b => b.bottom <= footer.top + 1);
+    const above = ['setup-intro', 'setup-form', 'setup-how', 'setup-bar', 'setup-drills'].map(id => box(byId(id))).filter(b => b.bottom <= footer.top + 1);
     const aboveFooter = Math.round(footer.top - Math.max(...above.map(b => b.bottom)));
     const belowFooter = Math.round(document.documentElement.scrollHeight - footer.bottom);
     // Largest gap between vertically consecutive, horizontally overlapping blocks
@@ -373,10 +373,11 @@ async function setupGaps(p) {
         if (gap > maxGap) { maxGap = Math.round(gap); where = (bs[i].el.dataset.testid || bs[i].el.tagName) + ':' + bs[i].el.textContent.trim().slice(0, 20); }
       }
     }
-    // The left column's tail from lg: the blank between How this works and the footer while the
-    // form runs on beside it (not a gap between blocks, so maxGap cannot see it; tracked, §5 #108)
-    const more = box(byId('setup-more')), form = box(byId('setup-form'));
-    const leftTail = more.right <= form.left + 1 ? Math.round(footer.top - more.bottom) : null;
+    // The left column's tail from lg: the blank between the drills link and the footer while the
+    // form and the Start bar run on beside it (not a gap between blocks, so maxGap cannot see it;
+    // tracked, §5 #108)
+    const drills = box(byId('setup-drills')), form = box(byId('setup-form'));
+    const leftTail = drills.right <= form.left + 1 ? Math.round(footer.top - drills.bottom) : null;
     window.scrollTo({ top: 0, behavior: 'instant' });
     return { aboveFooter, belowFooter, maxGap, where, footerH: Math.round(footer.h), leftTail };
   });
@@ -408,6 +409,32 @@ async function positioningLine(p) {
   });
 }
 
+// FLOW: the setup blocks in document coordinates with the page scrolled to the bottom (the sticky
+// Start bar in its own slot), and at the top of the page the bar's viewport bottom (pinned there
+// while the form runs on below the fold).
+async function setupFlow(p) {
+  return p.evaluate(() => {
+    const ids = ['setup-intro', 'setup-form', 'setup-how', 'setup-bar', 'setup-drills', 'setup-footer'];
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    const boxes = Object.fromEntries(ids.map(id => { const r = document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+      return [id.slice(6), { x: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top + scrollY), bottom: Math.round(r.bottom + scrollY) }]; }));
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const bar = document.querySelector('[data-testid="setup-bar"]').getBoundingClientRect();
+    return { ...boxes, pinned: { barBottom: Math.round(bar.bottom), vh: innerHeight } };
+  });
+}
+// Phones, both modes, as before the desktop grid: the form's fields, How this works, the Start
+// bar, the drills link, the footer, one under the other in one column; the bar pinned to the
+// viewport bottom at the top of the page.
+const phoneFlowOk = (f) => f.form.bottom <= f.how.top && f.how.bottom <= f.bar.top && f.bar.bottom <= f.drills.top && f.drills.bottom <= f.footer.top &&
+  [f.how, f.drills, f.footer].every(b => Math.abs(b.x - f.form.x) <= 1) && Math.abs(f.pinned.barBottom - f.pinned.vh) <= 1;
+// From lg: How this works and the drills link under the intro on the left (16px apart); the Start
+// bar in the right column, under the form, as wide as before (the form plus its 16px bleed each
+// side), pinned to the viewport bottom at the top of the page; the footer under both.
+const deskFlowOk = (f) => f.how.x === f.intro.x && f.drills.x === f.intro.x && f.how.top >= f.intro.bottom && f.how.top - f.intro.bottom <= 40 &&
+  f.drills.top >= f.how.bottom && f.drills.top - f.how.bottom <= 24 && f.bar.top >= f.form.bottom && f.bar.top - f.form.bottom <= 40 &&
+  Math.abs(f.bar.x - (f.form.x - 16)) <= 1 && Math.abs(f.bar.right - (f.form.right + 16)) <= 1 && f.bar.x > f.intro.right &&
+  f.footer.top >= Math.max(f.bar.bottom, f.drills.bottom) && Math.abs(f.pinned.barBottom - f.pinned.vh) <= 1;
 // Boxes (document coordinates) of elements by test id, for the two-column layout checks.
 async function boxesOf(p, ids) {
   return p.evaluate((ids) => Object.fromEntries(ids.map(id => {
@@ -553,11 +580,14 @@ await check('first run setup'); await shot('00-first-run');
   const pos = await positioningLine(page);
   assert(pos.found && pos.text === POSITIONING_LINE && pos.bottom <= pos.heroTop && pos.lines === 2 && pos.inColumn && pos.inView,
     `POS-1. 375px: "${POSITIONING_LINE}" above the hero line, two lines, in the column and the first viewport ${JSON.stringify(pos)}`);
-  // GAP-1: no large blank above the footer; How this works and the drills link follow the Start bar
+  // GAP-1: no large blank above the footer
   const gaps = await setupGaps(page);
-  const order = await boxesOf(page, ['setup-form', 'setup-more', 'setup-footer']);
-  assert(gapsOk(gaps) && stacked(order['setup-form'], order['setup-more']) && order['setup-more'].bottom <= order['setup-footer'].top,
-    `GAP-1. 375px client setup: footer ${gaps.aboveFooter}px under the block above it (<= 40), largest gap between blocks ${gaps.maxGap}px (<= 48), ${gaps.belowFooter}px under it; form, then How this works and drills, then the footer ${JSON.stringify({ gaps, order })}`);
+  assert(gapsOk(gaps),
+    `GAP-1. 375px client setup: footer ${gaps.aboveFooter}px under the block above it (<= 40), largest gap between blocks ${gaps.maxGap}px (<= 48), ${gaps.belowFooter}px under it ${JSON.stringify(gaps)}`);
+  // FLOW-1: the phone order is the one before the desktop grid; How this works sits above the Start bar
+  const flow = await setupFlow(page);
+  assert(phoneFlowOk(flow),
+    `FLOW-1. 375px client setup: form, How this works, then the Start bar (pinned to the viewport bottom at the top of the page), the drills link, the footer ${JSON.stringify(flow)}`);
   await settledShot(page, '00h-setup-settled-375');
   await page.getByRole('button', { name: /too expensive/ }).click(); await page.waitForTimeout(150);
   const feeDetails = await page.getByTestId('pack-details').textContent();
@@ -585,6 +615,9 @@ await check('first run setup'); await shot('00-first-run');
     const gapsP = await setupGaps(page);
     assert(!posP.found && (await page.getByText(POSITIONING_LINE).count()) === 0 && personalSub && gapsOk(gapsP),
       `POS-1b/GAP-1b. 375px Personal: hero unchanged, no positioning line; footer ${gapsP.aboveFooter}px under the block above, largest gap ${gapsP.maxGap}px ${JSON.stringify({ posP, personalSub, gapsP })}`);
+    const flowP = await setupFlow(page);
+    assert(phoneFlowOk(flowP),
+      `FLOW-1b. 375px Personal setup, unchanged: form, How this works, then the Start bar (pinned to the viewport bottom at the top of the page), the drills link, the footer ${JSON.stringify(flowP)}`);
     await settledShot(page, '00h2-setup-personal-settled-375');
   }
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
@@ -739,7 +772,7 @@ await check('first run setup'); await shot('00-first-run');
     // L1. Two columns from lg: intro (hero, mode, example) left, the form right, both starting
     // near the top; the Start button is reachable in the first viewport (sticky bar); the
     // header's edges line up with the wider frame.
-    const b = await boxesOf(p2, ['setup-intro', 'setup-form', 'mode-toggle', 'setup-more', 'setup-footer']);
+    const b = await boxesOf(p2, ['setup-intro', 'setup-form', 'mode-toggle', 'setup-how', 'setup-drills', 'setup-footer']);
     const start = await p2.getByRole('button', { name: 'Start conversation', exact: true }).boundingBox();
     const frame = await p2.evaluate(() => { const h = document.querySelector('header > div').getBoundingClientRect(); const s = document.querySelector('[data-testid="setup-screen"]').getBoundingClientRect();
       return { header: Math.round(h.width), screen: Math.round(s.width) }; });
@@ -748,16 +781,19 @@ await check('first run setup'); await shot('00-first-run');
     // L1b. The left column is not empty below the example: How this works and the drills link
     // sit right under the intro, all of it in the first viewport; the legal footer runs under
     // both columns, below the taller one
-    const more = b['setup-more'], foot = b['setup-footer'], intro = b['setup-intro'], form = b['setup-form'];
+    const how = b['setup-how'], drills = b['setup-drills'], foot = b['setup-footer'], intro = b['setup-intro'], form = b['setup-form'];
     const footCentre = foot && (foot.x + foot.right) / 2, frameCentre = (intro.x + form.right) / 2;
-    assert(stacked(intro, more) && more.top - intro.bottom <= 40 && more.bottom <= 800 && foot.top >= Math.max(form.bottom, more.bottom) && Math.abs(footCentre - frameCentre) <= 2,
-      `L1b. 1280px setup: How this works and the drills link fill the left column under the intro, in the first viewport; the footer is centred under both columns ${JSON.stringify({ intro, more, form, foot })}`);
+    assert(stacked(intro, how) && how.top - intro.bottom <= 40 && stacked(how, drills) && drills.bottom <= 800 && foot.top >= Math.max(form.bottom, drills.bottom) && Math.abs(footCentre - frameCentre) <= 2,
+      `L1b. 1280px setup: How this works and the drills link fill the left column under the intro, in the first viewport; the footer is centred under both columns ${JSON.stringify({ intro, how, drills, form, foot })}`);
+    // L1d. The Start bar is the right column's last block, under the form, and still sticky
+    const flow = await setupFlow(p2);
+    assert(deskFlowOk(flow), `L1d. 1280px setup: the Start bar under the form in the right column, pinned to the viewport bottom at the top of the page; How this works and drills on the left; the footer under both ${JSON.stringify(flow)}`);
     // POS-1c: one line at 1280, above the hero line, in the left column
     const pos = await positioningLine(p2);
     assert(pos.found && pos.text === POSITIONING_LINE && pos.lines === 1 && pos.bottom <= pos.heroTop && pos.inColumn && pos.inView,
       `POS-1c. 1280px: the positioning line on one line above the hero, in the left column ${JSON.stringify(pos)}`);
     const gaps = await setupGaps(p2);
-    assert(gapsOk(gaps), `GAP-1c. 1280px client setup: footer ${gaps.aboveFooter}px under the taller column (<= 40), largest gap between blocks ${gaps.maxGap}px (<= 48); left column blank below How this works ${gaps.leftTail}px (logged, §5 #108) ${JSON.stringify(gaps)}`);
+    assert(gapsOk(gaps), `GAP-1c. 1280px client setup: footer ${gaps.aboveFooter}px under the taller column (<= 40), largest gap between blocks ${gaps.maxGap}px (<= 48); left column blank below the drills link ${gaps.leftTail}px (logged, §5 #108) ${JSON.stringify(gaps)}`);
   }
   await p2.screenshot({ path: `${OUT}/00e-setup-1280.png`, fullPage: true });
   await settledShot(p2, '00h3-setup-settled-1280');
@@ -770,7 +806,9 @@ await check('first run setup'); await shot('00-first-run');
     assert(ovP.length === 0 && strat && form && strat.x >= form.x - 1, `L1c. 1280px Personal setup: nothing overlaps, the strategy picker is in the form column ${JSON.stringify({ ovP, strat: strat && Math.round(strat.x), form })}`);
     const gapsP = await setupGaps(p2);
     const posP = await positioningLine(p2);
-    assert(gapsOk(gapsP) && !posP.found, `GAP-1d. 1280px Personal setup: no positioning line; footer ${gapsP.aboveFooter}px under the taller column, largest gap ${gapsP.maxGap}px; left column blank below How this works ${gapsP.leftTail}px (logged, §5 #108) ${JSON.stringify({ gapsP, posP })}`);
+    const flowP = await setupFlow(p2);
+    assert(deskFlowOk(flowP), `L1e. 1280px Personal setup: the Start bar under the form in the right column, still sticky; How this works and drills on the left ${JSON.stringify(flowP)}`);
+    assert(gapsOk(gapsP) && !posP.found, `GAP-1d. 1280px Personal setup: no positioning line; footer ${gapsP.aboveFooter}px under the taller column, largest gap ${gapsP.maxGap}px; left column blank below the drills link ${gapsP.leftTail}px (logged, §5 #108) ${JSON.stringify({ gapsP, posP })}`);
     await p2.screenshot({ path: `${OUT}/00e2-setup-personal-1280.png`, fullPage: true });
     await settledShot(p2, '00h4-setup-personal-settled-1280');
   }

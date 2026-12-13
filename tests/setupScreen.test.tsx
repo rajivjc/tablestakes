@@ -76,40 +76,51 @@ describe("SetupScreen: positioning line", () => {
 
 describe("SetupScreen: layout", () => {
   for (const mode of ["client", "personal"] as Mode[]) {
-    it(`${mode}: reading order is intro, form (Start last), How this works and drills, then the footer`, () => {
+    it(`${mode}: phone reading order is unchanged: intro, form, How this works, the Start bar, drills, the footer`, () => {
       const html = setup(mode);
-      const ids = ["setup-grid", "setup-intro", "mode-toggle", "setup-form", "setup-more", "setup-footer"];
+      const ids = ["setup-grid", "setup-intro", "mode-toggle", "setup-form", "setup-how", "setup-bar", "setup-drills", "setup-footer"];
       const pos = ids.map((id) => at(html, id));
       expect(pos.every((v, i) => v > -1 && (i === 0 || v > pos[i - 1]))).toBe(true);
       const t = text(html);
       const start = t.indexOf(mode === "client" ? "Start conversation" : "Start negotiation");
-      expect(start).toBeGreaterThan(t.indexOf("Difficulty"));
-      expect(t.indexOf("How this works")).toBeGreaterThan(start);
-      expect(t.indexOf("Short on time?")).toBeGreaterThan(t.indexOf("How this works"));
+      const plan = t.indexOf("Plan first:");
+      // As before the grid: the form's fields, How this works, then Plan first and Start, then
+      // the drills link and the legal links
+      expect(t.indexOf("How this works")).toBeGreaterThan(t.indexOf("Difficulty"));
+      expect(plan).toBeGreaterThan(t.indexOf("How it's built"));
+      expect(start).toBeGreaterThan(plan);
+      expect(t.indexOf("Short on time?")).toBeGreaterThan(start);
       expect(t.indexOf("Privacy")).toBeGreaterThan(t.indexOf("Short on time?"));
+      // The Start bar is not inside the form block: it follows How this works
+      expect(html.indexOf('role="switch"')).toBeGreaterThan(at(html, "setup-how"));
       // Each appears once: the desktop placement is grid placement, not a second copy
-      for (const once of ["How this works", "Short on time?", "Privacy"]) {
+      for (const once of ["How this works", "Short on time?", "Privacy", "Plan first:"]) {
         expect(t.split(once).length - 1).toBe(1);
       }
       for (const href of ['href="/privacy"', 'href="/terms"', 'href="/about"']) {
         expect(html.split(href).length - 1).toBe(1);
       }
+      expect(html.split('role="switch"').length - 1).toBe(1);
     });
   }
 
-  it("places the blocks from lg: intro and How this works left, the form right across both rows, the footer under both", () => {
+  it("places the blocks from lg: intro, How this works and drills left; the form and the sticky Start bar right; the footer under both", () => {
     const html = setup("client");
     const cls = (id: string) => {
       const m = html.match(new RegExp(`data-testid="${id}"[^>]*class="([^"]*)"`)) ?? html.match(new RegExp(`class="([^"]*)"[^>]*data-testid="${id}"`));
       return m ? m[1].split(" ") : [];
     };
-    expect(cls("setup-grid")).toEqual(expect.arrayContaining(["lg:grid", "lg:grid-rows-[auto_1fr_auto]"]));
+    expect(cls("setup-grid")).toEqual(expect.arrayContaining(["lg:grid", "lg:grid-rows-[auto_auto_1fr_auto_auto]"]));
     expect(cls("setup-intro")).toEqual(expect.arrayContaining(["lg:col-start-1", "lg:row-start-1"]));
-    expect(cls("setup-form")).toEqual(expect.arrayContaining(["lg:col-start-2", "lg:row-start-1", "lg:row-span-2"]));
-    expect(cls("setup-more")).toEqual(expect.arrayContaining(["lg:col-start-1", "lg:row-start-2"]));
-    expect(cls("setup-footer")).toEqual(expect.arrayContaining(["lg:col-span-2", "lg:row-start-3"]));
+    expect(cls("setup-how")).toEqual(expect.arrayContaining(["lg:col-start-1", "lg:row-start-2"]));
+    expect(cls("setup-drills")).toEqual(expect.arrayContaining(["lg:col-start-1", "lg:row-start-3", "lg:row-span-2"]));
+    expect(cls("setup-form")).toEqual(expect.arrayContaining(["lg:col-start-2", "lg:row-start-1", "lg:row-span-3"]));
+    expect(cls("setup-bar")).toEqual(expect.arrayContaining(["sticky", "bottom-0", "lg:col-start-2", "lg:row-start-4"]));
+    expect(cls("setup-footer")).toEqual(expect.arrayContaining(["lg:col-span-2", "lg:row-start-5"]));
     // The intro no longer sticks: How this works sits under it in the same column
     expect(cls("setup-intro")).not.toContain("lg:sticky");
+    // Phones keep the old spacing: the footer takes the column's 32px, no margin override
+    expect(cls("setup-footer").some((c) => /^!?-?mt-/.test(c))).toBe(false);
   });
 
   it("keeps the resume banner above the grid, full width", () => {

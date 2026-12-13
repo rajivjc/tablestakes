@@ -210,8 +210,13 @@ inversions; rho 0.902; minimal pairs 4/6 (listening, objections, positions and c
 value at 2); order within the pack 4 of 5 packs with a mean for every tier
 (`qbr-mediocre` and `qbr-weak` tie at 42); quotes of the opening 0 returned, 0 kept;
 1 fixture with no overall: `scope-strong`, where every run observed closing only (level 3) and
-rated the other five 0. Latency p50 10.9s, p95 12.7s. Published on `/about`; follow-ups in
-`docs/STATUS.md` §5 #80 and #81.
+the other five read as 0. Latency p50 10.9s, p95 12.7s. Published on `/about`; follow-ups in
+`docs/STATUS.md` §5 #80 and #81. A diagnostic call found the cause: the reply wrote the
+`competencies` key six times, one entry each, and `JSON.parse` keeps only the last.
+`parseDebriefResponse` now joins them (`repeatedCompetencyEntries`); the saved reply re-parses to
+discovery 3, listening 3, value 2, objections 2, positions 3, closing 3, overall 89, 10 of 10
+quotes verified. A live re-run of the set after the fix stopped at 68 of 240 calls (API credit);
+the fixtures it reached scored exactly as before.
 
 # Client drill grader eval
 
@@ -267,5 +272,10 @@ reply on the drill's own competency. `tests/evalFixtures.test.ts` checks coverag
 **Cost.** The default 5 runs is 315 calls: about $0.40 typical and $0.65 upper bound at $1/$5 per
 million tokens.
 
-**Live runs:** none yet for the packs set or the drill grader. Until one is run and published,
-`/about` describes the client drill grader as "in validation".
+**Live run, 13 December 2026** (`EVAL_RUNS=5`, 315 calls, 0 call errors, 0 parse failures; about
+$0.39 at the measured 194k input and 38k output tokens; prompt SHA-256 `a8a08577…` for
+`client-discovery-1`). Score SD 0 on every reply; strong > weak 21/21 and strong > off 21/21; tier
+means strong 78.0, weak 20.3, off 21.5; strong replies 62–88. The narrowest gap is
+`client-countering-2` (strong 82, off 52: the off reply ties the price to value). Every moment is
+3/3 on both orders. Latency p50 1.4s, p95 2.2s. Published on `/about`. An earlier attempt the same
+day stopped at the eval workspace's API spend limit and was discarded.

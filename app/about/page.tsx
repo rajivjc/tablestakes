@@ -207,6 +207,23 @@ const JUDGE_PACKS = {
   ],
 };
 
+/**
+ * The live run of the client drill grader: 21 client drills, three synthetic replies each (strong,
+ * weak, and a sound reply aimed at another skill), author-labelled.
+ */
+const DRILL_RUN = {
+  date: "13 December 2026",
+  calls: 315,
+  replies: 63,
+  runsEach: 5,
+  stats: [
+    { value: "0", label: "Score change on repeat runs" },
+    { value: "21 / 21", label: "Strong above weak" },
+    { value: "21 / 21", label: "Strong above another skill" },
+    { value: "78 · 20 · 22", label: "Mean: strong · weak · other" },
+  ],
+};
+
 /** The first live run, which measured rubric v1. Kept as history. */
 const JUDGE_V1 = { date: "12 December 2026", calls: 280, conversations: 14, runsEach: 20 };
 
@@ -446,7 +463,7 @@ export default function AboutPage() {
                 but the skill lost its rating. The prompt was changed to hand the judge the
                 player&apos;s lines on their own to quote from, and to list all six skills. The run
                 below is the one after that change. A second run measures the judge on the six client
-                packs. The client drill grader has no published run yet: it is in validation.
+                packs, and a third the client drill grader.
               </p>
             </div>
             <div data-testid="judge-run" className="space-y-3">
@@ -517,12 +534,48 @@ export default function AboutPage() {
                 </p>
                 <p>
                   <span className="text-gray-200">What it found.</span> On the strong scope-creep
-                  conversation the judge rated only closing, on every run, so that conversation got no
-                  overall score. In the quarterly-review pack the mediocre and weak conversations tied
+                  conversation only closing came through, on every run, so that conversation got no
+                  overall score. The fault was in the app, not the judge: the judge had rated all six
+                  skills but repeated a heading in its reply, and the app kept only the last part. The
+                  app now reads such a reply in full; read again, the same reply scores 89 with all
+                  six skills rated. In the quarterly-review pack the mediocre and weak conversations tied
                   at 42. As with the presets, a weaker value line did not lower value, and here a
                   better discovery line did not raise discovery either. The same caveat applies:
                   synthetic conversations, ranked by the author.
                 </p>
+              </div>
+              <p className="pt-2 text-xs font-mono text-gray-300 tracking-wide">
+                Client drills · live run, {DRILL_RUN.date} · n = {DRILL_RUN.calls} grader calls (
+                {DRILL_RUN.replies} replies × {DRILL_RUN.runsEach} runs) · temperature 0
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {DRILL_RUN.stats.map((s) => (
+                  <div key={s.label} className="bg-surface-raised border border-subtle rounded-lg px-3 py-3">
+                    <div className="font-display text-2xl text-accent leading-none">{s.value}</div>
+                    <div className="mt-1.5 text-[11px] font-mono text-gray-400 tracking-wider uppercase">
+                      {s.label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
+                <p>
+                  Each of the 21 client drills got three replies: a strong one, a weak one, and a
+                  sound reply that practises a different skill, to check that the grader rewards the
+                  skill the drill is about and not just a reply that reads well. The same reply got
+                  the same score on every run, and on every drill the strong reply scored above both
+                  others.
+                </p>
+                <p>
+                  <span className="text-gray-200">What it found.</span> The gaps are wide, but the
+                  grader is not blind to good work on another skill: on one objections drill, a reply
+                  that tied the price to value scored 52, against 82 for the strong reply. Strong
+                  replies scored between 62 and 88. The replies are synthetic and labelled by the
+                  author, so this shows the grader separates the three kinds of reply, not that its
+                  scores agree with an expert&apos;s.
+                </p>
+              </div>
+              <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
                 <p>
                   <span className="text-gray-200">Rubric v1, as history.</span> The first run, on{" "}
                   {JUDGE_V1.date}, measured rubric v1 with the Personal wording: {JUDGE_V1.calls} calls (

@@ -37,8 +37,8 @@ Client-side features (no model calls): history dashboard (split by mode with a s
 ## Key files
 - `app/page.tsx` — the SPA shell (header with the leave confirm, the analysing overlay, one screen at a time); about 180 lines
 - `lib/useGame.ts` — `useGame()`: setup's choices, the game reducer, refs and every transition (`startNegotiation`, `openConversation`, `sendTurn`, `requestDebrief`, `showDebrief`, `answerGuess`, replay from a turn: `startReplay`/`startOver`, and from History: `replayFromHistory` → `resumeGame`, `resetGame`), the in-progress mirror and the return strip's history read; returns the `GameController` the screens take
-- `lib/gameState.ts` — `GameState` and `gameReducer` (`patch`, `newGame`, `reset`, `restore` for a replay or a resume in one dispatch, `turnReplied`), `momentumOf`, `lastDeltaOf`; pure
-- `lib/game.ts` — setup presets (`presetsFor`, `presetByBriefing`, `defaultPresetFor`), `readDebrief` (the debrief response re-verified on arrival), `buildSessionRecord` (the saved session), `planHasContent`, `turnDetailsOf`; pure
+- `lib/gameState.ts` — `GameState` and `gameReducer` (`patch`, `newGame`, `reset`, `restore` for a replay or a resume in one dispatch, its extras limited to `RestoreExtras`, `turnReplied`), `momentumOf`, `lastDeltaOf`; pure
+- `lib/game.ts` — setup presets (`presetsFor`, `presetByBriefing`, `defaultPresetFor`), `readDebrief` (the debrief response re-verified on arrival), `buildSessionRecord` (the saved session), `planHasContent`, `turnDetailsOf`, and the game types `Message`, `PrepPlan`, `TurnDetail`, `DebriefFailure` (the components re-export the last three); pure, imports nothing from `components/`
 - `app/api/negotiate/route.ts` — the AI route (turn, debrief, drill handlers, validation, rate limits)
 - `app/card/route.tsx` — `GET /card` share image; plain-text 400 on bad input, immutable cache
 - `app/layout.tsx` — fonts via `next/font/local` from `app/fonts/` (vendored latin woff2, OFL; CSS variables used by Tailwind `fontFamily`), metadata, viewport, `appleWebApp`, WebApplication JSON-LD

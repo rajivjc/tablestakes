@@ -1,12 +1,10 @@
 import type { Ref } from "react";
 import { REPLAY_TOO_OLD } from "@/lib/replay";
 import { SERVICE_UNAVAILABLE } from "@/lib/serviceUnavailable";
+import type { DebriefFailure } from "@/lib/game";
 
-/**
- * Why the debrief request failed: "failed" can be retried; "unavailable" (the AI service refused
- * our account) can be retried later; "expired" (a replay past 24 hours) cannot.
- */
-export type DebriefFailure = "failed" | "unavailable" | "expired";
+// The type lives with the game's data in lib/game.ts; re-exported for the card's callers
+export type { DebriefFailure };
 
 interface DebriefFailureCardProps {
   failure: DebriefFailure;

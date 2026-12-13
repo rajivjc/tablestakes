@@ -14,8 +14,6 @@ import { guessSessionFields, readGuessResult } from "@/lib/guess";
 import { wireMacs, type Opening } from "@/lib/opening";
 import { TOTAL_TURNS } from "@/lib/config";
 import type { ReplayOrigin } from "@/lib/replay";
-import type { PrepPlan } from "@/components/PrepScreen";
-import type { TurnDetail } from "@/components/TurnTimeline";
 
 export type Screen = "setup" | "prep" | "negotiation" | "debrief" | "history" | "drill-picker" | "drill-active";
 
@@ -23,6 +21,33 @@ export interface Message {
   role: "user" | "assistant";
   content: string;
 }
+
+/** The optional plan written on the prep screen before a conversation. */
+export interface PrepPlan {
+  batna: string;
+  walkAway: string;
+  openingStrategy: string;
+}
+
+/** One turn of a finished conversation as the review's timeline shows it. */
+export interface TurnDetail {
+  /** What the player said that turn. */
+  user: string;
+  /** The opponent's reply. */
+  them: string;
+  /** Momentum change over the turn (m[N] − m[N−1]), or null if unknown. */
+  delta: number | null;
+  /** The observer's short reason for this turn's reading; null or absent renders nothing. */
+  reason?: string | null;
+  /** True when the curveball landed on this turn. */
+  curveball?: boolean;
+}
+
+/**
+ * Why the debrief request failed: "failed" can be retried; "unavailable" (the AI service refused
+ * our account) can be retried later; "expired" (a replay past 24 hours) cannot.
+ */
+export type DebriefFailure = "failed" | "unavailable" | "expired";
 
 /** A scenario button on setup: a Personal preset or a client pack, in one shape. */
 export interface SetupPreset {

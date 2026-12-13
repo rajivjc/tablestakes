@@ -226,3 +226,14 @@ describe("lastDeltaOf", () => {
     expect(lastDeltaOf([50, 62, 57])).toBe(-5);
   });
 });
+
+describe("game modules' layering", () => {
+  it("the pure game modules import nothing from components/", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    for (const file of ["game.ts", "gameState.ts"]) {
+      const src = readFileSync(join(__dirname, "..", "lib", file), "utf8");
+      expect(src, file).not.toMatch(/from\s+["']@\/components\//);
+    }
+  });
+});

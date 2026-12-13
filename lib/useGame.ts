@@ -39,12 +39,12 @@ import {
   presetsFor,
   readDebrief,
   type DebriefData,
+  type DebriefFailure,
   type Message,
+  type PrepPlan,
   type Screen,
 } from "@/lib/game";
 import { gameReducer, initialGameState, momentumOf, type GameState } from "@/lib/gameState";
-import type { DebriefFailure } from "@/components/DebriefFailureCard";
-import type { PrepPlan } from "@/components/PrepScreen";
 
 const ANALYZING_MIN_MS = 800;
 // The opponent's reply bubble appears no sooner than this after Send

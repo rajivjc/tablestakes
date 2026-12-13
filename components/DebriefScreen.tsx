@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { SCENARIOS } from "@/lib/scenarios";
 import { STRATEGIES } from "@/lib/strategies";
@@ -43,6 +43,11 @@ export default function DebriefScreen({ game }: { game: GameController }) {
   const [expandedTurns, setExpandedTurns] = useState<number[]>([]);
   // Share
   const [copied, setCopied] = useState(false);
+  // The "Copied" reset, cleared if the screen goes before it fires
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+  }, []);
   const [isSharing, setIsSharing] = useState(false);
   const [shareError, setShareError] = useState(false);
 
@@ -75,7 +80,8 @@ export default function DebriefScreen({ game }: { game: GameController }) {
     if (platform === "copy") {
       await navigator.clipboard.writeText(shareText);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
       return;
     }
     const encodedText = encodeURIComponent(shareText);

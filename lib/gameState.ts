@@ -5,9 +5,7 @@ import type { Curveball } from "@/lib/curveballs";
 import type { Opening } from "@/lib/opening";
 import type { ReplayOrigin } from "@/lib/replay";
 import type { GuessResult } from "@/lib/guess";
-import type { DebriefFailure } from "@/components/DebriefFailureCard";
-import type { PrepPlan } from "@/components/PrepScreen";
-import type { DebriefData, Message, Screen } from "@/lib/game";
+import type { DebriefData, DebriefFailure, Message, PrepPlan, Screen } from "@/lib/game";
 
 /** The momentum (or client stance) reading before the first turn. */
 export const START_MOMENTUM = 50;
@@ -124,6 +122,14 @@ export interface RestoredConversation {
   userInput: string;
 }
 
+/**
+ * What a restore sets beyond the conversation: a resume brings back its session, opening and
+ * plan; a replay clears the toast and the meter's pulse. Nothing else.
+ */
+export type RestoreExtras = Partial<
+  Pick<GameState, "sessionToken" | "sessionStartedAt" | "opening" | "openFailed" | "prepPlan" | "showToast" | "meterPulse">
+>;
+
 export type GameAction =
   /** Set these fields as they are (the small updates). */
   | { type: "patch"; patch: Partial<GameState> }
@@ -135,7 +141,7 @@ export type GameAction =
    * The conversation restored before a turn (a replay) or from a snapshot (a resume), then
    * whatever else that path sets (`also`).
    */
-  | { type: "restore"; conversation: RestoredConversation; also: Partial<GameState> }
+  | { type: "restore"; conversation: RestoredConversation; also: RestoreExtras }
   /** A turn's reply arrived. */
   | {
       type: "turnReplied";

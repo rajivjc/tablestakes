@@ -60,6 +60,8 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
 
   const completedTurns = Math.max(0, momentumHistory.length - 1);
   const lastDelta = lastDeltaOf(momentumHistory);
+  // Whether the brief shows the plan's two lines (alternative, walk-away). Deliberately not
+  // lib/game.ts planHasContent, which also counts the opening strategy for the debrief and save.
   const prepHasContent = !!prepPlan && !!(prepPlan.batna.trim() || prepPlan.walkAway.trim());
 
   // Auto-scroll chat

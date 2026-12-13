@@ -2,19 +2,10 @@
 
 import { cleanStanceReason, formatDelta } from "@/lib/momentum";
 import type { Mode } from "@/lib/modes";
+import type { TurnDetail } from "@/lib/game";
 
-export interface TurnDetail {
-  /** What the player said that turn. */
-  user: string;
-  /** The opponent's reply. */
-  them: string;
-  /** Momentum change over the turn (m[N] − m[N−1]), or null if unknown. */
-  delta: number | null;
-  /** The observer's short reason for this turn's reading; null or absent renders nothing. */
-  reason?: string | null;
-  /** True when the curveball landed on this turn. */
-  curveball?: boolean;
-}
+// The type lives with the game's data in lib/game.ts; re-exported for the timeline's callers
+export type { TurnDetail };
 
 /** Replay from a turn (the live review, and a game opened from History). */
 export interface TurnReplayActions {

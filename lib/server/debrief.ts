@@ -71,7 +71,7 @@ export interface DebriefContext {
   counterpartLabel: string;
   counterpartDescription: string;
   isCustomScenario: boolean;
-  prepPlan?: { batna: string; walkAway: string; openingStrategy: string };
+  prepPlan?: DebriefPrepPlan;
   curveballLabel?: string;
   mode: Mode;
 }
@@ -90,17 +90,31 @@ export function debriefRequest(context: DebriefContext, messages: DebriefTranscr
   return debriefRequestBody(system, formatDebriefTranscript(messages, context.mode), context.mode);
 }
 
+/** A prep plan as the debrief prompt takes it (the route passes one only when a field has content). */
+export interface DebriefPrepPlan {
+  batna: string;
+  walkAway: string;
+  openingStrategy: string;
+}
+
 /**
- * The context of a client pack's debrief with no prep plan and no curveball, as the route builds
- * it from a pack session's seal: the pack's briefing as the scenario, the client profile as the
- * counterpart, never custom, Client conversations wording.
+ * The context of a client pack's debrief, as the route builds it from a pack session's seal: the
+ * pack's briefing as the scenario, the client profile as the counterpart, never custom, Client
+ * conversations wording. A Hard game adds its curveball's label (`curveballLabel`), and a game
+ * played with "Plan first" its plan (`prepPlan`); with neither it is the context of a plain pack
+ * game. The packs evals build their requests with it, so they grade what the route sends.
  */
-export function packDebriefContext(pack: ServerPack): DebriefContext {
+export function packDebriefContext(
+  pack: ServerPack,
+  extras: { prepPlan?: DebriefPrepPlan; curveballLabel?: string } = {}
+): DebriefContext {
   return {
     scenarioText: packScenario(pack),
     counterpartLabel: pack.profile.label,
     counterpartDescription: pack.profile.summary,
     isCustomScenario: false,
+    prepPlan: extras.prepPlan,
+    curveballLabel: extras.curveballLabel,
     mode: "client",
   };
 }

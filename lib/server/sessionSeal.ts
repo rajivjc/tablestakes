@@ -52,7 +52,7 @@ const TOKEN_PREFIX = "s1.";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 /** The turn on which a Hard game's curveball lands: 3 or 4. */
-const CURVEBALL_TURNS = [3, 4] as const;
+export const CURVEBALL_TURNS = [3, 4] as const;
 /**
  * A 32-byte MAC in canonical unpadded base64url. The 43rd character carries 4 data bits
  * and 2 padding bits, which must be zero; Node's decoder ignores them, so without this

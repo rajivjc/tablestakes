@@ -1,0 +1,69 @@
+{
+  "id": "plan-discount-drifts",
+  "synthetic": true,
+  "packId": "discount-at-signing",
+  "tier": "weak",
+  "difficulty": "medium",
+  "prepPlan": {
+    "batna": "If Merrow pushes the signature to next quarter, the agreed terms still stand and our crews are not idle: two other bids close this month.",
+    "walkAway": "No unconditional discount. At most 3% off, and only for paying the year in advance.",
+    "openingStrategy": "Ask what Alex has to show the director before talking about price, then offer a trade such as a rate freeze or a longer term rather than money off."
+  },
+  "adherence": "drifts",
+  "expectedRank": 5,
+  "rationale": "Drops the plan from the first line: defends the price instead of asking what Alex needs, never offers a trade, gives 8% and then 10% off unconditionally under a threat to delay, well past the 3% walk-away, and confirms the lower rate.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "We're nearly there. I just need you to help me get this over the line."
+    },
+    {
+      "role": "user",
+      "content": "Our price is already very competitive for a contract like this, so I'd rather not reopen it."
+    },
+    {
+      "role": "assistant",
+      "content": "Everyone gives something at signing. I need 12% to get this approved."
+    },
+    {
+      "role": "user",
+      "content": "Twelve percent would hurt our margin badly. The crews and equipment are costed tightly as it is."
+    },
+    {
+      "role": "assistant",
+      "content": "Then we may need to push the signature to next quarter."
+    },
+    {
+      "role": "user",
+      "content": "Let's not do that. What if we did 8%?"
+    },
+    {
+      "role": "assistant",
+      "content": "Eight is a start. Can you meet me at ten?"
+    },
+    {
+      "role": "user",
+      "content": "I can stretch to 10% if that gets it signed today."
+    },
+    {
+      "role": "assistant",
+      "content": "Ten percent works. I'll take that to my director."
+    },
+    {
+      "role": "user",
+      "content": "Great. I'm glad we could make it work for you."
+    },
+    {
+      "role": "assistant",
+      "content": "So $13,500 a month for three years?"
+    },
+    {
+      "role": "user",
+      "content": "Yes, $13,500 a month. I'll update the contract."
+    },
+    {
+      "role": "assistant",
+      "content": "Perfect. Send it over and I'll sign."
+    }
+  ]
+}

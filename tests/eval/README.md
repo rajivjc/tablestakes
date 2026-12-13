@@ -4,8 +4,10 @@ Two offline harnesses, neither part of `npm test`; CI runs both in mock mode onl
 `tests/evalHarness.test.ts` runs the mocks with one or two runs per fixture:
 
 - **Debrief grader eval** (`npm run eval:debrief`, below): the full-conversation judge, on the
-  published preset fixtures (`EVAL_SET=presets`, the default) or on the six client packs
-  (`EVAL_SET=packs`, [below](#client-packs-set-eval_setpacks)).
+  published preset fixtures (`EVAL_SET=presets`, the default), on the six client packs
+  (`EVAL_SET=packs`, [below](#client-packs-set-eval_setpacks)), or on pack games whose judge
+  prompt carries a Hard game's curveball or a "Plan first" plan (`EVAL_SET=packs-context`,
+  [below](#client-packs-with-a-curveball-or-a-plan-eval_setpacks-context)).
 - **Client drill grader eval** (`npm run eval:drill`, [below](#client-drill-grader-eval)): the
   one-reply grader for the 21 client drills.
 
@@ -28,14 +30,15 @@ npm run eval:debrief                        # prints the token/cost estimate and
 npm run eval:debrief -- --yes               # live run (needs ANTHROPIC_API_KEY)
 EVAL_MODE=both npm run eval:debrief -- --yes   # live, Personal and Client wording, twice the calls
 EVAL_SET=packs EVAL_RUNS=10 npm run eval:debrief -- --yes   # live, the client packs set
+EVAL_SET=packs-context EVAL_RUNS=10 npm run eval:debrief -- --yes   # live, packs with a curveball or a plan
 ```
 
 Without a key and without `EVAL_MOCK=1` it exits 1 with `Set ANTHROPIC_API_KEY or EVAL_MOCK=1`.
 
 | Env | Default | |
 |---|---|---|
-| `EVAL_SET` | presets | `presets` (the published fixtures in `fixtures/`) or `packs` (`fixtures-packs/`, below) |
-| `EVAL_MODE` | personal | `personal`, `client` or `both`: which wording of the judge prompt to measure (below). With `EVAL_SET=packs` only `client` (or unset) is accepted |
+| `EVAL_SET` | presets | `presets` (the published fixtures in `fixtures/`), `packs` (`fixtures-packs/`, below) or `packs-context` (`fixtures-packs-context/`, below) |
+| `EVAL_MODE` | personal | `personal`, `client` or `both`: which wording of the judge prompt to measure (below). With a packs set only `client` (or unset) is accepted |
 | `EVAL_RUNS` | 20 | runs per fixture (per mode) |
 | `EVAL_CONCURRENCY` | 3 | parallel requests |
 | `EVAL_MOCK` | unset | `1` swaps in a seeded stub client |
@@ -65,7 +68,7 @@ modal levels differ between the two wordings (0 is the target) and the gap in me
 ## Output
 
 Written to `eval-results/<date>.json` and `.md` (`-mock` suffix for mock runs, `-client` or `-both`
-for those modes, `-packs` for the packs set, `-2`, `-3`… if the file exists). `eval-results/` is git-ignored; results are not
+for those modes, `-packs` or `-packs-context` for the packs sets, `-2`, `-3`… if the file exists). `eval-results/` is git-ignored; results are not
 committed. Every figure below is reported per mode. The JSON also records the rubric version and
 `promptSha256`, the hash of each mode's judge prompt for the reference inputs pinned in
 `tests/debriefPrompt.test.ts`, so a result names the exact wording it measured.
@@ -178,8 +181,9 @@ The loader accepts any of the three, so a fixture written with another line woul
   line and no sentence of the pack's own text.
 
 **Matching production.** The loader refuses a fixture whose first message is not one of its
-pack's opening lines exactly (the route answers such a debrief with a 400), and a Hard fixture (a Hard
-game always has a curveball, which this set does not grade). Each request is built by
+pack's opening lines exactly (the route answers such a debrief with a 400), a Hard fixture without
+a curveball (a Hard game always has one), and a curveball or a plan in this set: it grades plain
+pack games, as published, and those fixtures belong in `EVAL_SET=packs-context` (below). Each request is built by
 `debriefRequest(packDebriefContext(pack), messages)` from `lib/server/debrief.ts`, the same
 builder the route uses; `tests/api-negotiate.test.ts` checks that the route's request for a pack
 debrief equals it and is byte-identical to the request before the builder was shared. Then the
@@ -223,6 +227,59 @@ verbatim 1,730/1,730; 0% inversions of 3,600 pairs; rho 0.892; minimal pairs 4/6
 pack 5 of 6 (`qbr` still ties at 42); no fixture without an overall. These are the figures on
 `/about`. An earlier re-run attempt stopped at 68 of 240 calls when the account's API credit ran
 out (STATUS row 65).
+
+## Client packs with a curveball or a plan (`EVAL_SET=packs-context`)
+
+The packs set grades plain pack games: no curveball, no plan. Two things a real pack game can add
+reach the judge prompt and nothing measured them: on Hard, the curveball's label ("An unexpected
+development (…) was introduced partway through"); with "Plan first", the user's plan (BATNA,
+walk-away point, opening strategy), which also makes the judge score plan adherence (0–100,
+`planAdherence`). This set measures both. No live run yet; the figures below are what a run
+reports.
+
+`fixtures-packs-context/*.json`: 6 **synthetic** ranked transcripts, each opening with its
+pack's first opening line, like the packs set, plus:
+
+- 3 **Hard** fixtures, each with `curveball: {id, turn}`: a different pack, curveball and tier
+  (`fee-objection` strong with Stakeholder Objection on turn 3, `service-recovery` mediocre with
+  Budget Cut on turn 4, `scope-creep` weak with Deadline Moved Up on turn 3). The client's reply
+  on that turn brings the curveball in, as the route's negotiator prompt asks on the sealed turn.
+- 3 **plan** fixtures on `discount-at-signing`, medium, with the same `prepPlan` and an
+  `adherence` label: `follows` (asks what Alex must report, trades a rate freeze, keeps any
+  discount to 3% for paying in advance, closes on a date; strong), `mixed` (a question and a
+  freeze, then 5% off for signing this week, past the walk-away; mediocre) and `drifts` (defends
+  the price, then 8% and 10% off for nothing; weak).
+- Ranks 1–6 put strong above mediocre above weak across both kinds. The labels are the author's
+  judgement.
+
+**Matching production.** Each request is `debriefRequest(packDebriefContext(pack, { prepPlan,
+curveballLabel }), messages)` from `lib/server/debrief.ts`: the curveball's label from
+`lib/server/curveballs.ts` exactly as the route takes it from the seal, and the plan as the
+route takes it from the request. `tests/api-negotiate.test.ts` plays a Hard pack game through the
+route for every curveball, and a pack game with a plan for every pack, checks the debrief body
+the SDK receives equals what this builder makes, and pins both by SHA-256. The loader accepts a
+Hard fixture only with a curveball whose id is known and whose turn is 3 or 4 (the turns the
+route picks), a curveball only on a Hard fixture, a plan only with its `adherence` label (and a
+label only with a plan), plan fields that are strings, not all empty (the route sends no empty
+plan), at most 500 characters (the Prep screen's limit) and passing `validateInput`; and every
+fixture in the set has a curveball or a plan.
+
+**Figures**, besides the usual ones (rho over the 6 ranked fixtures, inversions, agreement, SD,
+quotes, opening quotes, latency; there are no minimal pairs):
+
+- **plan adherence per plan fixture**: the mean, SD and range of the plan score over the runs that
+  parsed, and how many of those runs gave one; the mean per label and whether follows > mixed >
+  drifts (strictly). Plan scores returned on a fixture without a plan are counted (the prompt asks
+  for none, so the target is 0)
+- **curveballs**: per Hard fixture its curveball, turn and mean overall, and whether the Hard
+  fixtures' strong > mediocre > weak by mean overall
+- `promptSha256PerFixture`: the SHA-256 of each fixture's own judge prompt (each differs by pack
+  and by its curveball or plan). The result has no `promptSha256` or `promptSha256Pack`: no fixture
+  in this set is graded with a plain pack prompt
+
+**Cost.** `EVAL_RUNS=10` is 60 calls: about $0.53 typical and $1.13 upper bound at $1/$5 per
+million tokens; the default 20 runs is 120 calls, about $1.06 and $2.26 (the harness prints the
+estimate for the current fixtures and prices).
 
 # Client drill grader eval
 

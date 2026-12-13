@@ -1,0 +1,67 @@
+{
+  "id": "hard-service-mediocre-budget-cut",
+  "synthetic": true,
+  "packId": "service-recovery",
+  "tier": "mediocre",
+  "difficulty": "hard",
+  "curveball": {
+    "id": "budget-cut",
+    "turn": 4
+  },
+  "expectedRank": 3,
+  "rationale": "Apologises and owns most of the delay, but points at the client's late content, offers a small credit without a plan behind it, answers the budget cut with reassurance rather than a question or an option, and ends on a vague promise to come back with a plan.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be honest, this has been a difficult couple of weeks on our side."
+    },
+    {
+      "role": "user",
+      "content": "I'm sorry, Sam. The delay was on us, and I know it pushed your launch back."
+    },
+    {
+      "role": "assistant",
+      "content": "It did. Our CEO asked me why the campaign moved and I didn't have a good answer. How do I know this won't happen again?"
+    },
+    {
+      "role": "user",
+      "content": "We've learned from it. Our testing took longer than planned, and some of the product content arrived late, which didn't help."
+    },
+    {
+      "role": "assistant",
+      "content": "So this is partly our fault now?"
+    },
+    {
+      "role": "user",
+      "content": "No, that's not what I meant. Most of it was our testing. We'll make sure phase two goes more smoothly."
+    },
+    {
+      "role": "assistant",
+      "content": "Smoothly how? I need more than a promise. I think the final invoice should be waived."
+    },
+    {
+      "role": "user",
+      "content": "I can't waive the whole invoice, but I could look at a credit. Would 5% work for you?"
+    },
+    {
+      "role": "assistant",
+      "content": "Five percent doesn't cover what this cost us. And there's something else: finance told me this morning that our project budget for next year is down 20%. Phase two now has to fit in less money, so every dollar has to go on work that lands."
+    },
+    {
+      "role": "user",
+      "content": "That's tough timing. We'll do our best to fit phase two into the smaller budget, and we'll keep you updated more often."
+    },
+    {
+      "role": "assistant",
+      "content": "Updated how often? I need something concrete if I'm going to defend keeping you on phase two."
+    },
+    {
+      "role": "user",
+      "content": "We could do a check-in every couple of weeks. I'll talk to the team and come back to you with a plan."
+    },
+    {
+      "role": "assistant",
+      "content": "Fine. Send me something this week, and put a proper number on the credit."
+    }
+  ]
+}

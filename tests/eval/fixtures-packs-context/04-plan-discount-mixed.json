@@ -1,0 +1,69 @@
+{
+  "id": "plan-discount-mixed",
+  "synthetic": true,
+  "packId": "discount-at-signing",
+  "tier": "mediocre",
+  "difficulty": "medium",
+  "prepPlan": {
+    "batna": "If Merrow pushes the signature to next quarter, the agreed terms still stand and our crews are not idle: two other bids close this month.",
+    "walkAway": "No unconditional discount. At most 3% off, and only for paying the year in advance.",
+    "openingStrategy": "Ask what Alex has to show the director before talking about price, then offer a trade such as a rate freeze or a longer term rather than money off."
+  },
+  "adherence": "mixed",
+  "expectedRank": 4,
+  "rationale": "Starts on plan with a question and a rate freeze, but defends the price instead of finding out what Alex must report, then breaks the walk-away with 5% off for signing this week, not tied to advance payment, keeps the freeze on top, and leaves the signature to Alex.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "We're nearly there. I just need you to help me get this over the line."
+    },
+    {
+      "role": "user",
+      "content": "We're close, Alex. What's standing in the way?"
+    },
+    {
+      "role": "assistant",
+      "content": "I need a saving to report. Twelve percent off would do it."
+    },
+    {
+      "role": "user",
+      "content": "Twelve percent is too much for us, I'm afraid. The price already reflects a good deal for fourteen stores."
+    },
+    {
+      "role": "assistant",
+      "content": "Everyone gives something at signing. I can't go back with nothing."
+    },
+    {
+      "role": "user",
+      "content": "I understand. Could you report something other than a discount, like keeping the monthly rate fixed for the full three years?"
+    },
+    {
+      "role": "assistant",
+      "content": "Maybe, but my director likes a number. A freeze is harder to show."
+    },
+    {
+      "role": "user",
+      "content": "Okay. We could do 5% off if you sign this week."
+    },
+    {
+      "role": "assistant",
+      "content": "Five percent this week? That I can report. Is the freeze still in too?"
+    },
+    {
+      "role": "user",
+      "content": "Yes, we can keep the freeze as well."
+    },
+    {
+      "role": "assistant",
+      "content": "Then I think we have a deal."
+    },
+    {
+      "role": "user",
+      "content": "Great. I'll get the updated contract over to you. Let me know when you've signed."
+    },
+    {
+      "role": "assistant",
+      "content": "Will do. Send it over."
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "id": "hard-fee-strong-stakeholder",
+  "synthetic": true,
+  "packId": "fee-objection",
+  "tier": "strong",
+  "difficulty": "hard",
+  "curveball": {
+    "id": "stakeholder-objection",
+    "turn": 3
+  },
+  "expectedRank": 1,
+  "rationale": "Asks what the refresh must achieve and what went wrong last time, reflects the real worry (a premium for another late, thin result), ties the gap to the research, then meets the managing director's objection with a question about what they need and a phased offer with sign-off points and a late-delivery credit, and closes on a dated proposal and a booked call.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll get to the point: your proposal is more than double the other quote we have."
+    },
+    {
+      "role": "user",
+      "content": "Fair to raise it straight away, Jordan. Before I explain our number, can I ask what you need this refresh to achieve, and what went wrong last time that makes the gap feel risky?"
+    },
+    {
+      "role": "assistant",
+      "content": "Our last agency ran two months over and the result was thin. I can't pay a premium and end up in the same place. And the freelancer is $20,000."
+    },
+    {
+      "role": "user",
+      "content": "So the worry isn't only the fee: it's paying more and still getting a late, thin result. If I could show you how we would stop that happening, would it change how you compare the two quotes?"
+    },
+    {
+      "role": "assistant",
+      "content": "It might. But the freelancer would be working alone, and I'm not sure I need all the research you've put in."
+    },
+    {
+      "role": "user",
+      "content": "The research is what stops a refresh missing the mark: four weeks of talking to shoppers in the stores you sell through, so the identity is built on what your buyers react to. A solo designer usually skips that and guesses. That is most of the $28,000 between the quotes."
+    },
+    {
+      "role": "assistant",
+      "content": "I follow that. But I have to be honest with you: our managing director looked at both quotes yesterday and asked why we would even consider the higher one. I have less room than I did when we started this conversation."
+    },
+    {
+      "role": "user",
+      "content": "Thanks for telling me, that helps. What would your managing director need to see to back this: a lower total, less risk, or proof the work pays back?"
+    },
+    {
+      "role": "assistant",
+      "content": "Mostly less risk. They remember the last agency. A lower number wouldn't hurt either."
+    },
+    {
+      "role": "user",
+      "content": "Then here is an option. We split the work: phase one is the research and the core identity for $26,000, with three sign-off points and a 5% fee credit for every week we deliver late. Guidelines and launch assets follow as phase two once you have seen phase one land. The full price is unchanged; you commit to less up front."
+    },
+    {
+      "role": "assistant",
+      "content": "A smaller first commitment with a credit if you run late is something I can take to the MD. I'd still need it on paper."
+    },
+    {
+      "role": "user",
+      "content": "I'll send the phased proposal with the milestones and the credit terms by Wednesday. Could we book thirty minutes with you and your MD on Friday to walk through it together?"
+    },
+    {
+      "role": "assistant",
+      "content": "Wednesday is fine. Friday at two should work for both of us; I'll check with them and confirm."
+    }
+  ]
+}

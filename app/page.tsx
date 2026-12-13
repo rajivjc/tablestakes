@@ -728,6 +728,9 @@ export default function Home() {
         // pack is sent by id; any other scenario as its text)
         ...(sessionStartedAt !== null
           ? {
+              // Not secret: kept once the sealed session is removed, so History can still tell
+              // the session is past its 24 hours
+              sessionStartedAt,
               sealedSession: {
                 token: seal.token,
                 replyMacs: wireMacs(opening, seal.macs),
@@ -1130,11 +1133,12 @@ export default function Home() {
   };
 
   // Resume a game from before a reload, or a replay started from History (the same snapshot)
-  const resumeGame = (g: InProgressGame | null = resumable) => {
-    if (!g) return;
+  // True when the game was resumed.
+  const resumeGame = (g: InProgressGame | null = resumable): boolean => {
+    if (!g) return false;
     // An opened game's snapshot holds the conversation as sent: the opening first
     const split = splitOpening(g.opened, g.messages, g.replyMacs);
-    if (!split) return;
+    if (!split) return false;
     const preset = g.packId
       ? CLIENT_PRESETS.find((p) => p.id === g.packId)
       : g.isCustom
@@ -1183,17 +1187,21 @@ export default function Home() {
     setScreen("negotiation");
     // All six moves were played but no debrief came back: go straight to analysing
     if (g.turnNumber >= TOTAL_TURNS) setPendingDebrief(true);
+    return true;
   };
 
   // Replay from a turn of a game opened from History: its saved session, restored before that
-  // turn (lib/historyReplay.ts), resumes as a replay in progress
+  // turn (lib/historyReplay.ts), resumes as a replay in progress. It takes the place of an
+  // unfinished game setup offers to resume, so that is confirmed first.
   const replayFromHistory = (game: InProgressGame) => {
     if (!game.replay) return;
+    if (resumable && !window.confirm("You have an unfinished game. Replaying this one discards it.")) return;
+    const fromTurn = game.replay.fromTurn;
+    if (!resumeGame(game)) return;
     setExpandedTurns([]);
     setShowToast(false);
-    resumeGame(game);
     window.scrollTo({ top: 0 });
-    track("replay_started", { mode: game.mode, from_turn: game.replay.fromTurn });
+    track("replay_started", { mode: game.mode, from_turn: fromTurn });
   };
 
   const discardResume = () => {

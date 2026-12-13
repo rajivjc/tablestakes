@@ -40,6 +40,23 @@ describe("historyReplayAvailability", () => {
     expect(historyReplayAvailability(old, NOW)).toEqual({ kind: "expired" });
   });
 
+  it("sealed session removed: judged by the session's start, not by when the game was saved", () => {
+    // A replay saved 20 hours into its session (it shares its original's start), read at 25 hours
+    const start = NOW - 25 * HOUR;
+    const lateReplay = personalGame("late", {
+      sealedSession: undefined,
+      sessionStartedAt: start,
+      timestamp: new Date(start + 20 * HOUR).toISOString(),
+      replayOf: "game-1",
+      replayFromTurn: 3,
+    });
+    expect(historyReplayAvailability(lateReplay, NOW)).toEqual({ kind: "expired" });
+    expect(historyReplayGame(lateReplay, 3, NOW)).toEqual({ ok: false, message: REPLAY_TOO_OLD });
+    // Under 24 hours from its start, with no sealed session (such as an import): nothing
+    const imported = personalGame("imp", { sealedSession: undefined, sessionStartedAt: NOW - 2 * HOUR });
+    expect(historyReplayAvailability(imported, NOW)).toEqual({ kind: "none" });
+  });
+
   it("nothing for a legacy session or a session without six turns", () => {
     const legacy = personalGame("l", { scorecard: undefined, schemaVersion: 1, sealedSession: undefined, timestamp: new Date(NOW - 48 * HOUR).toISOString() });
     expect(historyReplayAvailability(legacy, NOW)).toEqual({ kind: "none" });

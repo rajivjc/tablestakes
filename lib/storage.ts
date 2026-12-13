@@ -149,6 +149,13 @@ export interface SessionResult {
    */
   sealedSession?: StoredSealedSession;
   /**
+   * Schema 3 only: when the browser received the session token (ms since the epoch), the same
+   * time as `sealedSession.startedAt` but not secret, so it stays once the sealed session is
+   * removed. A replay keeps its original's start (it plays on in the same session). History
+   * judges the 24 hours by it (lib/historyReplay.ts); absent on older sessions.
+   */
+  sessionStartedAt?: number;
+  /**
    * 0–100. Legacy sessions: the grader's number. Scorecard sessions: computed from the levels
    * (lib/rubric.ts overallFromLevels), or null when fewer than 2 competencies were observed.
    */
@@ -606,11 +613,24 @@ export function sanitizeSession(raw: unknown, options: SanitizeSessionOptions = 
   // An unscored guess: Personal only, and never alongside a scored one
   const unscored = result.mode === "client" || guess ? null : sanitizeUnscoredGuess(raw.unscoredGuess);
   if (unscored) result.unscoredGuess = unscored;
-  if (options.keepSealedSession && result.schemaVersion === 3) {
-    const sealed = sanitizeSealedSession(raw.sealedSession, result, options.now ?? Date.now());
-    if (sealed) result.sealedSession = sealed;
+  if (result.schemaVersion === 3) {
+    const now = options.now ?? Date.now();
+    // The session's start: saved with it, else read from its sealed session (kept when the
+    // sealed session itself is removed)
+    const startedAt = sanitizeSessionStart(raw.sessionStartedAt, now)
+      ?? (isObj(raw.sealedSession) ? sanitizeSessionStart(raw.sealedSession.startedAt, now) : null);
+    if (startedAt !== null) result.sessionStartedAt = startedAt;
+    if (options.keepSealedSession) {
+      const sealed = sanitizeSealedSession(raw.sealedSession, result, now);
+      if (sealed) result.sealedSession = sealed;
+    }
   }
   return result;
+}
+
+/** A session's start time, or null: a positive finite number of ms, not in the future. */
+function sanitizeSessionStart(value: unknown, now: number): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= now + SEALED_CLOCK_SKEW_MS ? value : null;
 }
 
 /**

@@ -35,6 +35,8 @@ import { isReplay, sessionModeOf, type SessionResult } from "./storage";
  * - expired: the session is past the server's 24 hours (REPLAY_TOO_OLD instead of the buttons);
  * - none: nothing (a legacy session, or one under 24 hours old saved without its sealed
  *   session, such as an import).
+ * Once the sealed session is removed, the 24 hours run from the session's saved start
+ * (`sessionStartedAt`), else from when the game was saved.
  */
 export type HistoryReplayAvailability = { kind: "available"; from: number } | { kind: "expired" } | { kind: "none" };
 
@@ -52,7 +54,11 @@ export function historyReplayAvailability(session: SessionResult, now = Date.now
       ? { kind: "expired" }
       : { kind: "available", from: firstReplayTurn(openedSession(session)) };
   }
-  // No sealed session: one saved over 24 hours ago is too old whatever it was saved with
+  // No sealed session (removed once expired, or never saved): judged by when the session
+  // started, which a replay shares with its original; without it, by when it was saved
+  if (typeof session.sessionStartedAt === "number") {
+    return sessionTooOldToReplay(session.sessionStartedAt, now) ? { kind: "expired" } : { kind: "none" };
+  }
   const saved = Date.parse(session.timestamp);
   return Number.isFinite(saved) && now - saved > REPLAY_SESSION_MAX_AGE_MS - REPLAY_AGE_MARGIN_MS
     ? { kind: "expired" }

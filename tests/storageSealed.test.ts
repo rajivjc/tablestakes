@@ -10,6 +10,7 @@ import {
   type SessionResult,
 } from "@/lib/storage";
 import { REPLAY_SESSION_MAX_AGE_MS } from "@/lib/replay";
+import { historyReplayAvailability } from "@/lib/historyReplay";
 import { HOUR, NOW, TOKEN, macAt, packGame, personalGame, sealed } from "./helpers/sealedSession";
 
 const SESSION_KEY = "tablestakes_sessions";
@@ -80,6 +81,35 @@ describe("a finished game's sealed session (replay from History)", () => {
     vi.setSystemTime(NOW + REPLAY_SESSION_MAX_AGE_MS + 1);
     expect(getSessions()[0]).not.toHaveProperty("sealedSession");
     expect(stored()[0]).not.toHaveProperty("sealedSession");
+  });
+
+  it("keeps the session's start once the sealed session is removed, so History still says it is too old", () => {
+    // A replay saved 20 hours into its original's session, read 25 hours after that start
+    const start = NOW;
+    saveSession(personalGame("late", { sealedSession: sealed({}, start), timestamp: new Date(start + 20 * HOUR).toISOString(), replayOf: "game-1", replayFromTurn: 3 }));
+    vi.setSystemTime(start + 25 * HOUR);
+    const read = getSessions()[0];
+    expect(read).not.toHaveProperty("sealedSession");
+    expect(read.sessionStartedAt).toBe(start);
+    expect(stored()[0].sessionStartedAt).toBe(start);
+    expect(historyReplayAvailability(read, start + 25 * HOUR)).toEqual({ kind: "expired" });
+  });
+
+  it("reads the session's start from the sealed session when it was not saved on its own", () => {
+    const game = personalGame();
+    const raw: Record<string, unknown> = { ...game };
+    delete raw.sessionStartedAt;
+    expect(sanitizeSession(raw, { now: NOW })?.sessionStartedAt).toBe(game.sealedSession!.startedAt);
+  });
+
+  it.each<[string, unknown]>([
+    ["in the future", NOW + 5 * 60_000],
+    ["not a number", "yesterday"],
+    ["not finite", Number.POSITIVE_INFINITY],
+    ["zero", 0],
+  ])("drops a session start %s", (_label, value) => {
+    const game = personalGame("s", { sealedSession: undefined, sessionStartedAt: value as number });
+    expect(sanitizeSession(game, { now: NOW })).not.toHaveProperty("sessionStartedAt");
   });
 
   it("a read that removes nothing never writes", () => {

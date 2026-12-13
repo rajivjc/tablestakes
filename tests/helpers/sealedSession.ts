@@ -30,10 +30,21 @@ export function sealed(over: Partial<StoredSealedSession> = {}, startedAt = NOW 
   };
 }
 
+/**
+ * The session's start as the page saves it: the sealed session's, unless `over` sets
+ * `sessionStartedAt` itself (an override without a sealed session has none).
+ */
+function withStart(session: SessionResult, over: Partial<SessionResult>): SessionResult {
+  if ("sessionStartedAt" in over) return session;
+  const rest = { ...session };
+  delete rest.sessionStartedAt;
+  return session.sealedSession ? { ...rest, sessionStartedAt: session.sealedSession.startedAt } : rest;
+}
+
 /** A Personal Random game (the strategy revealed as Hardball), saved an hour ago with its sealed session. */
 export function personalGame(id = "game-1", over: Partial<SessionResult> = {}): SessionResult {
   const scorecard = verifyScorecard(graderReply(), USER_TURNS)!.scorecard;
-  return {
+  return withStart({
     schemaVersion: 3,
     id,
     timestamp: new Date(NOW - HOUR).toISOString(),
@@ -65,13 +76,13 @@ export function personalGame(id = "game-1", over: Partial<SessionResult> = {}): 
     },
     sealedSession: sealed(),
     ...over,
-  };
+  }, over);
 }
 
 /** A client pack's game: the client opened, so the opening's MAC comes first. */
 export function packGame(id = "pack-1", over: Partial<SessionResult> = {}): SessionResult {
   const base = personalGame(id);
-  return {
+  return withStart({
     ...base,
     mode: "client",
     packId: PACK_ID,
@@ -80,5 +91,5 @@ export function packGame(id = "pack-1", over: Partial<SessionResult> = {}): Sess
     strategy: { id: PACK_ID, name: "Finance-led buyer" },
     sealedSession: { token: TOKEN, replyMacs: [0, 1, 2, 3, 4, 5, 6].map(macAt), startedAt: NOW - 2 * HOUR, strategyChoice: "random" },
     ...over,
-  };
+  }, over);
 }

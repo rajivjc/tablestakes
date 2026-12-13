@@ -36,6 +36,7 @@ describe("Privacy page (server render)", () => {
     expect(text).toContain(
       "Each finished game also keeps its session token and reply signatures in this browser for up to 24 hours, so you can replay one of its turns from History."
     );
+    expect(text).toContain("The full text of a scenario you wrote is kept with them (saved history otherwise keeps only its start).");
     expect(text).toContain("an export never includes them");
     expect(text).toContain("once the 24 hours have passed they are removed the next time the app reads your history");
   });

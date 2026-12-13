@@ -753,20 +753,22 @@ debriefDelay = 3000;
 }
 debriefDelay = 1500;
 {
-  // PR20: headline first. The overall leads in the first viewport, next time starts in it; the AI
-  // line and the practice line sit at the bottom, under share and actions
+  // PR20: headline first. The overall leads in the first viewport with the practice line beside
+  // it, next time starts in it; the AI line and the practice line again sit at the bottom, under
+  // share and actions
   const h = await page.evaluate(() => {
     window.scrollTo(0, 0);
     const box = (id) => { const el = document.querySelector(`[data-testid="${id}"]`); if (!el) return null; const b = el.getBoundingClientRect(); return { top: Math.round(b.top + scrollY), bottom: Math.round(b.bottom + scrollY) }; };
     const lines = [...document.querySelectorAll('p')].map(p => p.textContent.trim());
-    return { vh: innerHeight, overall: box('overall-score'), next: box('next-time'), actions: box('debrief-actions-column'), ai: box('debrief-ai-line'), practice: box('debrief-practice-line'),
+    return { vh: innerHeight, overall: box('overall-score'), next: box('next-time'), actions: box('debrief-actions-column'), ai: box('debrief-ai-line'), practice: box('debrief-practice-line'), overallPractice: box('overall-practice-line'),
       aiLines: lines.filter(t => t === 'AI assessment. Not professional advice.').length, practiceLines: lines.filter(t => t === 'Practice feedback, not a performance rating.').length,
       docBottom: document.documentElement.scrollHeight };
   });
-  assert(h.overall && h.overall.top >= 0 && h.overall.bottom <= h.vh && h.next && h.next.top < h.vh,
-    `HL1. the review opens with the overall score in the first viewport and "What to change next time" starting in it ${JSON.stringify(h)}`);
-  assert(h.ai && h.practice && h.ai.top >= h.actions.bottom && h.practice.top >= h.ai.bottom && h.aiLines === 1 && h.practiceLines === 1,
-    `HL2. "${DEBRIEF_AI_LINE}" and "Practice feedback, not a performance rating." are at the bottom, under share and actions, once each ${JSON.stringify(h)}`);
+  assert(h.overall && h.overall.top >= 0 && h.overall.bottom <= h.vh && h.next && h.next.top < h.vh
+    && h.overallPractice && h.overallPractice.top >= h.overall.top && h.overallPractice.bottom <= h.overall.bottom,
+    `HL1. the review opens with the overall score in the first viewport, "Practice feedback, not a performance rating." under it, and "What to change next time" starting in it ${JSON.stringify(h)}`);
+  assert(h.ai && h.practice && h.ai.top >= h.actions.bottom && h.practice.top >= h.ai.bottom && h.aiLines === 1 && h.practiceLines === 2,
+    `HL2. "${DEBRIEF_AI_LINE}" (once) and "Practice feedback, not a performance rating." (again) are at the bottom, under share and actions ${JSON.stringify(h)}`);
 }
 rec('  overall score visible: ' + await page.getByTestId('debrief-dial').isVisible().catch(() => false));
 rec('  next time visible: ' + await page.getByText(/Answer the objection/).isVisible().catch(() => false));

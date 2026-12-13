@@ -84,11 +84,14 @@ export function replayExpiredMessage(status: number, body: unknown): string | nu
  * The turn the review suggests replaying: the replayable turn (from `firstReplayTurn(opened)`)
  * where the reading dropped most, the client's stance in Client conversations or momentum in
  * Personal. `deltas[i]` is turn i + 1's change (m[n] − m[n−1]); an unknown change (null) is
- * skipped. Ties go to the earliest turn. Null when no replayable turn dropped.
+ * skipped. The turn a Hard game's curveball landed on is skipped too: its drop is mostly the
+ * curveball's, and a replay from it lands the same curveball again. Ties go to the earliest turn.
+ * Null when no other replayable turn dropped.
  */
 export function suggestedReplayTurn(
   deltas: readonly (number | null | undefined)[],
-  opened: boolean
+  opened: boolean,
+  curveballTurn: number | null = null
 ): number | null {
   let bestTurn: number | null = null;
   let bestDelta = 0;
@@ -96,7 +99,7 @@ export function suggestedReplayTurn(
     const turn = i + 1;
     const delta = deltas[i];
     if (typeof delta !== "number" || !Number.isFinite(delta) || delta >= 0) continue;
-    if (!canReplayFrom(turn, opened)) continue;
+    if (!canReplayFrom(turn, opened) || turn === curveballTurn) continue;
     // Strictly lower only, so a tie keeps the earlier turn
     if (bestTurn === null || delta < bestDelta) {
       bestTurn = turn;

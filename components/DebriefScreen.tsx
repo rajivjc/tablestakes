@@ -5,7 +5,7 @@ import { SCENARIOS } from "@/lib/scenarios";
 import { STRATEGIES } from "@/lib/strategies";
 import { DIFFICULTIES } from "@/lib/difficulty";
 import { buildCardUrl } from "@/lib/shareCard";
-import { firstReplayTurn, suggestedReplayTurn } from "@/lib/replay";
+import { firstReplayTurn, sessionTooOldToReplay, suggestedReplayTurn } from "@/lib/replay";
 import { track } from "@/lib/analytics";
 import { isUnscoredGuess } from "@/lib/guess";
 import { turnDetailsOf } from "@/lib/game";
@@ -30,7 +30,7 @@ import GuessResultLine from "@/components/GuessResultLine";
 export default function DebriefScreen({ game }: { game: GameController }) {
   const {
     setup: { scenario, strategyChoice, difficulty, isCustomScenario, mode },
-    state: { debrief, messages, momentumHistory, stanceReasons, curveball, curveballTurn, sessionToken, opening, replayOrigin, replayError, strategyGuess, showToast, wrapUpTurn },
+    state: { debrief, messages, momentumHistory, stanceReasons, curveball, curveballTurn, sessionToken, sessionStartedAt, opening, replayOrigin, replayError, strategyGuess, showToast, wrapUpTurn },
     isClient,
     startReplay,
     startOver,
@@ -58,10 +58,17 @@ export default function DebriefScreen({ game }: { game: GameController }) {
     [messages, momentumHistory, stanceReasons, curveball, curveballTurn]
   );
 
-  // The turn where the client's stance or momentum dropped most, if it can be replayed; never on
-  // a replay's own review (its comparison leads) or without the sealed session
+  // The turn where the client's stance or momentum dropped most, if it can be replayed (not the
+  // curveball's turn); never on a replay's own review (its comparison leads), without the sealed
+  // session, or once the session is too old to replay
   const suggestedTurn =
-    sessionToken && !replayOrigin ? suggestedReplayTurn(turnDetails.map((d) => d.delta), !!opening) : null;
+    sessionToken && !replayOrigin && !sessionTooOldToReplay(sessionStartedAt)
+      ? suggestedReplayTurn(
+          turnDetails.map((d) => d.delta),
+          !!opening,
+          curveball && curveballTurn ? curveballTurn : null
+        )
+      : null;
   const suggestedDelta = suggestedTurn === null ? null : turnDetails[suggestedTurn - 1]?.delta;
   const suggested: SuggestedReplayProps | null =
     suggestedTurn !== null && typeof suggestedDelta === "number"

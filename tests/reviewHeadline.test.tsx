@@ -9,6 +9,7 @@ import type { DebriefData, Message } from "@/lib/game";
 import type { GameController } from "@/lib/useGame";
 import type { Scorecard } from "@/lib/scorecard";
 import type { Mode } from "@/lib/modes";
+import { CURVEBALLS } from "@/lib/curveballs";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -80,8 +81,9 @@ describe("ReviewHeadline", () => {
     expect(text(html)).toContain("Stronger line 1.");
     expect(text(html)).not.toContain("Stronger line 2.");
     expect(text(html)).toContain("3 of 6 observed · Medium");
-    // The practice line moves to the bottom of the review
-    expect(text(html)).not.toContain(PRACTICE_FEEDBACK_LINE);
+    // The practice line stays beside the number (the review repeats it in its footnote)
+    expect(count(text(html), PRACTICE_FEEDBACK_LINE)).toBe(1);
+    expect(at(html, "overall-practice-line")).toBeLessThan(at(html, "debrief-how-assessed"));
     expect(html).toContain('href="/about#assessment"');
   });
 
@@ -114,6 +116,8 @@ function review({
   sessionToken = "tok",
   opening = null,
   d = debrief(),
+  curveballTurn = null,
+  sessionStartedAt = null,
 }: {
   mode?: Mode;
   momentum?: number[];
@@ -121,6 +125,8 @@ function review({
   sessionToken?: string | null;
   opening?: { message: string; replyMac: string } | null;
   d?: DebriefData;
+  curveballTurn?: number | null;
+  sessionStartedAt?: number | null;
 } = {}): string {
   const messages: Message[] = USER.flatMap((u, i) => [
     { role: "user" as const, content: u },
@@ -133,9 +139,10 @@ function review({
       messages,
       momentumHistory: momentum,
       stanceReasons: [],
-      curveball: null,
-      curveballTurn: null,
+      curveball: curveballTurn ? CURVEBALLS[0] : null,
+      curveballTurn,
       sessionToken,
+      sessionStartedAt,
       opening,
       replayOrigin,
       replayError: null,
@@ -160,6 +167,7 @@ describe("DebriefScreen: headline first", () => {
     const ids = [
       "review-headline",
       "overall-score",
+      "overall-practice-line",
       "next-time",
       "rewrites",
       "suggested-replay",
@@ -179,9 +187,9 @@ describe("DebriefScreen: headline first", () => {
     expect(count(html, 'data-testid="rewrite"')).toBe(3);
     expect(count(html, 'data-testid="try-line"')).toBe(3);
     expect(text(html)).toContain("More rewrites");
-    // One AI line and one practice line, both at the bottom
+    // One AI line, at the bottom; the practice line under the number and again at the bottom
     expect(count(text(html), "AI assessment. Not professional advice.")).toBe(1);
-    expect(count(text(html), PRACTICE_FEEDBACK_LINE)).toBe(1);
+    expect(count(text(html), PRACTICE_FEEDBACK_LINE)).toBe(2);
   });
 
   it("Personal: suggests the turn where momentum dropped most (turn 3: −12, turn 1 is not replayable)", () => {
@@ -207,6 +215,19 @@ describe("DebriefScreen: headline first", () => {
   it("no suggestion when nothing dropped, or without the sealed session", () => {
     expect(review({ momentum: [50, 52, 54, 56, 58, 60, 62] })).not.toContain('data-testid="suggested-replay"');
     expect(review({ sessionToken: null })).not.toContain('data-testid="suggested-replay"');
+  });
+
+  it("skips the curveball's turn for the next-largest drop (Hard)", () => {
+    const momentum = [50, 52, 45, 33, 40, 45, 50];
+    expect(text(review({ momentum }))).toContain("Replay turn 3, where you lost ground");
+    const t = text(review({ momentum, curveballTurn: 3 }));
+    expect(t).toContain("Replay turn 2, where you lost ground");
+    expect(t).toContain("Momentum −7 on that turn");
+  });
+
+  it("no suggestion once the session is too old to replay", () => {
+    expect(review({ sessionStartedAt: Date.now() - 60_000 })).toContain('data-testid="suggested-replay"');
+    expect(review({ sessionStartedAt: Date.now() - 25 * 60 * 60 * 1000 })).not.toContain('data-testid="suggested-replay"');
   });
 
   it("a replay's review: the comparison leads and no replay is suggested", () => {

@@ -278,6 +278,14 @@ describe("suggestedReplayTurn: where the reading dropped most", () => {
   it("never past the last turn", () => {
     expect(suggestedReplayTurn([1, 1, 1, 1, 1, 1, -50], true)).toBeNull();
   });
+
+  it("skips the turn a curveball landed on, for the next-largest drop", () => {
+    expect(suggestedReplayTurn([3, -2, -20, 1, 1, 1], false, 3)).toBe(2);
+    expect(suggestedReplayTurn([3, 2, 1, -20, 1, 1], true, 4)).toBeNull();
+    // No curveball, or one on another turn: unchanged
+    expect(suggestedReplayTurn([3, -2, -20, 1, 1, 1], false, null)).toBe(3);
+    expect(suggestedReplayTurn([3, -2, -20, 1, 1, 1], false, 4)).toBe(3);
+  });
 });
 
 describe("suggestedReplayLabel", () => {

@@ -215,18 +215,12 @@ export function OverallScore({
   total = COMPETENCIES.length,
   difficultyLabel,
   compact = false,
-  practiceLine = true,
 }: {
   score: number | null;
   observed: number;
   total?: number;
   difficultyLabel?: string;
   compact?: boolean;
-  /**
-   * "Practice feedback, not a performance rating." under the coverage. The live review shows it
-   * at the bottom instead, beside the AI line.
-   */
-  practiceLine?: boolean;
 }) {
   const coverage = coverageLabel({ observed, total });
   return (
@@ -245,7 +239,10 @@ export function OverallScore({
         {coverage}
         {difficultyLabel ? ` · ${difficultyLabel}` : ""}
       </p>
-      {practiceLine && <p className="text-[11px] font-mono text-muted">{PRACTICE_FEEDBACK_LINE}</p>}
+      {/* The number's qualifier, beside it; the live review repeats it in its footnote */}
+      <p data-testid="overall-practice-line" className="text-[11px] font-mono text-muted">
+        {PRACTICE_FEEDBACK_LINE}
+      </p>
     </section>
   );
 }

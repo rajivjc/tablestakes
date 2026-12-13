@@ -110,10 +110,10 @@ describe("OverallScore", () => {
     expect(PRACTICE_FEEDBACK_LINE).toBe("Practice feedback, not a performance rating.");
   });
 
-  it("the live review leaves the practice line out (it shows it at the bottom)", () => {
-    const t = text(renderToStaticMarkup(<OverallScore score={70} observed={4} practiceLine={false} />));
-    expect(t).toContain("4 of 6 observed");
-    expect(t).not.toContain(PRACTICE_FEEDBACK_LINE);
+  it("keeps the practice line beside the number, after the coverage", () => {
+    const html = renderToStaticMarkup(<OverallScore score={70} observed={4} />);
+    expect(html.indexOf('data-testid="overall-practice-line"')).toBeGreaterThan(html.indexOf('data-testid="coverage"'));
+    expect(text(html)).toContain(PRACTICE_FEEDBACK_LINE);
   });
 
   it("shows no number when there is not enough evidence", () => {

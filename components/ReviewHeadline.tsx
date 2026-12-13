@@ -67,7 +67,6 @@ export default function ReviewHeadline({ debrief, difficultyLabel, onJumpToTurn,
             score={debrief.overallScore}
             observed={debrief.observed}
             difficultyLabel={difficultyLabel}
-            practiceLine={false}
           />
           {plan && (
             <span

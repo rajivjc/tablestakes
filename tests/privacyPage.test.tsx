@@ -8,6 +8,7 @@ const html = renderToStaticMarkup(<PrivacyPage />);
 const text = html
   .replace(/<[^>]+>/g, " ")
   .replace(/&#x27;|&apos;/g, "'")
+  .replace(/&quot;/g, '"')
   .replace(/\s+/g, " ")
   .trim();
 
@@ -79,6 +80,12 @@ describe("Privacy page (server render)", () => {
     expect(text).toMatch(/whether you have seen the voice input note/);
     expect(text).toMatch(/nothing you typed, said or the AI wrote/);
     expect(text).toMatch(/Pressing the mic counts as one event, with no labels at all/);
+  });
+
+  it("names the fairness answer in the analytics paragraph as an anonymous daily count", () => {
+    expect(text).toMatch(
+      /Answering "Was this feedback fair\?" on a review counts as one event with your answer \(yes, partly or no\) and the mode, added to that day's anonymous total like the rest/
+    );
   });
 
   it("links to terms and uses no emoji", () => {

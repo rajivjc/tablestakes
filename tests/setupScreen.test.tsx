@@ -123,6 +123,18 @@ describe("SetupScreen: layout", () => {
     expect(cls("setup-footer").some((c) => /^!?-?mt-/.test(c))).toBe(false);
   });
 
+  it("the footer carries Privacy, Terms and the feedback mail link (subject only, no body), in both modes", () => {
+    for (const mode of ["client", "personal"] as Mode[]) {
+      const html = setup(mode);
+      const footer = html.slice(at(html, "setup-footer"));
+      const t = text(footer.slice(footer.indexOf(">") + 1, footer.indexOf("</nav>")));
+      expect(t).toBe("Privacy · Terms · Send feedback");
+      expect(footer).toContain('data-testid="footer-feedback-link"');
+      expect(html).toContain('href="mailto:hello@kitarun.com?subject=TableStakes%20feedback"');
+      expect(html).not.toMatch(/mailto:[^"]*body=/);
+    }
+  });
+
   it("keeps the resume banner above the grid, full width", () => {
     const html = setup("client", {
       resumable: { mode: "client", wrapUpTurn: null, turnNumber: 2 },

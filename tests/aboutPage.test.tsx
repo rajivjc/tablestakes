@@ -34,6 +34,18 @@ describe("About page (server render)", () => {
     expect(text).toContain("If you wrap up a client conversation on the curveball's turn, it is skipped");
   });
 
+  it("says who made this, with the operator's name, LinkedIn and the feedback email", () => {
+    expect(html).toContain('id="who-made-this"');
+    expect(text).toContain("08 Who made this");
+    expect(text).toContain(
+      "TableStakes is made and run by Rajiv Jacob Cheriyan . Feedback, a bug, or a review you think was unfair: hello@kitarun.com ."
+    );
+    expect(html).toContain('href="https://www.linkedin.com/in/rajivjacobcheriyan/"');
+    expect(html).toContain('href="mailto:hello@kitarun.com?subject=TableStakes%20feedback"');
+    // Last, after the privacy section
+    expect(text.indexOf("08 Who made this")).toBeGreaterThan(text.indexOf("07 Privacy"));
+  });
+
   it("makes no claim the product cannot back", () => {
     expect(text).not.toMatch(/\b(accurate|validated|certified|readiness|compliance review)\b/i);
   });

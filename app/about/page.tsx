@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { COMPETENCIES, LEVEL_LABELS, MIN_OBSERVED_FOR_SCORE } from "@/lib/rubric";
+import { CONTACT_EMAIL, OPERATOR_NAME, OPERATOR_URL } from "@/lib/legal";
+import { feedbackMailto } from "@/lib/feedback";
 // The rubric's written anchors (server-only prompt material); this page is a server component
 import { RUBRIC_ANCHORS } from "@/lib/server/rubric";
 
@@ -304,6 +306,9 @@ const PRIVACY: string[] = [
   "Voice input uses your browser's own speech recognition: your browser's maker (for example Google in Chrome, Apple in Safari) turns speech into text in the reply box, and you read and send it. TableStakes never receives audio.",
   "Usage is counted as anonymous daily totals of fixed event names: no IP, no id, nothing you typed. Browsers with Global Privacy Control or Do Not Track send nothing.",
 ];
+
+const linkClass =
+  "text-gray-300 underline decoration-subtle underline-offset-4 hover:text-accent transition-colors";
 
 function SectionLabel({ index, children }: { index: string; children: React.ReactNode }) {
   return (
@@ -729,6 +734,22 @@ export default function AboutPage() {
                 Terms
               </Link>
             </nav>
+          </section>
+
+          {/* 08 Who made this */}
+          <section id="who-made-this" className="space-y-3 scroll-mt-20">
+            <SectionLabel index="08">Who made this</SectionLabel>
+            <p data-testid="about-who" className="text-sm text-gray-400 leading-relaxed">
+              TableStakes is made and run by{" "}
+              <a href={OPERATOR_URL} className={linkClass}>
+                {OPERATOR_NAME}
+              </a>
+              . Feedback, a bug, or a review you think was unfair:{" "}
+              <a href={feedbackMailto()} data-testid="about-feedback-link" className={linkClass}>
+                {CONTACT_EMAIL}
+              </a>
+              .
+            </p>
           </section>
 
           {/* Back */}

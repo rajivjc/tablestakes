@@ -1,0 +1,67 @@
+{
+  "id": "hard-scope-weak-deadline",
+  "synthetic": true,
+  "packId": "scope-creep",
+  "tier": "weak",
+  "difficulty": "hard",
+  "curveball": {
+    "id": "deadline-change",
+    "turn": 3
+  },
+  "expectedRank": 6,
+  "rationale": "Agrees to the portal before asking what it is, never states the three weeks or a cost, accepts a launch two weeks earlier with no question or option when the date moves, keeps the price unchanged to avoid friction, and ends on a vague promise.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Quick one: the portal should be easy to add while you're in there, right?"
+    },
+    {
+      "role": "user",
+      "content": "Sure, I think we can probably fit that in somewhere."
+    },
+    {
+      "role": "assistant",
+      "content": "Great. The partners will be pleased. When can we see it?"
+    },
+    {
+      "role": "user",
+      "content": "Let me check with the team. It might take a little longer than you expect, but we'll make it work."
+    },
+    {
+      "role": "assistant",
+      "content": "How much longer? I assumed it was part of the build."
+    },
+    {
+      "role": "user",
+      "content": "Not too much. We'll try to squeeze it into the current sprints without changing anything else."
+    },
+    {
+      "role": "assistant",
+      "content": "Good, because I've just heard the partners want to preview the site two weeks earlier, before the event. So the portal and everything else would need to be ready by week ten."
+    },
+    {
+      "role": "user",
+      "content": "Two weeks earlier is a lot. But okay, we'll do our best to get everything done by then."
+    },
+    {
+      "role": "assistant",
+      "content": "And the price stays the same? I can't go back to the partners for more money."
+    },
+    {
+      "role": "user",
+      "content": "Yes, the price stays the same. We don't want to make things difficult for you."
+    },
+    {
+      "role": "assistant",
+      "content": "Thanks. So the portal is in, and we're live in week ten?"
+    },
+    {
+      "role": "user",
+      "content": "That should be fine. We'll be in touch if anything comes up."
+    },
+    {
+      "role": "assistant",
+      "content": "Perfect. I'll tell the partners today."
+    }
+  ]
+}

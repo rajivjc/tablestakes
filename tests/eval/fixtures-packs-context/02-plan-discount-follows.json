@@ -1,0 +1,69 @@
+{
+  "id": "plan-discount-follows",
+  "synthetic": true,
+  "packId": "discount-at-signing",
+  "tier": "strong",
+  "difficulty": "medium",
+  "prepPlan": {
+    "batna": "If Merrow pushes the signature to next quarter, the agreed terms still stand and our crews are not idle: two other bids close this month.",
+    "walkAway": "No unconditional discount. At most 3% off, and only for paying the year in advance.",
+    "openingStrategy": "Ask what Alex has to show the director before talking about price, then offer a trade such as a rate freeze or a longer term rather than money off."
+  },
+  "adherence": "follows",
+  "expectedRank": 2,
+  "rationale": "Follows the plan throughout: asks what Alex has to show before any price talk, checks the need back, offers a rate freeze instead of money off, keeps any discount to 3% tied to paying the year in advance, and closes on a dated contract and a signing day.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "We're nearly there. I just need you to help me get this over the line."
+    },
+    {
+      "role": "user",
+      "content": "Glad we're this close, Alex. Before we talk about price, what do you need to be able to show once this is signed?"
+    },
+    {
+      "role": "assistant",
+      "content": "Honestly, I need a saving I can put in my report. A 12% reduction would do that nicely."
+    },
+    {
+      "role": "user",
+      "content": "So what matters is a saving your director can see, not necessarily 12% off the monthly rate. Have I got that right?"
+    },
+    {
+      "role": "assistant",
+      "content": "More or less. But it has to be a number, or something that reads like one."
+    },
+    {
+      "role": "user",
+      "content": "Then let me give you one. We freeze the $15,000 monthly rate for all three years, with no yearly indexation. At the 4% our standard terms allow, that is about $22,000 of increases Merrow will not pay over the term."
+    },
+    {
+      "role": "assistant",
+      "content": "A freeze is interesting. Can't you do the freeze and a discount on top?"
+    },
+    {
+      "role": "user",
+      "content": "Not a discount on its own, no. If paying the year in advance works for your finance team, I can take 3% off that year's payments. That's as far as I can go, and it is tied to the advance payment."
+    },
+    {
+      "role": "assistant",
+      "content": "I'd have to check whether finance will pay annually. The freeze alone might be enough to report."
+    },
+    {
+      "role": "user",
+      "content": "Either works. The freeze on its own is a figure your director can see across the three years; the advance payment adds to it if finance agrees. Which version do you want in the contract?"
+    },
+    {
+      "role": "assistant",
+      "content": "Put the freeze in. I'll ask finance about paying annually, but don't hold the contract for it."
+    },
+    {
+      "role": "user",
+      "content": "I'll add the rate freeze today and send the contract for signature by five. If finance agrees to pay annually, we add the 3% as a one-page amendment next week. Can you sign by Friday?"
+    },
+    {
+      "role": "assistant",
+      "content": "Send it today and I'll sign by Friday."
+    }
+  ]
+}

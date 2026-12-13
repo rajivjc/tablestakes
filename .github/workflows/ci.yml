@@ -39,6 +39,11 @@ jobs:
         env:
           EVAL_MOCK: "1"
           EVAL_SET: packs
+      - name: Debrief eval, client packs with a curveball or a plan (mock client, no key)
+        run: npm run eval:debrief -- --yes
+        env:
+          EVAL_MOCK: "1"
+          EVAL_SET: packs-context
       - name: Client drill grader eval (mock client, no key)
         run: npm run eval:drill -- --yes
         env:

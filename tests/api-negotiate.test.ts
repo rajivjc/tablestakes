@@ -2905,10 +2905,12 @@ describe("requests shared with the evals (byte-identical)", () => {
    * A pack session opened with the pack's first line (the one the eval fixtures use; the open
    * request picks one of three at random, so the session is sealed here at index 0), six turns
    * through the route, then the debrief; returns the debrief request body and the transcript.
+   * `session` seals more claims (a Hard game's curveball and its turn); `prepPlan` goes with the
+   * debrief request, as the page sends a "Plan first" plan.
    */
-  async function packDebrief(packId: string) {
+  async function packDebrief(packId: string, session: Partial<SessionClaims> = {}, prepPlan?: Record<string, string>) {
     mockAll();
-    const claims: SessionClaims = { ...newSessionClaims({ mode: "client", packId }, "medium", "")!, openingIndex: 0 };
+    const claims: SessionClaims = { ...newSessionClaims({ mode: "client", packId }, "medium", "")!, openingIndex: 0, ...session };
     const opening = getServerPackById(packId)!.openingLines[0];
     const opened = { sessionToken: sealSession(claims)!, message: opening, replyMac: openingMac(claims.sid, opening)! };
     const messages: Msg[] = [{ role: "assistant", content: opened.message }];
@@ -2921,7 +2923,15 @@ describe("requests shared with the evals (byte-identical)", () => {
     }
     mockCreate.mockClear();
     const res = await POST(
-      makeRequest({ type: "debrief", packId, isCustomScenario: false, messages, sessionToken: opened.sessionToken, replyMacs: macs })
+      makeRequest({
+        type: "debrief",
+        packId,
+        isCustomScenario: false,
+        messages,
+        sessionToken: opened.sessionToken,
+        replyMacs: macs,
+        ...(prepPlan ? { prepPlan } : {}),
+      })
     );
     expect(res.status).toBe(200);
     expect(mockCreate).toHaveBeenCalledTimes(1);
@@ -2947,6 +2957,48 @@ describe("requests shared with the evals (byte-identical)", () => {
       bodies.push(body);
     }
     expect(await sha(bodies)).toBe(PACK_DEBRIEF_SHA);
+  });
+
+  it("a Hard pack debrief with its curveball, for every curveball (what EVAL_SET=packs-context sends)", async () => {
+    const bodies = [];
+    for (const [i, curveball] of CURVEBALLS.entries()) {
+      const pack = CLIENT_PACKS[i % CLIENT_PACKS.length];
+      const turn = i % 2 === 0 ? 3 : 4;
+      const { body, messages } = await packDebrief(pack.id, { difficulty: "hard", curveballId: curveball.id, curveballTurn: turn });
+      // The judge is told the curveball's label, and nothing else of it
+      expect(body.system).toContain(`An unexpected development ("${curveball.label}") was introduced partway through.`);
+      expect(body.system).not.toContain(curveball.promptInstruction);
+      // What the packs-context eval sends for a Hard fixture with this curveball
+      expect(body).toEqual(debriefRequest(packDebriefContext(getServerPackById(pack.id)!, { curveballLabel: curveball.label }), messages));
+      expect(body).not.toEqual(debriefRequest(packDebriefContext(getServerPackById(pack.id)!), messages));
+      bodies.push(body);
+    }
+    expect(bodies).toHaveLength(6);
+    expect(await sha(bodies)).toBe(PACK_HARD_DEBRIEF_SHA);
+  });
+
+  it("a pack debrief with a prep plan, for every pack (what EVAL_SET=packs-context sends)", async () => {
+    const prepPlan = {
+      batna: "Another client's project can take the team's time if this one stalls.",
+      walkAway: "No unconditional discount; at most 3% for paying in advance.",
+      openingStrategy: "Ask what they need to show internally before any number.",
+    };
+    const bodies = [];
+    for (const pack of CLIENT_PACKS) {
+      const { body, messages } = await packDebrief(pack.id, {}, prepPlan);
+      expect(body.system).toContain(`BATNA: ${prepPlan.batna}`);
+      expect(body.system).toContain(`Walk-away point: ${prepPlan.walkAway}`);
+      expect(body.system).toContain(`Opening strategy: ${prepPlan.openingStrategy}`);
+      expect(body.system).toContain('"planAdherence"');
+      // What the packs-context eval sends for a plan fixture
+      expect(body).toEqual(debriefRequest(packDebriefContext(getServerPackById(pack.id)!, { prepPlan }), messages));
+      bodies.push(body);
+    }
+    expect(await sha(bodies)).toBe(PACK_PLAN_DEBRIEF_SHA);
+    // A plan with no content is not sent to the judge: the body is the plain pack debrief's
+    const pack = CLIENT_PACKS[0];
+    const { body, messages } = await packDebrief(pack.id, {}, { batna: " ", walkAway: "", openingStrategy: "" });
+    expect(body).toEqual(debriefRequest(packDebriefContext(getServerPackById(pack.id)!), messages));
   });
 
   it("a Personal debrief with a prep plan and a curveball", async () => {
@@ -2979,6 +3031,8 @@ describe("requests shared with the evals (byte-identical)", () => {
 });
 
 const PACK_DEBRIEF_SHA = "b450529c6028f7c202cc33e6c83a3ebc19ab14a0df5ede53942a2cead5181f02";
+const PACK_HARD_DEBRIEF_SHA = "ff36e9c77479243efaebc30db4b7aac8fd8a7c0dd9d1dbccdce0e77787723833";
+const PACK_PLAN_DEBRIEF_SHA = "5ee7fccf2a1a13339f74a998c31e26d5d8108ef03739b13aaeb558e0e7691649";
 const PERSONAL_DEBRIEF_SHA = "b81253fc69b0cd5f21a645219638e9c9a1aebda3a6517dfa5ac028e74e594610";
 const CLIENT_DRILL_SHA = "292ba73b70bcf32aa4dd667d46f6b804396ba6331d5dd02d6a534470d9890014";
 const PERSONAL_DRILL_SHA = "933578dba11b8b3c149be294d03c9c8351cba697f17331a1f843244ae56e2b0f";

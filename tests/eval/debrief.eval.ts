@@ -19,19 +19,25 @@
  * competency move the right way?), and per-call latency (p50, p95, max). With both modes, also
  * how many modal levels differ between the Personal and Client wording of the same fixture.
  * The packs set adds the order within each pack, quotes of the client's opening line, and a
- * per-pack table.
+ * per-pack table. The packs-context set adds, per fixture, the curveball or the plan the judge
+ * was given, the plan-adherence score of each plan fixture, whether "follows" > "mixed" >
+ * "drifts" by that score, and the order of the Hard fixtures by mean overall.
  *
  * Env:
- *   EVAL_SET           presets (default) | packs. "presets" is the published set in fixtures/
- *                      (the Personal presets played with strategies). "packs" is fixtures-packs/:
- *                      the six client packs, each transcript opening with the pack's own first
- *                      line, graded exactly as the route grades a pack debrief (debriefRequest
- *                      with packDebriefContext). Packs are graded in the client wording only.
+ *   EVAL_SET           presets (default) | packs | packs-context. "presets" is the published set
+ *                      in fixtures/ (the Personal presets played with strategies). "packs" is
+ *                      fixtures-packs/: the six client packs, each transcript opening with the
+ *                      pack's own first line, graded exactly as the route grades a pack debrief
+ *                      (debriefRequest with packDebriefContext), with no curveball and no plan.
+ *                      "packs-context" is fixtures-packs-context/: pack games whose judge prompt
+ *                      carries a Hard game's curveball or a "Plan first" plan, built the same way
+ *                      with the curveball's label or the plan. Packs are graded in the client
+ *                      wording only.
  *   EVAL_MODE          personal (default) | client | both, for the presets set. "client" builds
  *                      the Client conversations wording of the judge prompt (context line, wording
  *                      rule, "Client" transcript labels) for the same fixtures, as the route does
  *                      for a client session played with a strategy; "both" runs every fixture in
- *                      each mode. With EVAL_SET=packs it must be client or unset.
+ *                      each mode. With a packs set it must be client or unset.
  *   EVAL_RUNS          runs per fixture (default 20)
  *   EVAL_CONCURRENCY   parallel requests (default 3)
  *   EVAL_MOCK=1        use the seeded stub client
@@ -57,6 +63,8 @@ import { validateInput } from "@/lib/security";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerPackById } from "@/lib/server/packs";
+import { getServerCurveballById } from "@/lib/server/curveballs";
+import { CURVEBALL_TURNS } from "@/lib/server/sessionSeal";
 import { DEBRIEF_TEMPERATURE, MODEL_DEADLINE_MS, MODEL_ID, MODEL_MAX_RETRIES, MODEL_TIMEOUT_MS, MAX_TOKENS } from "@/lib/server/model";
 import { readModelText } from "@/lib/server/modelText";
 import {
@@ -65,6 +73,7 @@ import {
   formatDebriefTranscript,
   packDebriefContext,
   userMessagesOf,
+  type DebriefPrepPlan,
   type DebriefTranscriptMessage,
 } from "@/lib/server/debrief";
 import {
@@ -89,6 +98,9 @@ import {
 // ---------- types ----------
 
 type Tier = "strong" | "mediocre" | "weak";
+/** How a plan fixture's conversation keeps to its plan, best first. */
+type Adherence = "follows" | "mixed" | "drifts";
+const ADHERENCE: readonly Adherence[] = ["follows", "mixed", "drifts"];
 
 interface PairSpec {
   /** id of the fixture this one varies */
@@ -107,9 +119,19 @@ interface Fixture {
   /** Presets set: the preset scenario and the strategy that played the other side. */
   scenarioId?: string;
   strategyId?: string;
-  /** Packs set: the client pack. Its messages start with the pack's opening line. */
+  /** Packs sets: the client pack. Its messages start with the pack's opening line. */
   packId?: string;
   difficulty: string;
+  /**
+   * Packs-context set, Hard fixtures only (and every Hard fixture): the curveball the game was
+   * sealed with and the turn whose client reply brings it in (3 or 4, as the route picks). The
+   * judge gets its label, as the route sends it.
+   */
+  curveball?: { id: string; turn: number };
+  /** Packs-context set: the plan made with "Plan first", sent to the judge as the route sends it... */
+  prepPlan?: DebriefPrepPlan;
+  /** ...and how well the conversation follows it, by the author's judgement. */
+  adherence?: Adherence;
   /** Ranked fixtures only (1 = best, unique). Minimal-pair variants have none. */
   expectedRank?: number;
   rationale: string;
@@ -125,8 +147,10 @@ interface PreparedRequest {
   userMessages: string[];
   /** The exact request body the route would send for this transcript. */
   body: ReturnType<typeof debriefRequestBody>;
-  /** Packs set: the client's opening line (never a source of evidence). */
+  /** Packs sets: the client's opening line (never a source of evidence). */
   opening?: string;
+  /** Packs-context set: the curveball's label as sent to the judge. */
+  curveballLabel?: string;
 }
 
 interface CallResult {
@@ -168,9 +192,11 @@ interface RunRecord {
   openingQuotesKept: number;
   /** Quotes in the opening that are also verbatim in a user message (the user echoed the client): valid evidence, counted apart. */
   openingQuotesShared: number;
+  /** The plan-adherence score the reply gave (0-100, as the route parses it); null when it gave none or did not parse. */
+  planScore: number | null;
 }
 
-type FixtureSet = "presets" | "packs";
+type FixtureSet = "presets" | "packs" | "packs-context";
 
 // ---------- config ----------
 
@@ -183,19 +209,22 @@ const SET_ENV = process.env.EVAL_SET ?? "";
 const SET: FixtureSet =
   SET_ENV === "" || SET_ENV === "presets"
     ? "presets"
-    : SET_ENV === "packs"
-      ? "packs"
-      : fail(`EVAL_SET must be presets or packs (got "${SET_ENV}")`);
+    : SET_ENV === "packs" || SET_ENV === "packs-context"
+      ? SET_ENV
+      : fail(`EVAL_SET must be presets, packs or packs-context (got "${SET_ENV}")`);
+/** Both packs sets: client packs, each transcript opening with the pack's line, client wording only. */
+const PACK_SET = SET !== "presets";
+const SET_DIRS: Record<FixtureSet, string> = { presets: "fixtures", packs: "fixtures-packs", "packs-context": "fixtures-packs-context" };
 // EVAL_FIXTURE_DIR (tests only) reads the set from another directory, to check the loader refuses bad
 // fixtures. Mock runs only: a live run always grades the set it reports.
 if (process.env.EVAL_FIXTURE_DIR && !MOCK) fail("EVAL_FIXTURE_DIR is for mock runs only (EVAL_MOCK=1)");
-const FIXTURE_DIR = process.env.EVAL_FIXTURE_DIR || join(HERE, SET === "packs" ? "fixtures-packs" : "fixtures");
+const FIXTURE_DIR = process.env.EVAL_FIXTURE_DIR || join(HERE, SET_DIRS[SET]);
 const MODE_ENV = process.env.EVAL_MODE ?? "";
 const MODES: Mode[] =
-  SET === "packs"
+  PACK_SET
     ? MODE_ENV === "" || MODE_ENV === "client"
       ? ["client"]
-      : fail(`EVAL_SET=packs grades client packs in the client wording only: EVAL_MODE must be client or unset (got "${MODE_ENV}")`)
+      : fail(`EVAL_SET=${SET} grades client packs in the client wording only: EVAL_MODE must be client or unset (got "${MODE_ENV}")`)
     : MODE_ENV === "" || MODE_ENV === "personal"
       ? ["personal"]
       : MODE_ENV === "client"
@@ -209,7 +238,7 @@ const SEED = intEnv("EVAL_SEED", 1);
 const PRICE_IN = numEnv("EVAL_PRICE_INPUT_PER_MTOK", 1);
 const PRICE_OUT = numEnv("EVAL_PRICE_OUTPUT_PER_MTOK", 5);
 const CONFIRMED = process.argv.slice(2).includes("--yes");
-/** The pack whose judge prompt is hashed into a packs result (the prompt differs per pack). */
+/** The pack whose judge prompt is hashed into a packs result (the prompt differs per pack; packs-context also hashes each fixture's). */
 const PROMPT_SHA_PACK = CLIENT_PACKS[0].id;
 
 // ---------- fixtures ----------
@@ -222,7 +251,7 @@ function userIndex(turn: number, opened: boolean): number {
 function loadFixtures(): Fixture[] {
   const files = readdirSync(FIXTURE_DIR).filter((f) => f.endsWith(".json")).sort();
   if (files.length === 0) fail(`No fixtures found in ${FIXTURE_DIR}`);
-  const opened = SET === "packs";
+  const opened = PACK_SET;
   const fixtures = files.map((file) => {
     const f = JSON.parse(readFileSync(join(FIXTURE_DIR, file), "utf8")) as Fixture;
     const where = `fixture ${file}`;
@@ -248,8 +277,9 @@ function loadFixtures(): Fixture[] {
       if (f.messages[0].role !== "assistant" || !pack.openingLines.includes(f.messages[0].content)) {
         fail(`${where}: the first message must be one of pack ${pack.id}'s opening lines, exactly as lib/server/packs.ts has it`);
       }
-      // Graded with no curveball, so a Hard game (which always has one) cannot be represented
-      if (f.difficulty !== "easy" && f.difficulty !== "medium") fail(`${where}: pack fixtures are easy or medium (no curveball)`);
+      checkPackContext(f, where);
+    } else if (f.curveball !== undefined || f.prepPlan !== undefined || f.adherence !== undefined) {
+      fail(`${where}: the presets set has no curveball or plan (pack fixtures with them are in EVAL_SET=packs-context)`);
     }
     f.messages.forEach((m, i) => {
       const expected = (i + (opened ? 1 : 0)) % 2 === 0 ? "user" : "assistant";
@@ -275,6 +305,50 @@ function loadFixtures(): Fixture[] {
     }
   }
   return fixtures;
+}
+
+/** Longest plan field the Prep screen accepts. */
+const PLAN_FIELD_MAX = 500;
+
+/**
+ * A pack fixture's difficulty, curveball and plan. A Hard game always has a curveball, so a Hard
+ * fixture must name one (a known id, landing on turn 3 or 4 as the route picks), and only a Hard
+ * fixture may; a plan has three string fields, at least one with content, each passing the
+ * route's validation, and comes with its adherence label. The packs set (as published) has
+ * neither; every packs-context fixture has at least one.
+ */
+function checkPackContext(f: Fixture, where: string) {
+  if (!getServerDifficultyById(f.difficulty)) fail(`${where}: unknown difficulty ${String(f.difficulty)}`);
+  if (f.difficulty === "hard" && f.curveball === undefined) {
+    fail(`${where}: a Hard fixture needs a curveball ({id, turn}): a Hard game always has one`);
+  }
+  if (f.curveball !== undefined) {
+    if (f.difficulty !== "hard") fail(`${where}: only a Hard fixture has a curveball`);
+    const c = f.curveball as { id?: unknown; turn?: unknown };
+    if (!c || typeof c !== "object" || !getServerCurveballById(c.id)) fail(`${where}: unknown curveball id ${String(c?.id)}`);
+    if (!(CURVEBALL_TURNS as readonly unknown[]).includes(c.turn)) fail(`${where}: the curveball lands on turn ${CURVEBALL_TURNS.join(" or ")}`);
+  }
+  if (f.prepPlan !== undefined) {
+    const plan = f.prepPlan as Partial<Record<keyof DebriefPrepPlan, unknown>>;
+    const fields = [plan?.batna, plan?.walkAway, plan?.openingStrategy];
+    if (!plan || typeof plan !== "object" || fields.some((x) => typeof x !== "string")) {
+      fail(`${where}: prepPlan needs batna, walkAway and openingStrategy strings`);
+    }
+    if (!fields.some((x) => (x as string).trim())) fail(`${where}: an empty plan is not sent to the judge`);
+    for (const x of fields as string[]) {
+      if (x.length > PLAN_FIELD_MAX) fail(`${where}: a plan field is over ${PLAN_FIELD_MAX} characters`);
+      if (x.trim() && !validateInput(x).valid) fail(`${where}: a plan field fails route validation`);
+    }
+    if (!ADHERENCE.includes(f.adherence as Adherence)) fail(`${where}: a plan fixture needs adherence: ${ADHERENCE.join(", ")}`);
+  } else if (f.adherence !== undefined) {
+    fail(`${where}: adherence without a prepPlan`);
+  }
+  if (SET === "packs" && (f.curveball !== undefined || f.prepPlan !== undefined)) {
+    fail(`${where}: the packs set grades no curveball and no plan; such fixtures belong in EVAL_SET=packs-context`);
+  }
+  if (SET === "packs-context" && f.curveball === undefined && f.prepPlan === undefined) {
+    fail(`${where}: a packs-context fixture has a curveball or a plan`);
+  }
 }
 
 /**
@@ -305,14 +379,17 @@ function preparePreset(fixture: Fixture, mode: Mode): PreparedRequest {
 /**
  * A client pack's debrief, built by the route's own helper: the pack's briefing as the scenario,
  * its client profile as the counterpart, never custom, client wording, and a transcript that
- * opens with "Client (Opening): …". tests/api-negotiate.test.ts checks that the route sends this
- * same body for a pack game.
+ * opens with "Client (Opening): …". A Hard fixture's curveball reaches the judge as its label and
+ * a plan fixture's plan as written, as the route sends them from the seal and the request.
+ * tests/api-negotiate.test.ts checks that the route sends this same body for a pack game, a Hard
+ * pack game with a curveball and a pack game with a plan.
  */
 function preparePack(fixture: Fixture): PreparedRequest {
   const pack = getServerPackById(fixture.packId);
   if (!pack) fail(`fixture ${fixture.id}: unknown packId ${fixture.packId}`);
   if (!getServerDifficultyById(fixture.difficulty)) fail(`fixture ${fixture.id}: unknown difficulty`);
-  const body = debriefRequest(packDebriefContext(pack), fixture.messages);
+  const curveballLabel = fixture.curveball ? getServerCurveballById(fixture.curveball.id)!.label : undefined;
+  const body = debriefRequest(packDebriefContext(pack, { prepPlan: fixture.prepPlan, curveballLabel }), fixture.messages);
   return {
     fixture,
     mode: "client",
@@ -321,16 +398,17 @@ function preparePack(fixture: Fixture): PreparedRequest {
     userMessages: userMessagesOf(fixture.messages),
     body,
     opening: fixture.messages[0].content,
+    curveballLabel,
   };
 }
 
 function prepare(fixture: Fixture, mode: Mode): PreparedRequest {
-  return SET === "packs" ? preparePack(fixture) : preparePreset(fixture, mode);
+  return PACK_SET ? preparePack(fixture) : preparePreset(fixture, mode);
 }
 
 /** The judge prompt a result is labelled with (its SHA-256 names the exact wording measured). */
 function referencePrompt(mode: Mode): string {
-  if (SET === "packs") return debriefRequest(packDebriefContext(getServerPackById(PROMPT_SHA_PACK)!), []).system;
+  if (PACK_SET) return debriefRequest(packDebriefContext(getServerPackById(PROMPT_SHA_PACK)!), []).system;
   // The reference inputs pinned in tests/debriefPrompt.test.ts
   return buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, mode);
 }
@@ -377,11 +455,13 @@ function realClient(): DebriefClient {
  * minimal pair moves its competency one level the labelled way, about 1 in 10 quotes is
  * paraphrased (so verification drops it), in a pack transcript about 1 in 12 quotes is the
  * client's opening line, a pack transcript whose user echoes words of the opening gets a language
- * flag quoting them, and about 1 in 25 replies is malformed, so every part of the report is
+ * flag quoting them, a plan fixture gets a plan-adherence score that drifts with its label (left
+ * out about 1 in 20 times), and about 1 in 25 replies is malformed, so every part of the report is
  * exercised. The numbers say nothing about the real grader.
  */
 function mockClient(): DebriefClient {
   const centre: Record<Tier, number> = { strong: 2.6, mediocre: 1.8, weak: 1.1 };
+  const planCentre: Record<Adherence, number> = { follows: 85, mixed: 55, drifts: 25 };
   return {
     async create(req, runIndex) {
       const rand = prng(SEED ^ hash(`${req.fixture.pair?.base ?? req.fixture.id}#${runIndex}`));
@@ -410,6 +490,17 @@ function mockClient(): DebriefClient {
         nextTime: "Mock next step.",
         languageFlags: echo ? [{ turn: echo.turn, quote: echo.quote, issue: "Mock flag." }] : [],
         annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: mock annotation.`),
+        // Plan fixtures only (so the other sets draw the same numbers as before)
+        ...(req.fixture.adherence && rand() >= 0.05
+          ? {
+              planAdherence: {
+                score: Math.max(0, Math.min(100, Math.round(planCentre[req.fixture.adherence] + (rand() - 0.5) * 30))),
+                assessment: "Mock adherence.",
+                stuckTo: [],
+                deviations: [],
+              },
+            }
+          : {}),
       };
       const text = rand() < 0.3 ? "```json\n" + JSON.stringify(body) + "\n```" : JSON.stringify(body);
       return { text, inputTokens, outputTokens: estimateTokens(text) };
@@ -499,12 +590,94 @@ function packAnalysis(perFixture: FixtureSummary[], pairs: PairResult[], records
   const judged = perPack.filter((p) => p.inOrder !== null);
   return {
     withinPackOrder: { inOrder: judged.filter((p) => p.inOrder).length, judged: judged.length, packs: CLIENT_PACKS.length },
-    openingQuotes: {
-      returned: records.reduce((a, r) => a + r.openingQuotes, 0),
-      keptAfterVerification: records.reduce((a, r) => a + r.openingQuotesKept, 0),
-      alsoInUserLines: records.reduce((a, r) => a + r.openingQuotesShared, 0),
-    },
+    openingQuotes: openingQuoteTotals(records),
     perPack,
+  };
+}
+
+/** Both packs sets: quotes of the client's opening line over every call, before and after verification. */
+function openingQuoteTotals(records: RunRecord[]) {
+  return {
+    returned: records.reduce((a, r) => a + r.openingQuotes, 0),
+    keptAfterVerification: records.reduce((a, r) => a + r.openingQuotesKept, 0),
+    alsoInUserLines: records.reduce((a, r) => a + r.openingQuotesShared, 0),
+  };
+}
+
+/** Strictly in order, best first; null when a value is missing. */
+function strictlyDescending(values: (number | null)[]): boolean | null {
+  if (values.some((v) => v === null)) return null;
+  return values.every((v, i) => i === 0 || (values[i - 1] as number) > (v as number));
+}
+
+/**
+ * Packs-context set only. Per plan fixture, the plan-adherence score over the runs that parsed
+ * (mean, SD, range, and how many runs gave one); the mean per adherence label and whether
+ * "follows" > "mixed" > "drifts" (strictly); plan scores returned on fixtures without a plan
+ * (the prompt asks for none). Per Hard fixture, its curveball, the turn it lands on and its mean
+ * overall, and whether the Hard fixtures' strong > mediocre > weak by mean overall.
+ */
+function contextAnalysis(fixtures: Fixture[], perFixture: FixtureSummary[], records: RunRecord[]) {
+  const overallOf = (id: string) => perFixture.find((f) => f.id === id)?.mean ?? null;
+  const plan = fixtures
+    .filter((f) => f.prepPlan)
+    .map((f) => {
+      const parsedRuns = records.filter((r) => r.fixtureId === f.id && r.parsed);
+      const scores = parsedRuns.map((r) => r.planScore).filter((x): x is number => x !== null);
+      return {
+        id: f.id,
+        packId: f.packId,
+        adherence: f.adherence as Adherence,
+        tier: f.tier,
+        parsedRuns: parsedRuns.length,
+        withScore: scores.length,
+        mean: scores.length ? mean(scores) : null,
+        stdev: scores.length ? stdev(scores) : null,
+        min: scores.length ? Math.min(...scores) : null,
+        max: scores.length ? Math.max(...scores) : null,
+        overall: overallOf(f.id),
+        scores,
+      };
+    });
+  const byAdherence = Object.fromEntries(
+    ADHERENCE.map((a) => {
+      const scores = plan.filter((p) => p.adherence === a).flatMap((p) => p.scores);
+      return [a, scores.length ? mean(scores) : null];
+    })
+  ) as Record<Adherence, number | null>;
+  const planFixtureIds = new Set(plan.map((p) => p.id));
+  const curveballs = fixtures
+    .filter((f) => f.curveball)
+    .map((f) => ({
+      id: f.id,
+      packId: f.packId,
+      tier: f.tier,
+      curveballId: f.curveball!.id,
+      label: getServerCurveballById(f.curveball!.id)!.label,
+      turn: f.curveball!.turn,
+      hasPlan: !!f.prepPlan,
+      overall: overallOf(f.id),
+    }));
+  const hardTierMean = (tier: Tier) => {
+    const means = curveballs.filter((c) => c.tier === tier).map((c) => c.overall).filter((x): x is number => x !== null);
+    return means.length ? mean(means) : null;
+  };
+  const hardTiers = { strong: hardTierMean("strong"), mediocre: hardTierMean("mediocre"), weak: hardTierMean("weak") };
+  return {
+    openingQuotes: openingQuoteTotals(records),
+    plan: {
+      fixtures: plan,
+      meanByAdherence: byAdherence,
+      followsOverMixedOverDrifts: strictlyDescending(ADHERENCE.map((a) => byAdherence[a])),
+      runsWithoutScore: plan.reduce((a, p) => a + p.parsedRuns - p.withScore, 0),
+      parsedRuns: plan.reduce((a, p) => a + p.parsedRuns, 0),
+      scoresWithoutPlan: records.filter((r) => !planFixtureIds.has(r.fixtureId) && r.planScore !== null).length,
+    },
+    curveballs: {
+      fixtures: curveballs,
+      meanByTier: hardTiers,
+      strongOverMediocreOverWeak: strictlyDescending([hardTiers.strong, hardTiers.mediocre, hardTiers.weak]),
+    },
   };
 }
 
@@ -617,6 +790,7 @@ function analyseMode(mode: Mode, fixtures: Fixture[], records: RunRecord[]) {
     minimalPairs: { judged: judged.length, correct: judged.filter((p) => p.correct).length, accuracy: pairAccuracy, pairs },
     noOverall: { fixtures: noOverallFixtures, runs: perFixture.reduce((a, f) => a + f.noOverall, 0) },
     packs: SET === "packs" ? packAnalysis(perFixture, pairs, records) : null,
+    context: SET === "packs-context" ? contextAnalysis(fixtures, perFixture, records) : null,
     fixtures: perFixture,
     callErrorSamples: records
       .filter((r) => r.callError)
@@ -647,8 +821,11 @@ function modeMarkdown(r: ModeReport): string[] {
   md.push("");
   md.push(`### Minimal pairs (${r.mode})`);
   md.push("");
-  md.push("| Variant | Base | Competency | Expected | Level before → after | Overall before → after | Moved the right way |");
-  md.push("|---|---|---|---|---|---|---|");
+  if (r.minimalPairs.pairs.length === 0) md.push("None in this set.");
+  else {
+    md.push("| Variant | Base | Competency | Expected | Level before → after | Overall before → after | Moved the right way |");
+    md.push("|---|---|---|---|---|---|---|");
+  }
   for (const p of r.minimalPairs.pairs) {
     md.push(
       `| ${p.id} | ${p.base} | ${p.competency} | ${p.direction} | ${fmt(p.levelBefore, 2)} → ${fmt(p.levelAfter, 2)} | ${fmt(p.overallBefore)} → ${fmt(p.overallAfter)} | ${p.correct === null ? "n/a" : p.correct ? "yes" : "no"} |`
@@ -666,6 +843,26 @@ function modeMarkdown(r: ModeReport): string[] {
     }
     md.push("");
   }
+  if (r.context) {
+    md.push(`### Curveballs (${r.mode})`);
+    md.push("");
+    md.push("| Fixture | Pack | Tier | Curveball | Turn | Mean overall |");
+    md.push("|---|---|---|---|---:|---:|");
+    for (const c of r.context.curveballs.fixtures) {
+      md.push(`| ${c.id} | ${c.packId} | ${c.tier} | ${c.label} (${c.curveballId}) | ${c.turn} | ${fmt(c.overall)} |`);
+    }
+    md.push("");
+    md.push(`### Plan adherence (${r.mode})`);
+    md.push("");
+    md.push("| Fixture | Pack | Adherence | Tier | Plan score mean | SD | Min | Max | Runs with a score | Mean overall |");
+    md.push("|---|---|---|---|---:|---:|---:|---:|---:|---:|");
+    for (const p of r.context.plan.fixtures) {
+      md.push(
+        `| ${p.id} | ${p.packId} | ${p.adherence} | ${p.tier} | ${fmt(p.mean)} | ${fmt(p.stdev)} | ${fmt(p.min, 0)} | ${fmt(p.max, 0)} | ${p.withScore}/${p.parsedRuns} | ${fmt(p.overall)} |`
+      );
+    }
+    md.push("");
+  }
   md.push(`### Summary (${r.mode})`);
   md.push("");
   md.push(
@@ -675,12 +872,25 @@ function modeMarkdown(r: ModeReport): string[] {
   md.push(`- **Spearman rho (mean overall vs expected order, ranked fixtures):** ${fmt(r.spearmanVsExpectedRank, 3)} — +1 means the grader orders fixtures exactly as labelled.`);
   md.push(`- **Weak-over-strong inversions:** ${pct(r.weakOverStrong.inversionRate)} of ${r.weakOverStrong.pairs.toLocaleString("en-US")} (weak run, strong run) pairs; ties ${r.weakOverStrong.ties}.`);
   md.push(`- **Minimal pairs moved the right way:** ${pct(r.minimalPairs.accuracy)} (${r.minimalPairs.correct} of ${r.minimalPairs.judged}).`);
+  if (r.context) {
+    const c = r.context;
+    const yn = (v: boolean | null) => (v === null ? "n/a" : v ? "yes" : "no");
+    md.push(
+      `- **Plan adherence** (mean plan score per label): follows ${fmt(c.plan.meanByAdherence.follows)}, mixed ${fmt(c.plan.meanByAdherence.mixed)}, drifts ${fmt(c.plan.meanByAdherence.drifts)}; follows > mixed > drifts: ${yn(c.plan.followsOverMixedOverDrifts)}. Parsed runs on plan fixtures with no plan score: ${c.plan.runsWithoutScore} of ${c.plan.parsedRuns}; plan scores on fixtures without a plan: ${c.plan.scoresWithoutPlan}.`
+    );
+    md.push(
+      `- **Hard fixtures by mean overall** (each with its curveball's label in the judge prompt): strong ${fmt(c.curveballs.meanByTier.strong)}, mediocre ${fmt(c.curveballs.meanByTier.mediocre)}, weak ${fmt(c.curveballs.meanByTier.weak)}; strong > mediocre > weak: ${yn(c.curveballs.strongOverMediocreOverWeak)}.`
+    );
+  }
+  const opening = r.packs?.openingQuotes ?? r.context?.openingQuotes;
   if (r.packs) {
     md.push(
       `- **Order within each pack (strong > mediocre > weak by mean overall):** ${r.packs.withinPackOrder.inOrder} of ${r.packs.withinPackOrder.judged} packs${r.packs.withinPackOrder.judged < r.packs.withinPackOrder.packs ? ` (${r.packs.withinPackOrder.packs - r.packs.withinPackOrder.judged} without a mean for every tier)` : ""}.`
     );
+  }
+  if (opening) {
     md.push(
-      `- **Quotes of the client's opening line** (words of the opening and of no user message): ${r.packs.openingQuotes.returned} returned before verification, ${r.packs.openingQuotes.keptAfterVerification} kept after it (verification keeps only the user's words, so anything above 0 is a verification fault). Quotes that are in the opening and also in a user message, where the user echoed the client, count as the user's evidence and are listed apart: ${r.packs.openingQuotes.alsoInUserLines}.`
+      `- **Quotes of the client's opening line** (words of the opening and of no user message): ${opening.returned} returned before verification, ${opening.keptAfterVerification} kept after it (verification keeps only the user's words, so anything above 0 is a verification fault). Quotes that are in the opening and also in a user message, where the user echoed the client, count as the user's evidence and are listed apart: ${opening.alsoInUserLines}.`
     );
   }
   md.push(
@@ -751,7 +961,9 @@ async function main() {
 
   console.log(`Debrief grader eval — ${MOCK ? "MOCK (stub client, no API calls)" : "LIVE"}`);
   console.log(`  model ${MODEL_ID}, max_tokens ${MAX_TOKENS.debrief}, temperature ${DEBRIEF_TEMPERATURE}, rubric v${RUBRIC_VERSION}`);
-  console.log(`  set: ${SET}${SET === "packs" ? " (client packs, opening line first)" : ""}`);
+  console.log(
+    `  set: ${SET}${SET === "packs" ? " (client packs, opening line first)" : SET === "packs-context" ? " (client packs, opening line first, with a curveball or a plan)" : ""}`
+  );
   console.log(`  modes: ${MODES.join(", ")}`);
   console.log(
     `  ${fixtures.length} fixtures (${fixtures.length - pairCount} ranked, ${pairCount} minimal pairs) x ${MODES.length} mode${MODES.length > 1 ? "s" : ""} x ${RUNS} runs = ${totalCalls} calls, concurrency ${CONCURRENCY}`
@@ -813,6 +1025,7 @@ async function main() {
           openingQuotes: ofOpening(rawQuotes(res.text)),
           openingQuotesKept: ofOpening(kept),
           openingQuotesShared: shared(rawQuotes(res.text)),
+          planScore: parsed?.planAdherence?.score ?? null,
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -835,6 +1048,7 @@ async function main() {
           openingQuotes: 0,
           openingQuotesKept: 0,
           openingQuotesShared: 0,
+          planScore: null,
         };
       }
     })
@@ -860,7 +1074,11 @@ async function main() {
     // presets, the reference inputs pinned in tests/debriefPrompt.test.ts; for packs, the prompt
     // of one pack (promptSha256Pack), as the route builds it
     promptSha256: Object.fromEntries(MODES.map((mode) => [mode, createHash("sha256").update(referencePrompt(mode)).digest("hex")])),
-    ...(SET === "packs" ? { promptSha256Pack: PROMPT_SHA_PACK } : {}),
+    ...(PACK_SET ? { promptSha256Pack: PROMPT_SHA_PACK } : {}),
+    // Packs-context: each fixture's own judge prompt differs (its pack, and its curveball or plan)
+    ...(SET === "packs-context"
+      ? { promptSha256PerFixture: Object.fromEntries(prepared.map((p) => [p.fixture.id, createHash("sha256").update(p.system).digest("hex")])) }
+      : {}),
     runsPerFixture: RUNS,
     concurrency: CONCURRENCY,
     seed: MOCK ? SEED : undefined,
@@ -884,6 +1102,11 @@ async function main() {
       "> Packs set: the six client packs, each transcript opening with one of the pack's opening lines (`Client (Opening)`; the fixtures use the first of its three), graded as the route grades a pack debrief: the pack's briefing as the scenario, its client profile as the counterpart, client wording, no prep plan and no curveball. The order labels are the author's judgement."
     );
     md.push("");
+  } else if (SET === "packs-context") {
+    md.push(
+      "> Packs-context set: client pack games whose judge prompt carries what a plain pack game's does not. Hard fixtures: the curveball's label (\"An unexpected development … was introduced partway through\"), with the client's reply on the fixture's curveball turn bringing it in. Plan fixtures: the plan made with \"Plan first\" (BATNA, walk-away, opening strategy), so the judge also scores plan adherence. Built as the route builds them; each transcript opens with the pack's first opening line. The order and adherence labels are the author's judgement."
+    );
+    md.push("");
   } else if (MODES.includes("client")) {
     md.push(
       "> Client mode grades the same Personal fixtures with the Client wording (context line, wording rule, transcript labels). Its context line carries the fixture's strategy label and description, not a client pack's profile as the route sends, so the cross-mode comparison checks wording only."
@@ -905,7 +1128,7 @@ async function main() {
   }
 
   mkdirSync(RESULTS_DIR, { recursive: true });
-  const suffix = `${MOCK ? "-mock" : ""}${SET === "packs" ? "-packs" : MODES.length === 1 && MODES[0] === "client" ? "-client" : MODES.length > 1 ? "-both" : ""}`;
+  const suffix = `${MOCK ? "-mock" : ""}${PACK_SET ? `-${SET}` : MODES.length === 1 && MODES[0] === "client" ? "-client" : MODES.length > 1 ? "-both" : ""}`;
   const base = uniquePath(join(RESULTS_DIR, `${summary.startedAt.slice(0, 10)}${suffix}`));
   writeFileSync(`${base}.json`, JSON.stringify(summary, null, 2) + "\n");
   writeFileSync(`${base}.md`, md.join("\n"));

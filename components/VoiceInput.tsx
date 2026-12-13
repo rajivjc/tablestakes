@@ -32,6 +32,7 @@ function StopIcon() {
 
 /**
  * The push-to-talk button beside a text field: a mic when idle, a stop square while listening.
+ * A toggle: its accessible name stays the same and `aria-pressed` says whether it is listening.
  * Rendered only where the browser has speech recognition. It fills the field; it never sends.
  */
 export function VoiceButton({
@@ -53,7 +54,7 @@ export function VoiceButton({
       onClick={speech.toggle}
       disabled={disabled && !listening}
       aria-pressed={listening}
-      aria-label={listening ? "Stop voice input" : `Speak ${fieldLabel}`}
+      aria-label={`Voice input for ${fieldLabel}`}
       title={listening ? "Stop" : "Speak instead of typing"}
       className={`shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition-colors disabled:opacity-50 ${
         listening

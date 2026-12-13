@@ -137,7 +137,7 @@ The daily rate caps (sessions: 15 per IP, 500 in all; requests: 120 per IP, 4,00
 
 - **Team or manager view.** Needs accounts, server-side scores and a privacy rewrite, and would turn practice feedback into a performance rating. Unpark when a named buyer wants a pilot and a human-rater study of the judge is done.
 - **Full voice (spoken both ways).** A paid speech service, audio through the server, more latency and several times the cost per game; B2 covers the need for now. Unpark when the beta shows people want to speak and hear the client, and spoken delivery is something the product will grade.
-- **Enterprise.** No user evidence yet, and the judge needs independent validation first. Unpark when a named enterprise buyer wants a pilot, the human-rater study is done, and the beta shows people return. Until then: keep the server stateless and prompts, packs and rubric as data; make the model provider configurable when `lib/server/model.ts` is next touched; keep Supabase optional; treat the eval harness as product; hold the line on "practice feedback, not a performance rating".
+- **Enterprise.** No user evidence yet, and the judge needs independent validation first. Unpark when a named enterprise buyer wants a pilot, the human-rater study is done, and the beta shows people return.
 
 ## Rules for build sessions
 

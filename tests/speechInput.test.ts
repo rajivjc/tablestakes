@@ -26,6 +26,7 @@ function results(...items: Array<[string, boolean]>): RecognitionResultListLike 
 class FakeRecognition implements RecognitionLike {
   static instances: FakeRecognition[] = [];
   static failStart = false;
+  static failStop = false;
   lang = "";
   continuous = false;
   interimResults = false;
@@ -44,6 +45,7 @@ class FakeRecognition implements RecognitionLike {
     this.started++;
   }
   stop() {
+    if (FakeRecognition.failStop) throw new Error("InvalidStateError");
     this.stopped++;
   }
   abort() {
@@ -80,6 +82,7 @@ function startSession(base = "") {
 beforeEach(() => {
   FakeRecognition.instances = [];
   FakeRecognition.failStart = false;
+  FakeRecognition.failStop = false;
 });
 
 afterEach(() => {
@@ -197,11 +200,33 @@ describe("createSpeechSession", () => {
     session.stop();
     vi.advanceTimersByTime(STOP_GRACE_MS - 1);
     expect(last().status).toBe("listening");
+    expect(rec.aborted).toBe(0);
     vi.advanceTimersByTime(1);
     expect(last()).toEqual({ status: "idle", error: null });
+    // The recognition is released, so the microphone does not stay open behind an idle button
+    expect(rec.aborted).toBe(1);
     // A late end event changes nothing
     rec.end();
     expect(last()).toEqual({ status: "idle", error: null });
+  });
+
+  it("stop: a browser whose stop throws finishes at once and releases the recognition", () => {
+    const { session, rec, last, onDone } = startSession("");
+    rec.hear(["hello", true]);
+    FakeRecognition.failStop = true;
+    session.stop();
+    expect(last()).toEqual({ status: "idle", error: null });
+    expect(rec.aborted).toBe(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop: the browser's own end event needs no abort", () => {
+    const { session, rec, last } = startSession("");
+    rec.hear(["hello", true]);
+    session.stop();
+    rec.end();
+    expect(last()).toEqual({ status: "idle", error: null });
+    expect(rec.aborted).toBe(0);
   });
 
   it("error: permission denied ends in an error with one honest line", () => {

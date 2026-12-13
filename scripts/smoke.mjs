@@ -2193,7 +2193,7 @@ await page.addInitScript(() => {
   const mic = await micBtn().boundingBox();
   const send = await page.getByTestId('send-button').boundingBox();
   const ta = await composer().boundingBox();
-  assert(v0.button && v0.button.label === 'Speak your reply' && v0.button.pressed === 'false' && v0.lengthHint === 'Two or three sentences is enough.'
+  assert(v0.button && v0.button.label === 'Voice input for your reply' && v0.button.pressed === 'false' && v0.lengthHint === 'Two or three sentences is enough.'
       && v0.hint === '' && v0.status === '' && v0.live === 'polite' && v0.note === ''
       && mic && mic.width >= 44 && mic.height >= 44 && send && ta && mic.x >= ta.x + ta.width && mic.x + mic.width <= send.x && send.x + send.width <= 375,
     `V1. the reply box has a 44px mic button between the box and Send, and the line "Two or three sentences is enough." ${JSON.stringify({ v0: { ...v0, prefs: undefined }, mic, send })}`);
@@ -2203,7 +2203,7 @@ await page.addInitScript(() => {
   await micBtn().click(); await page.waitForTimeout(450);
   const v1 = await voiceState();
   const voiceEvents = eventBodies.slice(eventsBefore);
-  assert(v1.value === 'So the budget review' && v1.readOnly === true && v1.button && v1.button.label === 'Stop voice input' && v1.button.pressed === 'true'
+  assert(v1.value === 'So the budget review' && v1.readOnly === true && v1.button && v1.button.label === 'Voice input for your reply' && v1.button.pressed === 'true'
       && v1.status === "Listening. Press stop when you're done." && /Google in Chrome, Apple in Safari/.test(v1.note) && /TableStakes never receives audio\./.test(v1.note)
       && v1.prefs.voiceNoteSeen === true && v1.log && /^start:[A-Za-z-]+:true:true$/.test(v1.log[0])
       && allApiBodies.length === bodiesBefore && voiceEvents.length === 1 && JSON.stringify(voiceEvents[0]) === JSON.stringify({ e: 'voice_used', p: {} }),
@@ -2218,7 +2218,7 @@ await page.addInitScript(() => {
 
   await micBtn().click(); await page.waitForTimeout(450);
   const v2 = await voiceState();
-  assert(v2.value === 'So the budget review is what changed. What does finance need to see?' && v2.status === '' && v2.button && v2.button.label === 'Speak your reply'
+  assert(v2.value === 'So the budget review is what changed. What does finance need to see?' && v2.status === '' && v2.button && v2.button.label === 'Voice input for your reply'
       && v2.focused && v2.readOnly === false && v2.log.includes('stop') && allApiBodies.length === bodiesBefore,
     `V4. Stop keeps the final words in the box, returns to idle, puts focus in the box, editable again, and still sends nothing ${JSON.stringify({ ...v2, prefs: undefined })}`);
   await page.keyboard.press('End');
@@ -2250,6 +2250,12 @@ await page.addInitScript(() => {
   assert(v5.status === 'The microphone is blocked. Allow it for this site, or type instead.' && v5.value === 'Typed first.' && v5.button && v5.button.pressed === 'false',
     `V7. a denied microphone shows one honest line and leaves the box as it was ${JSON.stringify({ status: v5.status, value: v5.value })}`);
   await check('voice / denied'); await shot('15b-voice-denied');
+  // Sending the typed reply clears the error line: it does not follow the user into later turns
+  turnBodies = [];
+  await page.getByTestId('send-button').click(); await page.waitForTimeout(900);
+  const v5b = await voiceState();
+  assert(turnBodies.length === 1 && turnBodies[0].messages[turnBodies[0].messages.length - 1].content === 'Typed first.' && v5b.status === '' && v5b.value === '',
+    `V7b. sending the typed reply clears the error line ${JSON.stringify({ sent: turnBodies.length, status: v5b.status, value: v5b.value })}`);
 
   // No speech recognition in this browser: no button, the keyboard-mic hint
   await setVoice('none');
@@ -2267,10 +2273,13 @@ await page.addInitScript(() => {
   await setPlanFirst(true);
   await page.getByRole('button', { name: 'Start conversation', exact: true }).click(); await page.waitForTimeout(600);
   const prepMics = await page.getByTestId('voice-button').count();
+  const prepMicNames = await page.getByTestId('voice-button').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
   await page.getByTestId('voice-button').nth(1).click(); await page.waitForTimeout(300);
   await page.getByTestId('voice-button').nth(1).click(); await page.waitForTimeout(300);
   const prepValues = await page.locator('textarea').evaluateAll(els => els.map(e => e.value));
   await check('voice / prep'); await shot('15d-voice-prep');
+  assert(JSON.stringify(prepMicNames) === JSON.stringify(['Voice input for your fallback', 'Voice input for your limit', 'Voice input for your opening']),
+    `V9a. each plan field's mic is named for its field ${JSON.stringify(prepMicNames)}`);
   assert(prepMics === 3 && prepValues[0] === '' && prepValues[1] === 'So the budget review is what changed. What does finance need to see?' && prepValues[2] === '',
     `V9. each of the three plan fields has a mic, and speech fills only the field whose mic was pressed ${JSON.stringify({ prepMics, prepValues })}`);
   await page.getByRole('button', { name: 'Back', exact: true }).click(); await page.waitForTimeout(300);

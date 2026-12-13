@@ -15,6 +15,7 @@ const PLAN_FIELD_MAX = 500;
  */
 function PlanField({
   label,
+  voiceName,
   help,
   placeholder,
   value,
@@ -22,6 +23,8 @@ function PlanField({
   voiceHint,
 }: {
   label: string;
+  /** The field's name for the mic's accessible name ("your fallback"); not the label lowercased. */
+  voiceName: string;
   help: string;
   placeholder: string;
   value: string;
@@ -54,7 +57,7 @@ function PlanField({
           maxLength={PLAN_FIELD_MAX}
           className="flex-1 min-w-0 w-full bg-surface-raised border border-subtle rounded-lg px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
         />
-        <VoiceButton speech={speech} fieldLabel={label.toLowerCase()} />
+        <VoiceButton speech={speech} fieldLabel={voiceName} />
       </div>
       <VoiceStatus speech={speech} hint={voiceHint} />
     </section>
@@ -76,12 +79,15 @@ const COPY = {
   personal: {
     title: "Your Game Plan",
     batnaLabel: "BATNA",
+    batnaVoice: "your BATNA",
     walkAwayLabel: "Walk-Away Point",
+    walkAwayVoice: "your walk-away point",
     batnaHelp: "Your best alternative if this negotiation fails",
     batnaPlaceholder: "e.g., I have another offer at $150K...",
     walkAwayHelp: "The minimum acceptable outcome — below this, you leave",
     walkAwayPlaceholder: "e.g., I won't accept less than $140K base...",
     openingLabel: "Opening Strategy",
+    openingVoice: "your opening strategy",
     openingHelp: "How will you start? What's your first move?",
     openingPlaceholder: "e.g., Open with $170K anchored to market data...",
     start: "Start Negotiation",
@@ -89,12 +95,15 @@ const COPY = {
   client: {
     title: "Your meeting plan",
     batnaLabel: "Fallback",
+    batnaVoice: "your fallback",
     walkAwayLabel: "Your limit",
+    walkAwayVoice: "your limit",
     batnaHelp: "What you will do if you cannot agree today",
     batnaPlaceholder: "e.g., Offer a one-year term at the current price...",
     walkAwayHelp: "The least you can accept — past this, you stop and regroup",
     walkAwayPlaceholder: "e.g., No more than 4% off, and only for a two-year term...",
     openingLabel: "Opening",
+    openingVoice: "your opening",
     openingHelp: "How will you open? What do you want to learn first?",
     openingPlaceholder: "e.g., Ask what the budget review means for them, then...",
     start: "Start conversation",
@@ -134,6 +143,7 @@ export default function PrepScreen({ onStart, onBack, mode = "personal" }: PrepS
 
       <PlanField
         label={copy.batnaLabel}
+        voiceName={copy.batnaVoice}
         help={copy.batnaHelp}
         placeholder={copy.batnaPlaceholder}
         value={batna}
@@ -142,6 +152,7 @@ export default function PrepScreen({ onStart, onBack, mode = "personal" }: PrepS
       />
       <PlanField
         label={copy.walkAwayLabel}
+        voiceName={copy.walkAwayVoice}
         help={copy.walkAwayHelp}
         placeholder={copy.walkAwayPlaceholder}
         value={walkAway}
@@ -150,6 +161,7 @@ export default function PrepScreen({ onStart, onBack, mode = "personal" }: PrepS
       />
       <PlanField
         label={copy.openingLabel}
+        voiceName={copy.openingVoice}
         help={copy.openingHelp}
         placeholder={copy.openingPlaceholder}
         value={openingStrategy}

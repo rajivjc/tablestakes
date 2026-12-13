@@ -175,16 +175,27 @@ export function createSpeechSession(options: SpeechSessionOptions): SpeechSessio
     else finish(IDLE);
   };
 
+  // Finish without the browser's end event, then abort so the microphone is released
+  const endAndRelease = () => {
+    const r = recognition;
+    end();
+    try {
+      r?.abort();
+    } catch {
+      // already stopped
+    }
+  };
+
   const session: SpeechSession = {
     stop() {
       if (finished || !recognition) return;
       try {
         recognition.stop();
       } catch {
-        end();
+        endAndRelease();
         return;
       }
-      if (!graceTimer) graceTimer = setTimeout(end, STOP_GRACE_MS);
+      if (!graceTimer) graceTimer = setTimeout(endAndRelease, STOP_GRACE_MS);
     },
     cancel() {
       if (finished) return;

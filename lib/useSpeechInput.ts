@@ -21,7 +21,7 @@ export interface SpeechInput extends SpeechState {
   noteVisible: boolean;
   /** The mic button: start listening, or stop when listening. */
   toggle: () => void;
-  /** Stop at once and drop anything still coming; call before sending the field's text. */
+  /** Stop at once and drop anything still coming, and clear an error line; call before sending the field's text. */
   cancel: () => void;
 }
 
@@ -56,6 +56,8 @@ export function useSpeechInput({
   const cancel = useCallback(() => {
     sessionRef.current?.cancel();
     sessionRef.current = null;
+    // An error line from an earlier press does not outlive the reply it was about
+    setState((current) => (current.status === "error" ? IDLE : current));
   }, []);
 
   const toggle = useCallback(() => {

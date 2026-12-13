@@ -131,7 +131,7 @@ describe("About page (server render)", () => {
     expect(text).not.toMatch(/camera, microphone and location are switched off/);
     expect(text).toMatch(/Voice input uses your browser's own speech recognition/);
     expect(text).toMatch(/TableStakes never receives audio/);
-    expect(text).toContain("Only the words you sent are judged, typed or spoken into the reply box and read by you first.");
+    expect(text).toContain("Only the words you sent are judged, typed or spoken into the reply box, where you can read and edit them before you send.");
   });
 
   it("uses no emoji", () => {

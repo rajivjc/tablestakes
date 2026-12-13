@@ -22,7 +22,7 @@ describe("VoiceButton", () => {
     const html = renderToStaticMarkup(<VoiceButton speech={view()} fieldLabel="your reply" />);
     expect(html).toContain('data-testid="voice-button"');
     expect(html).toContain('type="button"');
-    expect(html).toContain('aria-label="Speak your reply"');
+    expect(html).toContain('aria-label="Voice input for your reply"');
     expect(html).toContain('aria-pressed="false"');
     expect(html).toContain("min-h-[44px]");
     expect(html).toContain("min-w-[44px]");
@@ -30,7 +30,7 @@ describe("VoiceButton", () => {
 
   it("becomes a stop control while listening, enabled even while the field is busy", () => {
     const html = renderToStaticMarkup(<VoiceButton speech={view({ status: "listening" })} disabled fieldLabel="your reply" />);
-    expect(html).toContain('aria-label="Stop voice input"');
+    expect(html).toContain('aria-label="Voice input for your reply"');
     expect(html).toContain('aria-pressed="true"');
     expect(html).not.toMatch(/<button[^>]* disabled=""/);
   });

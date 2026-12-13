@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { DRILL_SCENARIOS } from "@/lib/drillScenarios";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
 import { buildClientDrillPrompt, getDrillSystemPrompt } from "@/lib/prompts";
+import { SERVER_PACKS } from "@/lib/server/packs";
 
 const STATIC_DIR = path.resolve(__dirname, "..", ".next", "static");
 const built = fs.existsSync(STATIC_DIR);
@@ -45,6 +46,18 @@ describe("client bundle", () => {
       const leaked = DRILL_SCENARIOS.flatMap((s) => getServerDrillScenarioById(s.id)!.gradingFocus).filter((f) =>
         bundle.includes(f)
       );
+      expect(leaked).toEqual([]);
+    });
+
+    it("carries no client pack opening line (all three per pack), hidden brief or profile", () => {
+      // The openings reach the browser only as the open request's reply, never in the code
+      const leaked = SERVER_PACKS.flatMap((p) => [
+        ...p.openingLines,
+        p.brief.realConcern,
+        p.brief.limit,
+        p.brief.walkAway,
+        p.profile.summary,
+      ]).filter((text) => bundle.includes(text.replace(/\\/g, "")));
       expect(leaked).toEqual([]);
     });
 

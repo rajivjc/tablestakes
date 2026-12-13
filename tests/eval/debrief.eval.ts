@@ -240,12 +240,13 @@ function loadFixtures(): Fixture[] {
     const expectedLength = 12 + (opened ? 1 : 0);
     if (!Array.isArray(f.messages) || f.messages.length !== expectedLength) fail(`${where}: needs ${expectedLength} messages`);
     if (opened) {
-      // A pack transcript opens with the pack's own first line, word for word, as the route
-      // requires of a pack debrief (anything else is a 400 there)
+      // A pack transcript opens with one of the pack's own opening lines, word for word, as the
+      // route requires of a pack debrief (anything else is a 400 there). The fixtures use the
+      // first line; any of the pack's lines is accepted.
       const pack = getServerPackById(f.packId);
       if (!pack) fail(`${where}: unknown packId ${String(f.packId)}`);
-      if (f.messages[0].role !== "assistant" || f.messages[0].content !== pack.openingLine) {
-        fail(`${where}: the first message must be pack ${pack.id}'s opening line, exactly as lib/server/packs.ts has it`);
+      if (f.messages[0].role !== "assistant" || !pack.openingLines.includes(f.messages[0].content)) {
+        fail(`${where}: the first message must be one of pack ${pack.id}'s opening lines, exactly as lib/server/packs.ts has it`);
       }
       // Graded with no curveball, so a Hard game (which always has one) cannot be represented
       if (f.difficulty !== "easy" && f.difficulty !== "medium") fail(`${where}: pack fixtures are easy or medium (no curveball)`);
@@ -319,7 +320,7 @@ function preparePack(fixture: Fixture): PreparedRequest {
     conversationText: formatDebriefTranscript(fixture.messages, "client"),
     userMessages: userMessagesOf(fixture.messages),
     body,
-    opening: pack.openingLine,
+    opening: fixture.messages[0].content,
   };
 }
 
@@ -880,7 +881,7 @@ async function main() {
   md.push("");
   if (SET === "packs") {
     md.push(
-      "> Packs set: the six client packs, each transcript opening with the pack's own first line (`Client (Opening)`), graded as the route grades a pack debrief: the pack's briefing as the scenario, its client profile as the counterpart, client wording, no prep plan and no curveball. The order labels are the author's judgement."
+      "> Packs set: the six client packs, each transcript opening with one of the pack's opening lines (`Client (Opening)`; the fixtures use the first of its three), graded as the route grades a pack debrief: the pack's briefing as the scenario, its client profile as the counterpart, client wording, no prep plan and no curveball. The order labels are the author's judgement."
     );
     md.push("");
   } else if (MODES.includes("client")) {

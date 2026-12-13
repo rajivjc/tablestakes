@@ -158,7 +158,9 @@ measures that path.
 
 `fixtures-packs/*.json`: 24 **synthetic** transcripts, each `{id, synthetic, packId, tier,
 difficulty, expectedRank | pair, rationale, messages}`, where `messages` is the pack's opening line
-(role assistant), then six user turns and six client replies.
+(role assistant), then six user turns and six client replies. Each pack has three opening lines
+(the server picks one per game); every fixture uses the pack's first line (`openingLines[0]`).
+The loader accepts any of the three, so a fixture written with another line would also load.
 
 - 18 ranked fixtures: one strong, one mediocre and one weak conversation per pack, ranks 1–6
   strong, 7–12 mediocre, 13–18 weak. Each `rationale` says why it sits at its tier; the weak ones
@@ -175,8 +177,8 @@ difficulty, expectedRank | pair, rationale, messages}`, where `messages` is the 
   original: `tests/evalFixtures.test.ts` checks they reuse no rubric example, no preset fixture
   line and no sentence of the pack's own text.
 
-**Matching production.** The loader refuses a fixture whose first message is not its pack's
-opening line exactly (the route answers such a debrief with a 400), and a Hard fixture (a Hard
+**Matching production.** The loader refuses a fixture whose first message is not one of its
+pack's opening lines exactly (the route answers such a debrief with a 400), and a Hard fixture (a Hard
 game always has a curveball, which this set does not grade). Each request is built by
 `debriefRequest(packDebriefContext(pack), messages)` from `lib/server/debrief.ts`, the same
 builder the route uses; `tests/api-negotiate.test.ts` checks that the route's request for a pack

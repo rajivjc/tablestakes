@@ -192,7 +192,8 @@ const JUDGE_MODES: { mode: string; stats: { value: string; label: string }[] }[]
 
 /**
  * The live run of the judge on the six client packs (client wording), each synthetic conversation
- * opening with its pack's own first line from the client, as a pack game does. Author-ranked.
+ * opening with a line from the client (the first of the pack's three opening lines), as a pack
+ * game does. Author-ranked.
  */
 const JUDGE_PACKS = {
   date: "13 December 2026",
@@ -250,7 +251,7 @@ const SAFETY: Item[] = [
   {
     term: "Sealed sessions",
     detail:
-      "The server picks a Random opponent and any curveball and keeps them in a sealed token your browser cannot read or change, and every reply is signed (in a client pack, the client's opening line too), so a transcript with an invented or edited reply, or a changed opening, is refused before it is scored. A Random game's guess is scored once per session: the server keeps a one-way hash of the session id for at most 2 days, and if it cannot record it, the guess is not scored.",
+      "The server picks a Random opponent and any curveball and keeps them in a sealed token your browser cannot read or change, and every reply is signed (in a client pack, the client's opening line too: the server picks one of the pack's three and seals which), so a transcript with an invented or edited reply, or a changed or swapped opening, is refused before it is scored. A Random game's guess is scored once per session: the server keeps a one-way hash of the session id for at most 2 days, and if it cannot record it, the guess is not scored.",
   },
   {
     term: "Rate limits",
@@ -528,9 +529,10 @@ export default function AboutPage() {
                 <p>
                   The run above uses the Personal presets. This one uses the six client packs: a
                   strong, a mediocre and a weak conversation for each, and one single-line change per
-                  skill, each opening with the pack&apos;s own first line from the client, as a pack
-                  game does. The judge gave the same level on every repeat run, every quote passed the
-                  word check, it never quoted the client&apos;s opening as the player&apos;s words, and
+                  skill, each opening with a line from the client (the first of the pack&apos;s three
+                  opening lines), as a pack game does. The judge gave the same level on every repeat
+                  run, every quote passed the word check, it never quoted the client&apos;s opening as
+                  the player&apos;s words, and
                   its ranking agreed with the author&apos;s order at a rank correlation of 0.89. The
                   figures are from a second run the same day, after the fix described below.
                 </p>
@@ -616,8 +618,8 @@ export default function AboutPage() {
                 <code className="font-mono text-xs text-gray-300">/api/negotiate</code>, with four
                 handlers picked by a <code className="font-mono text-xs text-gray-300">type</code>{" "}
                 field: open, turn, debrief and drill. Open starts a client pack&apos;s conversation
-                with the client&apos;s fixed first line and makes no model call. Every model call is
-                Claude Haiku.
+                with one of three fixed first lines written for that client, picked at random by the
+                server, and makes no model call. Every model call is Claude Haiku.
               </p>
             </div>
 

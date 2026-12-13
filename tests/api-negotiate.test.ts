@@ -8,17 +8,19 @@ import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import {
   SESSION_TTL_MS,
+  newSessionClaims,
   openSession,
   openingMac,
   packScenarioRef,
   replyMac,
   scenarioRef,
   sealSession,
+  sessionOpeningIndex,
   type SessionClaims,
 } from "@/lib/server/sessionSeal";
 import { STRATEGIES } from "@/lib/strategies";
 import { MAX_TOKENS } from "@/lib/server/model";
-import { getServerPackById } from "@/lib/server/packs";
+import { OPENINGS_PER_PACK, getServerPackById, packOpeningLine } from "@/lib/server/packs";
 import { CLIENT_PACKS, packBriefing } from "@/lib/packs";
 import { STANCE_REASON_MAX_WORDS } from "@/lib/momentum";
 import { buildClientDrillPrompt, clientDrillUserMessage, getDrillSystemPrompt } from "@/lib/prompts";
@@ -50,6 +52,15 @@ const ORIGIN = `https://${HOST}`;
 const GENERIC_ERROR = { error: "Something went wrong. Try again." };
 const SIGNING_KEY = "route-test-signing-key-0123456789abcdef0123";
 const SESSION_INVALID = { error: "This session could not be verified. Start a new session." };
+
+/** The opening line a pack session was opened with: the line at the index sealed in its token. */
+function sealedOpeningLine(token: string): string {
+  const opened = openSession(token);
+  if (!opened.ok || !opened.claims.packId) throw new Error("not a pack session token");
+  const line = packOpeningLine(getServerPackById(opened.claims.packId)!, sessionOpeningIndex(opened.claims));
+  if (line === undefined) throw new Error("no opening line at the sealed index");
+  return line;
+}
 const SESSION_EXPIRED = { error: "This session has expired. Start a new session.", code: "session_expired" };
 const STRATEGY_WORDS = STRATEGIES.flatMap((s) => [s.id, s.label]);
 
@@ -2174,7 +2185,11 @@ describe("client conversations (modes and packs)", () => {
     const system = negotiatorArgs().system;
     expect(system).toContain(packBriefing(pack));
     expect(system).toContain(pack.brief.realConcern);
-    expect(system).toContain(`You opened this conversation with: "${pack.openingLine}" Do not repeat it.`);
+    // The client is told the exact line this session opened with (one of the pack's three)
+    const sentOpening = negotiatorArgs().messages[1].content;
+    expect(pack.openingLines).toContain(sentOpening);
+    expect(system).toContain(`You opened this conversation with: "${sentOpening}" Do not repeat it.`);
+    for (const other of pack.openingLines.filter((l) => l !== sentOpening)) expect(system).not.toContain(other);
     expect(system).not.toContain("In your first reply, open along these lines");
     expect(system).toContain("You are the client in a practice conversation");
     expect(momentumArgs().system).toContain("the client's current stance");
@@ -2339,11 +2354,13 @@ describe("client conversations (modes and packs)", () => {
     expect(args.system).toMatch(/Never "the opponent", "the counterpart" or "the other party"/);
     expect(args.system).not.toContain("Opponent");
     const transcript = args.messages[0].content;
+    const opening = sealedOpeningLine(game.token);
+    expect(game.messages[0].content).toBe(opening);
     // The judge sees the opening as the client's first message, before the user's turn 1
-    expect(transcript).toMatch(new RegExp(`^<conversation_transcript>\nClient \\(Opening\\): ${pack.openingLine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n\nUser \\(Turn 1\\): Ask 1\n\nClient \\(Turn 1\\): `));
+    expect(transcript).toMatch(new RegExp(`^<conversation_transcript>\nClient \\(Opening\\): ${opening.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n\nUser \\(Turn 1\\): Ask 1\n\nClient \\(Turn 1\\): `));
     // Evidence still comes only from the user's lines
     expect(transcript).toContain("<user_lines>\nTurn 1: Ask 1\nTurn 2: Ask 2");
-    expect(transcript.split("<user_lines>")[1]).not.toContain(pack.openingLine);
+    expect(transcript.split("<user_lines>")[1]).not.toContain(opening);
     expect(transcript).toContain("</conversation_transcript>");
     expect(transcript).not.toMatch(/Opponent|negotiation_transcript/);
   });
@@ -2446,18 +2463,21 @@ describe("the client opens a pack's conversation (open)", () => {
     return { packId, token: opened.sessionToken as string, opening: opened, messages, macs, responses };
   }
 
-  it.each(CLIENT_PACKS.map((p) => p.id))("open %s: the pack's fixed opening line, MAC'd as turn 0, in a sealed session; no model call", async (packId) => {
+  it.each(CLIENT_PACKS.map((p) => p.id))("open %s: one of the pack's fixed opening lines, its index sealed, MAC'd as turn 0; no model call", async (packId) => {
     const pack = getServerPackById(packId)!;
     const res = await POST(makeRequest(openBody({ packId })));
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(Object.keys(json).sort()).toEqual(["message", "replyMac", "sessionToken"]);
-    expect(json.message).toBe(pack.openingLine);
     const opened = openSession(json.sessionToken);
     if (!opened.ok) throw new Error("token did not open");
     expect(opened.claims).toMatchObject({ mode: "client", packId, hidden: true, opened: true, difficulty: "medium" });
     expect(opened.claims.strategyId).toBeUndefined();
-    expect(json.replyMac).toBe(openingMac(opened.claims.sid, pack.openingLine));
+    // The line is the one at the sealed index; the index itself is not in the response
+    expect([0, 1, 2]).toContain(opened.claims.openingIndex);
+    expect(json.message).toBe(pack.openingLines[opened.claims.openingIndex!]);
+    expect(json.replyMac).toBe(openingMac(opened.claims.sid, json.message));
+    expect(JSON.stringify(json)).not.toContain("openingIndex");
     // No momentum, no reason: the stance meter starts at 50 with nothing under it
     expect(json).not.toHaveProperty("momentum");
     expect(json).not.toHaveProperty("reason");
@@ -2474,12 +2494,93 @@ describe("the client opens a pack's conversation (open)", () => {
   it.each(CLIENT_PACKS.map((p) => p.id))("%s: the opening passes validation on all six turns and in the debrief", async (packId) => {
     mockAll();
     const game = await playOpened(6, { packId });
-    expect(game.messages[0].content).toBe(getServerPackById(packId)!.openingLine);
+    expect(game.messages[0].content).toBe(sealedOpeningLine(game.token));
     const res = await POST(
       makeRequest({ type: "debrief", packId, isCustomScenario: false, messages: game.messages, sessionToken: game.token, replyMacs: game.macs })
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ mode: "client", packId, overallScore: DEBRIEF_OVERALL });
+  });
+
+  it("open picks among the pack's three lines at random: every line comes back over enough sessions", async () => {
+    const pack = getServerPackById(PACK)!;
+    const seen = new Set<string>();
+    // 45 sessions over 3 addresses (15 sessions a day each): a line missing by chance is ~1 in 10^7
+    for (let i = 0; i < 45; i++) {
+      const json = await (await POST(makeRequest(openBody(), { ip: `198.51.100.${130 + (i % 3)}` }))).json();
+      expect(json.message).toBe(sealedOpeningLine(json.sessionToken));
+      seen.add(json.message);
+    }
+    expect([...seen].sort()).toEqual([...pack.openingLines].sort());
+    expect(OPENINGS_PER_PACK).toBe(3);
+  });
+
+  /** A pack session sealed with the given claims, its opening `line` MAC'd as turn 0 by the server's key. */
+  function sealedPackSession(over: Partial<SessionClaims>, line: string) {
+    const claims: SessionClaims = { ...newSessionClaims({ mode: "client", packId: PACK }, "medium", "")!, ...over };
+    if (over.openingIndex === undefined) delete claims.openingIndex;
+    return { token: sealSession(claims)!, messages: [{ role: "assistant" as const, content: line }], macs: [openingMac(claims.sid, line)!] };
+  }
+
+  it.each([0, 1, 2])("a session sealed at opening %i plays with that line, and the client is told it", async (index) => {
+    mockAll();
+    const pack = getServerPackById(PACK)!;
+    const s = sealedPackSession({ openingIndex: index }, pack.openingLines[index]);
+    const messages: Msg[] = [...s.messages, { role: "user", content: "Ask 1" }];
+    const res = await POST(makeRequest({ type: "turn", packId: PACK, turnNumber: 1, messages, sessionToken: s.token, replyMacs: s.macs }));
+    expect(res.status).toBe(200);
+    const system = negotiatorArgs().system;
+    expect(system).toContain(`You opened this conversation with: "${pack.openingLines[index]}" Do not repeat it.`);
+    for (const [j, other] of pack.openingLines.entries()) if (j !== index) expect(system).not.toContain(other);
+    expect(negotiatorArgs().messages[1]).toEqual({ role: "assistant", content: pack.openingLines[index] });
+  });
+
+  it.each([0, 1, 2])("a session sealed at opening %i refuses the pack's other lines, even with a server MAC over them", async (index) => {
+    mockAll();
+    const pack = getServerPackById(PACK)!;
+    const sealed = sealedPackSession({ openingIndex: index }, pack.openingLines[index]);
+    const claims = openSession(sealed.token);
+    if (!claims.ok) throw new Error("token did not open");
+    for (const [j, other] of pack.openingLines.entries()) {
+      if (j === index) continue;
+      // The same session, its opening swapped for another line of the pack with a valid MAC for it
+      const messages: Msg[] = [{ role: "assistant", content: other }, { role: "user", content: "Ask 1" }];
+      const res = await POST(
+        makeRequest({ type: "turn", packId: PACK, turnNumber: 1, messages, sessionToken: sealed.token, replyMacs: [openingMac(claims.claims.sid, other)] })
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual(SESSION_INVALID);
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("a pack token from before several openings (no index) still plays, with the first line, to a debrief", async () => {
+    mockAll();
+    const pack = getServerPackById(PACK)!;
+    const legacy = sealedPackSession({}, pack.openingLines[0]);
+    const opened = openSession(legacy.token);
+    expect(opened.ok && opened.claims.openingIndex).toBeUndefined();
+    const messages: Msg[] = [...legacy.messages];
+    const macs = [...legacy.macs];
+    for (let t = 1; t <= 6; t++) {
+      messages.push({ role: "user", content: `Ask ${t}` });
+      const r = await POST(makeRequest({ type: "turn", packId: PACK, turnNumber: t, messages, sessionToken: legacy.token, replyMacs: macs }));
+      expect(r.status).toBe(200);
+      if (t === 1) expect(negotiatorArgs().system).toContain(`You opened this conversation with: "${pack.openingLines[0]}"`);
+      const json = await r.json();
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    const debrief = await POST(makeRequest({ type: "debrief", packId: PACK, isCustomScenario: false, messages, sessionToken: legacy.token, replyMacs: macs }));
+    expect(debrief.status).toBe(200);
+    // The same old token with the pack's second line (MAC'd for this session) is refused
+    const second = sealedPackSession({}, pack.openingLines[1]);
+    mockCreate.mockClear();
+    const res = await POST(
+      makeRequest({ type: "turn", packId: PACK, turnNumber: 1, messages: [...second.messages, { role: "user", content: "Ask 1" }], sessionToken: second.token, replyMacs: second.macs })
+    );
+    expect(res.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it("open on Hard seals the curveball for turn 3 or 4; difficulty defaults to medium", async () => {
@@ -2530,20 +2631,22 @@ describe("the client opens a pack's conversation (open)", () => {
     // Quotes are checked against the user's turns only ("Ask N" is turn N): all verified
     expect(json).toMatchObject({ mode: "client", packId: PACK, overallScore: DEBRIEF_OVERALL, scorecard: DEBRIEF_SCORECARD });
     const transcript = callArgs()[0].messages[0].content;
-    expect(transcript.startsWith(`<conversation_transcript>\nClient (Opening): ${pack.openingLine}\n\nUser (Turn 1): Ask 1\n\n`)).toBe(true);
+    expect(pack.openingLines).toContain(game.messages[0].content);
+    expect(transcript.startsWith(`<conversation_transcript>\nClient (Opening): ${game.messages[0].content}\n\nUser (Turn 1): Ask 1\n\n`)).toBe(true);
     expect(transcript).toContain("Client (Turn 6): Go on.");
     expect(transcript).toContain("<user_lines>\nTurn 1: Ask 1\nTurn 2: Ask 2\nTurn 3: Ask 3\nTurn 4: Ask 4\nTurn 5: Ask 5\nTurn 6: Ask 6\n</user_lines>");
   });
 
   it("a quote of the client's opening line is never evidence", async () => {
-    const pack = getServerPackById(PACK)!;
     mockCreate.mockImplementation(async (args: CreateArgs) => {
       if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":50}');
       if (args.max_tokens === 3000) {
+        // The grader quotes whichever opening line this session had
+        const opening = /Client \(Opening\): (.+)\n/.exec(String(args.messages[0].content))![1];
         return text(
           JSON.stringify({
             ...DEBRIEF_JSON,
-            competencies: [{ id: "value", level: 3, evidence: [{ turn: 1, quote: pack.openingLine }], why: "Quoted the client." }, ...DEBRIEF_JSON.competencies],
+            competencies: [{ id: "value", level: 3, evidence: [{ turn: 1, quote: opening }], why: "Quoted the client." }, ...DEBRIEF_JSON.competencies],
           })
         );
       }
@@ -2560,10 +2663,9 @@ describe("the client opens a pack's conversation (open)", () => {
   it("each turn's model calls get the opening after a fixed cue, so the user is not first in the transcript sent", async () => {
     mockAll();
     const game = await playOpened(1);
-    const pack = getServerPackById(PACK)!;
     for (const args of [negotiatorArgs(), momentumArgs()]) {
       expect(args.messages[0]).toEqual({ role: "user", content: "(The conversation starts. The client speaks first.)" });
-      expect(args.messages[1]).toEqual({ role: "assistant", content: pack.openingLine });
+      expect(args.messages[1]).toEqual({ role: "assistant", content: sealedOpeningLine(game.token) });
       expect(args.messages[2]).toEqual({ role: "user", content: "<user_message>Ask 1</user_message>" });
     }
     expect(game.responses[0]).not.toHaveProperty("sessionToken");
@@ -2575,7 +2677,8 @@ describe("the client opens a pack's conversation (open)", () => {
     ["the opening and its MAC removed", (g) => ({ messages: g.messages.slice(1), macs: g.macs.slice(1) })],
     ["the opening's MAC removed", (g) => ({ messages: g.messages, macs: g.macs.slice(1) })],
     ["the opening's MAC swapped with turn 1's", (g) => ({ messages: g.messages, macs: [g.macs[1], g.macs[0], ...g.macs.slice(2)] })],
-    ["another pack's opening line", (g) => ({ messages: [{ role: "assistant", content: getServerPackById("renewal-price-rise")!.openingLine }, ...g.messages.slice(1)], macs: g.macs })],
+    ["another pack's opening line", (g) => ({ messages: [{ role: "assistant", content: getServerPackById("renewal-price-rise")!.openingLines[0] }, ...g.messages.slice(1)], macs: g.macs })],
+    ["another of this pack's opening lines", (g) => ({ messages: [{ role: "assistant", content: getServerPackById(PACK)!.openingLines.find((l) => l !== g.messages[0].content)! }, ...g.messages.slice(1)], macs: g.macs })],
   ])("a later turn with %s is refused with 400 before any model call", async (_label, mutate) => {
     mockAll();
     const game = await playOpened(2);
@@ -2737,7 +2840,7 @@ describe("the client opens a pack's conversation (open)", () => {
         // The page keeps the opening apart from the turns, and puts it back on every request
         const split = splitOpening(restored.opened, restored.messages, restored.replyMacs);
         if (!split?.opening) throw new Error("no opening");
-        expect(split.opening.content).toBe(getServerPackById(PACK)!.openingLine);
+        expect(split.opening.content).toBe(sealedOpeningLine(game.token));
         const turns = [...split.messages];
         const macs = [...split.macs];
         for (let t = played + 1; t <= 6; t++) {
@@ -2798,10 +2901,16 @@ describe("requests shared with the evals (byte-identical)", () => {
     });
   }
 
-  /** Open a pack, play six turns, send the debrief; returns the debrief request body and the transcript. */
+  /**
+   * A pack session opened with the pack's first line (the one the eval fixtures use; the open
+   * request picks one of three at random, so the session is sealed here at index 0), six turns
+   * through the route, then the debrief; returns the debrief request body and the transcript.
+   */
   async function packDebrief(packId: string) {
     mockAll();
-    const opened = await (await POST(makeRequest({ type: "open", mode: "client", packId, difficulty: "medium" }))).json();
+    const claims: SessionClaims = { ...newSessionClaims({ mode: "client", packId }, "medium", "")!, openingIndex: 0 };
+    const opening = getServerPackById(packId)!.openingLines[0];
+    const opened = { sessionToken: sealSession(claims)!, message: opening, replyMac: openingMac(claims.sid, opening)! };
     const messages: Msg[] = [{ role: "assistant", content: opened.message }];
     const macs: string[] = [opened.replyMac];
     for (let t = 1; t <= 6; t++) {

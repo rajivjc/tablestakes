@@ -12,12 +12,14 @@ import {
   scenarioRef,
   sealSession,
   sessionMode,
+  sessionOpeningIndex,
   sessionsAvailable,
   verifyReplyMacs,
   type SessionClaims,
 } from "@/lib/server/sessionSeal";
 import { STRATEGIES } from "@/lib/strategies";
 import { CURVEBALLS } from "@/lib/curveballs";
+import { OPENINGS_PER_PACK } from "@/lib/server/packs";
 
 const KEY = "test-signing-key-0123456789abcdef-0123456789";
 const OTHER_KEY = "another-signing-key-0123456789abcdef-012345";
@@ -233,6 +235,36 @@ describe("client conversations", () => {
     expect(openSession(sealSession(c))).toMatchObject({ ok: true, claims: { packId: "fee-objection", mode: "client" } });
   });
 
+  it("picks one of the pack's opening lines at random and seals its index; every index occurs", () => {
+    const seen = new Set<number>();
+    for (let i = 0; i < 300; i++) {
+      const c = newSessionClaims({ mode: "client", packId: "renewal-price-rise" }, "medium", "") as SessionClaims;
+      expect(Number.isInteger(c.openingIndex), String(c.openingIndex)).toBe(true);
+      seen.add(c.openingIndex as number);
+    }
+    expect([...seen].sort()).toEqual(Array.from({ length: OPENINGS_PER_PACK }, (_, i) => i));
+    // Only a pack session carries one
+    expect(newSessionClaims({ mode: "client" }, "medium", SCENARIO)?.openingIndex).toBeUndefined();
+    expect(newSessionClaims({ mode: "personal", strategyChoice: "random" }, "medium", SCENARIO)?.openingIndex).toBeUndefined();
+  });
+
+  it.each([0, 1, 2])("seals and opens opening index %i, unreadable in the token", (index) => {
+    const c = claims({ mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true, opened: true, openingIndex: index });
+    const token = sealSession(c) as string;
+    expect(token).not.toContain("openingIndex");
+    const opened = openSession(token);
+    expect(opened).toEqual({ ok: true, claims: c });
+    if (opened.ok) expect(sessionOpeningIndex(opened.claims)).toBe(index);
+  });
+
+  it("a pack token from before several openings (no index) reads as the first line", () => {
+    const legacy = claims({ mode: "client", packId: "fee-objection", strategyId: undefined, hidden: true, opened: true });
+    expect(legacy).not.toHaveProperty("openingIndex");
+    const opened = openSession(sealSession(legacy));
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(sessionOpeningIndex(opened.claims)).toBe(0);
+  });
+
   it("picks a hidden strategy for a custom client scenario", () => {
     const seen = new Set<string>();
     for (let i = 0; i < 400; i++) {
@@ -284,6 +316,13 @@ describe("client conversations", () => {
       { mode: "client", opened: true },
       { mode: "personal", opened: true },
       { opened: true },
+      // An opening index out of range, not an integer, or on a session that is not a pack's
+      ...[-1, OPENINGS_PER_PACK, 1.5, "1" as never, null as never].map((openingIndex) => ({
+        mode: "client" as const, packId: "fee-objection", strategyId: undefined, hidden: true, opened: true as const, openingIndex,
+      })),
+      { mode: "client", openingIndex: 0 },
+      { mode: "personal", openingIndex: 1 },
+      { openingIndex: 0 },
     ];
     for (const over of bad) {
       expect(openSession(sealSession(claims(over))).ok).toBe(false);

@@ -102,12 +102,13 @@ describe("client pack fixtures (debrief eval, EVAL_SET=packs)", () => {
     }
   });
 
-  it("every transcript opens with its pack's own opening line, then six user turns and six client replies", () => {
+  it("every transcript opens with its pack's first opening line, then six user turns and six client replies", () => {
     for (const f of packFixtures) {
       const pack = getServerPackById(f.packId)!;
       expect(pack, f.id).toBeDefined();
       expect(f.messages, f.id).toHaveLength(13);
-      expect(f.messages[0]).toEqual({ role: "assistant", content: pack.openingLine });
+      // The fixtures keep the first of the pack's three lines (the loader accepts any of them)
+      expect(f.messages[0]).toEqual({ role: "assistant", content: pack.openingLines[0] });
       f.messages.slice(1).forEach((m, i) => {
         expect(m.role, `${f.id} ${i + 1}`).toBe(i % 2 === 0 ? "user" : "assistant");
         expect(validateInput(m.content).valid, `${f.id} ${i + 1}`).toBe(true);
@@ -120,7 +121,7 @@ describe("client pack fixtures (debrief eval, EVAL_SET=packs)", () => {
       const pack = SERVER_PACKS.find((p) => p.id === f.packId)!;
       const b = pack.brief;
       const packText = [
-        pack.openingLine,
+        ...pack.openingLines,
         pack.situation,
         pack.goal,
         pack.stake,

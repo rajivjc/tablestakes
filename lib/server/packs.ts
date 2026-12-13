@@ -3,9 +3,10 @@
  *
  * The brief is what the AI client knows and the user does not: the real concern behind the
  * stated one, constraints, budget or alternative, which objections to raise and when, what
- * would move them, and where they would walk away. The opening line is the client's first
- * message: the "open" request returns it, fixed and MAC'd, before the user says anything. The
- * profile is revealed only in the debrief response.
+ * would move them, and where they would walk away. Each pack has three fixed opening lines: the
+ * "open" request picks one at random, seals its index in the session token and returns it,
+ * MAC'd, as the client's first message before the user says anything. The profile is revealed
+ * only in the debrief response.
  *
  * Kept out of the client bundle by "server-only". This repository is public, so treat these
  * briefs as readable by anyone; they are practice material, not secrets.
@@ -48,14 +49,23 @@ export interface HiddenBrief {
   walkAway: string;
 }
 
+/** How many opening lines every pack has. A session token seals an index below this. */
+export const OPENINGS_PER_PACK = 3;
+
+/** A pack's opening lines. The first is the one every pack had before there were three. */
+export type OpeningLines = readonly [string, string, string];
+
 export interface ServerPack extends ClientPack {
   brief: HiddenBrief;
-  /** The client's first message, sent as is when the conversation opens (no model call). */
-  openingLine: string;
+  /**
+   * The client's possible first messages, each sent as is when the conversation opens (no model
+   * call). The server picks one per session and seals its index (`openingIndex`).
+   */
+  openingLines: OpeningLines;
   profile: ClientProfile;
 }
 
-const BRIEFS: Record<string, { brief: HiddenBrief; openingLine: string; profile: ClientProfile }> = {
+const BRIEFS: Record<string, { brief: HiddenBrief; openingLines: OpeningLines; profile: ClientProfile }> = {
   "renewal-price-rise": {
     brief: {
       realConcern:
@@ -78,7 +88,11 @@ const BRIEFS: Record<string, { brief: HiddenBrief; openingLine: string; profile:
         "Concrete value tied to their own usage and growth; a two-year term with the price locked; a phased increase; extra seats or support included. Good questions about their budget pressure.",
       walkAway: "A flat 9% with no term benefit and no movement: you say you will put the contract out to tender.",
     },
-    openingLine: "I'll be straight with you: a 9% increase is going to be a hard sell internally this year.",
+    openingLines: [
+      "I'll be straight with you: a 9% increase is going to be a hard sell internally this year.",
+      "I wanted to talk about the renewal before it lands on my desk. Nine percent is a lot to explain this year.",
+      "Thanks for making time. I've seen the renewal quote, and I have to say the 9% caught us off guard.",
+    ],
     profile: {
       label: "Budget-pressured",
       summary: "Under a 10% cost-cut target. Could approve up to 4% alone; a price lock or a longer term would have moved them.",
@@ -106,7 +120,11 @@ const BRIEFS: Record<string, { brief: HiddenBrief; openingLine: string; profile:
         "Fixed scope with milestones and sign-off points; a smaller first phase; clear reasons the research matters; protection if the studio runs late.",
       walkAway: "Anything above $50,000, or no answer on delivery risk: you say you will go with the freelancer.",
     },
-    openingLine: "I'll get to the point: your proposal is more than double the other quote we have.",
+    openingLines: [
+      "I'll get to the point: your proposal is more than double the other quote we have.",
+      "We liked the proposal, honestly. But I'm looking at $48,000 next to a $20,000 quote, and I can't explain the gap.",
+      "I need help understanding your fee. The other quote we have is less than half of yours.",
+    ],
     profile: {
       label: "Risk-averse",
       summary:
@@ -136,7 +154,11 @@ const BRIEFS: Record<string, { brief: HiddenBrief; openingLine: string; profile:
         "A trade you can report as a saving: a longer term, annual payment in advance for a small discount, an extra service included, a price freeze. Being asked what you need to report.",
       walkAway: "No movement of any kind: you delay signing to next quarter.",
     },
-    openingLine: "We're nearly there. I just need you to help me get this over the line.",
+    openingLines: [
+      "We're nearly there. I just need you to help me get this over the line.",
+      "The contract looks good and I'm ready to sign. There's just one thing: we'd need 12% off to make it work.",
+      "Everything's agreed on our side. Before I put my name to it, I'm going to need 12% off.",
+    ],
     profile: {
       label: "Needs a visible win",
       summary: "The budget was approved at full price. A reportable trade would have closed it; a flat discount was not needed.",
@@ -164,7 +186,11 @@ const BRIEFS: Record<string, { brief: HiddenBrief; openingLine: string; profile:
         "Owning the miss without excuses; a specific plan with dates and a named owner; weekly check-ins; a modest credit or added work; acknowledging the impact on their launch.",
       walkAway: "Excuses or blame: you say phase two will go to another agency.",
     },
-    openingLine: "I'll be honest, this has been a difficult couple of weeks on our side.",
+    openingLines: [
+      "I'll be honest, this has been a difficult couple of weeks on our side.",
+      "I'll be direct: two weeks late, and our launch campaign had to move with it. I need to understand what happened.",
+      "Thanks for getting on a call. I'm not going to pretend I'm happy about how this delivery went.",
+    ],
     profile: {
       label: "Upset but salvageable",
       summary:
@@ -193,7 +219,11 @@ const BRIEFS: Record<string, { brief: HiddenBrief; openingLine: string; profile:
         "Open questions about their goals, numbers and the close process; reflecting back what they said; a small, specific next step such as a workshop with one region.",
       walkAway: "A pushy pitch or a request to sign something: you end the conversation politely.",
     },
-    openingLine: "Thanks for setting this up. Things are fine on our side, I think.",
+    openingLines: [
+      "Thanks for setting this up. Things are fine on our side, I think.",
+      "Good to see you. I don't have much to report, honestly. The northern team seems happy enough.",
+      "Thanks for the time. I'm not sure there's much to cover this quarter, but go ahead.",
+    ],
     profile: {
       label: "Wary of a pitch",
       summary:
@@ -222,7 +252,11 @@ const BRIEFS: Record<string, { brief: HiddenBrief; openingLine: string; profile:
         "Clear options with cost and time trade-offs; protecting the launch date; a simple first version now and the rest in a second phase.",
       walkAway: "A flat no with no options: you escalate to the agency's managing director.",
     },
-    openingLine: "Quick one: the portal should be easy to add while you're in there, right?",
+    openingLines: [
+      "Quick one: the portal should be easy to add while you're in there, right?",
+      "While I have you: the partners would love a client portal on the new site. That's a small add, isn't it?",
+      "Small request before the next sprint: we'd like a simple client portal added. Can your team just fit that in?",
+    ],
     profile: {
       label: "Assumes it's included",
       summary: "Had a $15,000 contingency and a fixed date. Options that protected the launch would have been accepted.",
@@ -244,12 +278,25 @@ export function packScenario(pack: ClientPack): string {
   return packBriefing(pack);
 }
 
+/** True for an index that names one of a pack's opening lines. */
+export function isOpeningIndex(index: unknown): index is number {
+  return typeof index === "number" && Number.isInteger(index) && index >= 0 && index < OPENINGS_PER_PACK;
+}
+
+/** The opening line at `index`, or undefined when the index names none. */
+export function packOpeningLine(pack: ServerPack, index: number): string | undefined {
+  return isOpeningIndex(index) ? pack.openingLines[index] : undefined;
+}
+
 /**
  * The client's behaviour block for the negotiator prompt: who they are, the hidden brief and
- * how to open. Difficulty and any curveball are added by the prompt builder, as for strategies.
+ * the exact line it opened with (the session's sealed `openingIndex`). Difficulty and any
+ * curveball are added by the prompt builder, as for strategies.
  */
-export function packPromptFragment(pack: ServerPack): string {
+export function packPromptFragment(pack: ServerPack, openingIndex: number): string {
   const b = pack.brief;
+  const opening = packOpeningLine(pack, openingIndex);
+  if (opening === undefined) throw new Error(`No opening line ${openingIndex} for pack ${pack.id}`);
   return `You are ${pack.clientName}, ${pack.clientRole}. The user is ${pack.userRole}.
 
 What only you know (never state it outright; let it come out only when the user earns it with good questions, listening or a fair offer):
@@ -269,7 +316,7 @@ Your limits. These are rules for this whole conversation, not starting points:
 Objections to raise (in your own words, one at a time, when it fits):
 ${b.objections.map((o) => `- ${o.when}: "${o.line}"`).join("\n")}
 
-You opened this conversation with: "${pack.openingLine}" Do not repeat it. Reply to what the user says.
+You opened this conversation with: "${opening}" Do not repeat it. Reply to what the user says.
 
 Behave like a real client: polite but firm, focused on your organisation's interests. Reward good questions with a little more information. Do not volunteer your limits.`;
 }

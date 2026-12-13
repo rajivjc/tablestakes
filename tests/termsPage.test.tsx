@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import TermsPage from "@/app/terms/page";
 import sitemap from "@/app/sitemap";
-import { CONTACT_EMAIL, GOVERNING_LAW, LEGAL_UPDATED, OPERATOR_NAME } from "@/lib/legal";
+import { CONTACT_EMAIL, GOVERNING_LAW, TERMS_UPDATED, OPERATOR_NAME } from "@/lib/legal";
 
 const html = renderToStaticMarkup(<TermsPage />);
 const text = html
@@ -13,7 +13,9 @@ const text = html
 
 describe("Terms page (server render)", () => {
   it("shows the date, the operator and the contact", () => {
-    expect(text).toContain(`Last updated: ${LEGAL_UPDATED}`);
+    expect(text).toContain(`Last updated: ${TERMS_UPDATED}`);
+    // The terms text did not change with the privacy page on 13 December
+    expect(TERMS_UPDATED).toBe("12 December 2026");
     expect(text).toContain(`run by ${OPERATOR_NAME} in Singapore`);
     expect(html).toContain(`href="mailto:${CONTACT_EMAIL}"`);
     expect(text).toContain("hello@kitarun.com");

@@ -16,6 +16,10 @@ describe("About page (server render)", () => {
   it("explains sealed sessions in plain words", () => {
     expect(text).toContain("Sealed sessions");
     expect(text).toMatch(/sealed token your browser cannot read or change/);
+    // One scored guess per session
+    expect(text).toMatch(/A Random game's strategy guess is scored once per session: the first review of the session uses it/);
+    expect(text).toMatch(/still names the strategy but scores no guess/);
+    expect(text).toMatch(/one-way hash of the session id for at most 2 days, and if it cannot record it, the guess is not scored/);
     expect(text).toMatch(/invented or edited reply, or a changed opening, is refused before it is scored/);
     // A client pack's opening line is signed too, and the open request is listed
     expect(text).toMatch(/signs every reply, including a client pack's opening line/);

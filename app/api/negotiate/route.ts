@@ -4,6 +4,8 @@ import { buildNegotiatorPrompt, buildMomentumPrompt } from "@/lib/prompts";
 import { parseResponse, parseDebriefResponse, parseDrillResponse, parseEvaluatorReply } from "@/lib/parseResponse";
 import { checkRateLimit, checkRequestRateLimit } from "@/lib/rateLimit";
 import { takeUsage } from "@/lib/server/sharedRateLimit";
+import { claimGuess, GUESS_CLAIM_TIMEOUT_MS } from "@/lib/server/guessClaim";
+import { type GuessResult } from "@/lib/guess";
 import { validateInput, redactPII, injectionPatternIndex } from "@/lib/security";
 import { type Difficulty } from "@/lib/difficulty";
 import { getStrategyById } from "@/lib/strategies";
@@ -50,6 +52,14 @@ const client = new Anthropic();
  * generic JSON 500 rather than the platform's timeout page.
  */
 export const maxDuration = 60;
+
+/**
+ * The latest point, from the moment a debrief request arrives, at which the guess claim may
+ * start: its 2 s timeout and a 1 s margin must still fit inside maxDuration, so a claim is never
+ * recorded by a function stopped before it can answer (§5 #85). Later than this the claim is
+ * skipped and the guess is answered unscored ("unavailable"), as when the store is down.
+ */
+const GUESS_CLAIM_LATEST_MS = maxDuration * 1000 - GUESS_CLAIM_TIMEOUT_MS - 1_000;
 
 const MAX_BODY_BYTES = 50_000;
 
@@ -325,6 +335,7 @@ function counterpartOf(claims: SessionClaims): Counterpart | null {
 }
 
 export async function POST(request: NextRequest) {
+  const receivedAt = Date.now();
   try {
     // Origin validation
     if (!isValidOrigin(request)) {
@@ -385,7 +396,7 @@ export async function POST(request: NextRequest) {
     } else if (body.type === "turn") {
       return await handleTurn(body, ip);
     } else if (body.type === "debrief") {
-      return await handleDebrief(body, ip);
+      return await handleDebrief(body, ip, receivedAt);
     } else if (body.type === "drill") {
       return await handleDrill(body, ip);
     } else {
@@ -654,7 +665,7 @@ async function handleTurn(body: TurnRequest, ip: string) {
   });
 }
 
-async function handleDebrief(body: DebriefRequest, ip: string) {
+async function handleDebrief(body: DebriefRequest, ip: string, receivedAt: number) {
   // Per-IP and global request rate limits (checked on every request)
   const requestRateCheck = checkRequestRateLimit(ip);
   if (!requestRateCheck.allowed) {
@@ -788,6 +799,24 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     languageFlags: scorecard.languageFlags.map((f) => ({ ...f, issue: redactPII(f.issue) })),
   };
 
+  // One scored guess per session (§5 #33). The first debrief of a Random (hidden) game that gets
+  // this far claims the session, with or without a guess, so a debrief requested early on a
+  // branch, or a guess-less one, uses up the score. Only after a successful parse: a failed model
+  // call or an unreadable reply leaves the claim for the retry. Client mode and a chosen strategy
+  // (a custom client scenario's Random strategy included) never claim. Too close to maxDuration
+  // the claim is skipped and reads as unavailable: nothing is recorded, nothing is scored.
+  const claimsGuess = mode === "personal" && claims.hidden && !!counterpart.strategyId;
+  const lateForClaim = claimsGuess && Date.now() - receivedAt > GUESS_CLAIM_LATEST_MS;
+  if (lateForClaim) console.error("guess claim: skipped, too close to the request deadline");
+  const guessClaim = !claimsGuess ? null : lateForClaim ? "unavailable" : await claimGuess(claims.sid);
+  let guess: GuessResult | undefined;
+  if (guessedId && guessClaim && counterpart.strategyId) {
+    guess =
+      guessClaim === "first"
+        ? { guessedId, correct: guessedId === counterpart.strategyId }
+        : { guessedId, scored: false, reason: guessClaim === "already" ? "already_scored" : "unavailable" };
+  }
+
   // Who played the other side is revealed here and only here: the strategy, or in client mode
   // the client's profile. A Random game's guess is scored against the token's strategy, never
   // against anything the browser sent.
@@ -802,9 +831,7 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
     ...(counterpart.packId ? { packId: counterpart.packId } : {}),
     ...(clientProfile ? { clientProfile } : {}),
     ...(curveball ? { curveball: { id: curveball.id, turn: claims.curveballTurn } } : {}),
-    ...(claims.hidden && guessedId && counterpart.strategyId
-      ? { guess: { guessedId, correct: guessedId === counterpart.strategyId } }
-      : {}),
+    ...(guess ? { guess } : {}),
     annotations: redactArray(debriefParsed.annotations),
     planAdherence,
   });

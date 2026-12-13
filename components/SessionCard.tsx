@@ -103,6 +103,12 @@ export default function SessionCard({ session }: SessionCardProps) {
                 {session.strategyGuess.correct ? "read" : "missed"}
               </span>
             )}
+            {session.unscoredGuess && (
+              // The server did not score this guess (one scored guess per session): not in the accuracy
+              <span data-testid="guess-tag" data-scored="false" className="text-[10px] font-mono px-1.5 py-0.5 rounded text-muted border border-subtle">
+                guess not scored
+              </span>
+            )}
             {!session.scorecard && (
               // A legacy score: a different method from the scorecard numbers around it
               <span data-testid="earlier-scoring-tag" className="text-[10px] font-mono px-1.5 py-0.5 rounded text-muted border border-subtle">

@@ -16,6 +16,7 @@ import {
   DRILL_SCHEMA_VERSION,
   sanitizeStrategyGuess,
   readAccuracy,
+  sanitizeUnscoredGuess,
   clearSessions,
   getDrillResults,
   getSession,
@@ -773,6 +774,68 @@ describe("strategyGuess (GUESS-1)", () => {
     const three = [...two, withGuess("d", "hardball", true)];
     expect(readAccuracy(three)).toEqual({ percent: 67, guesses: 3 });
     expect(readAccuracy([])).toBeNull();
+  });
+});
+
+describe("unscoredGuess (one scored guess per session)", () => {
+  const withUnscored = (id: string, raw: unknown) => ({ ...session(id), unscoredGuess: raw }) as unknown as SessionResult;
+
+  it("is saved and read back, and never counts in readAccuracy", () => {
+    saveSession(withUnscored("u1", { guessedId: "evasive", reason: "already_scored" }));
+    expect(getSessions()[0].unscoredGuess).toEqual({ guessedId: "evasive", reason: "already_scored" });
+    const sessions = [
+      { ...session("a"), strategyGuess: { guessedId: "hardball", correct: true } },
+      { ...session("b"), strategyGuess: { guessedId: "evasive", correct: false } },
+      withUnscored("c", { guessedId: "hardball", reason: "unavailable" }),
+      withUnscored("d", { guessedId: "hardball", reason: "already_scored" }),
+    ].map((x) => sanitizeSession(x)!);
+    // Two scored guesses: below the minimum of 3, the unscored two do not make it up
+    expect(readAccuracy(sessions)).toBeNull();
+    expect(readAccuracy(sessions, 2)).toEqual({ percent: 50, guesses: 2 });
+  });
+
+  it.each(["already_scored", "unavailable"])("keeps the reason %s", (reason) => {
+    expect(sanitizeUnscoredGuess({ guessedId: "collaborative", reason })).toEqual({ guessedId: "collaborative", reason });
+  });
+
+  it.each<[string, unknown]>([
+    ["a string", "hardball"],
+    ["an unknown strategy id", { guessedId: "nope", reason: "unavailable" }],
+    ["an unknown reason", { guessedId: "evasive", reason: "late" }],
+    ["a missing reason", { guessedId: "evasive" }],
+    ["null", null],
+  ])("drops %s but keeps the session", (_label, raw) => {
+    const out = sanitizeSession(withUnscored("u2", raw));
+    expect(out).not.toBeNull();
+    expect(out && "unscoredGuess" in out).toBe(false);
+  });
+
+  it("is dropped next to a scored guess, and in a Client session", () => {
+    const both = sanitizeSession({
+      ...session("u3"),
+      strategyGuess: { guessedId: "hardball", correct: true },
+      unscoredGuess: { guessedId: "hardball", reason: "already_scored" },
+    } as SessionResult);
+    expect(both?.strategyGuess).toEqual({ guessedId: "hardball", correct: true });
+    expect(both && "unscoredGuess" in both).toBe(false);
+    const client = sanitizeSession({ ...withUnscored("u4", { guessedId: "hardball", reason: "unavailable" }), mode: "client" });
+    expect(client && "unscoredGuess" in client).toBe(false);
+  });
+
+  it("older sessions read unchanged: legacy, schema 1, and a scored guess", () => {
+    const legacy = session("old", 64);
+    expect(sanitizeSession(legacy)).toEqual(legacy);
+    expect(sanitizeSession({ ...legacy, schemaVersion: 1 })).toEqual({ ...legacy, schemaVersion: 1 });
+    const guessed = { ...session("old-guess"), strategyGuess: { guessedId: "evasive", correct: false } };
+    expect(sanitizeSession(guessed)).toEqual(guessed);
+  });
+
+  it("export then import round-trips an unscored guess", () => {
+    saveSession(withUnscored("rt", { guessedId: "evasive", reason: "unavailable" }));
+    const exported = buildHistoryExport();
+    clearSessions();
+    expect(importHistory(JSON.stringify(exported))).toMatchObject({ ok: true, sessions: 1 });
+    expect(getSessions()[0].unscoredGuess).toEqual({ guessedId: "evasive", reason: "unavailable" });
   });
 });
 

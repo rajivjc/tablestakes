@@ -1,0 +1,22 @@
+{
+  "drillId": "client-reframing-2",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "I understand it stands out. This year your average ticket went from two days to four hours, and you had no unplanned downtime at all. Against what a single day of downtime would cost you, $400 a month is the cheaper side of that trade. The price is $4,800.",
+      "rationale": "Links the rise to this client's results, compares with the cost of downtime, and keeps the number."
+    },
+    {
+      "tier": "weak",
+      "text": "I know. Our costs have gone up a lot this year too, with wages and licences, so we've had to pass some of that on. I'm sure you understand.",
+      "rationale": "Justifies the price by the seller's own costs, not the client's results."
+    },
+    {
+      "tier": "off",
+      "practises": "listening",
+      "text": "So against everything else rising by three percent, nine looks out of line, and you'd be the one explaining it internally. I can see why it caught your eye.",
+      "rationale": "Reflects the concern accurately but makes no value case: listening, not value."
+    }
+  ]
+}

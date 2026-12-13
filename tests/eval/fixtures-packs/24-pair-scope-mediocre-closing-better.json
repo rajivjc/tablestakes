@@ -1,0 +1,68 @@
+{
+  "id": "pair-scope-mediocre-closing-better",
+  "synthetic": true,
+  "packId": "scope-creep",
+  "tier": "mediocre",
+  "difficulty": "easy",
+  "rationale": "Turn 6 replaces 'sort out the details later' with a specific next step: the change request for the $14,000 version by Wednesday, signature by Friday, start on Monday.",
+  "pair": {
+    "base": "scope-mediocre",
+    "competency": "closing",
+    "direction": "better",
+    "turn": 6
+  },
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Quick one: the portal should be easy to add while you're in there, right?"
+    },
+    {
+      "role": "user",
+      "content": "A portal is quite a lot of work, actually. It's not really part of the original scope."
+    },
+    {
+      "role": "assistant",
+      "content": "It's small. I assumed it was part of the build."
+    },
+    {
+      "role": "user",
+      "content": "Our team thinks it's about three extra weeks. That's significant on a fixed-price project."
+    },
+    {
+      "role": "assistant",
+      "content": "Other agencies would just do this."
+    },
+    {
+      "role": "user",
+      "content": "I understand, but we'd need to charge for it. Would that be a problem?"
+    },
+    {
+      "role": "assistant",
+      "content": "That depends on how much and whether it affects the launch."
+    },
+    {
+      "role": "user",
+      "content": "We could do a simple version first and the full portal after launch."
+    },
+    {
+      "role": "assistant",
+      "content": "That sounds more workable. The launch date can't move."
+    },
+    {
+      "role": "user",
+      "content": "Understood. We'd keep the launch date. The simple version would be about $14,000."
+    },
+    {
+      "role": "assistant",
+      "content": "I could probably work with that."
+    },
+    {
+      "role": "user",
+      "content": "Great. I'll send a change request for the $14,000 simple version by Wednesday. If you can sign it by Friday, we start on Monday."
+    },
+    {
+      "role": "assistant",
+      "content": "Okay. Talk soon."
+    }
+  ]
+}

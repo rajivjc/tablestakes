@@ -1,24 +1,41 @@
+# Grader evals
+
+Two offline harnesses, neither part of `npm test`; CI runs both in mock mode only, and
+`tests/evalHarness.test.ts` runs the mocks with one or two runs per fixture:
+
+- **Debrief grader eval** (`npm run eval:debrief`, below): the full-conversation judge, on the
+  published preset fixtures (`EVAL_SET=presets`, the default) or on the six client packs
+  (`EVAL_SET=packs`, [below](#client-packs-set-eval_setpacks)).
+- **Client drill grader eval** (`npm run eval:drill`, [below](#client-drill-grader-eval)): the
+  one-reply grader for the 21 client drills.
+
+Both print a token and cost estimate (typical and upper bound) and spend nothing without `--yes`;
+with `EVAL_MOCK=1` a seeded stub answers every call (no key, no network). Results go to the
+git-ignored `eval-results/`. The fixtures in every set are synthetic and their labels (ranks,
+tiers) are the author's judgement, not expert ratings: the numbers measure consistency and
+agreement with those labels, not accuracy.
+
 # Debrief grader eval
 
 Measures how consistently the debrief grader rates the same transcript, whether it orders
 transcripts of known quality correctly, and whether a one-line change moves the right
 competency. It follows the current rubric (v2) scorecard (six competencies rated 0–3 with quoted
-evidence; the overall score is computed from the levels in code). It is **not** part of `npm test`;
-CI runs the mock mode only, and `tests/evalHarness.test.ts` runs the mock in each mode with one run
-per fixture.
+evidence; the overall score is computed from the levels in code).
 
 ```bash
 EVAL_MOCK=1 npm run eval:debrief -- --yes   # stub client: no key, no network, no cost
 npm run eval:debrief                        # prints the token/cost estimate and exits
 npm run eval:debrief -- --yes               # live run (needs ANTHROPIC_API_KEY)
 EVAL_MODE=both npm run eval:debrief -- --yes   # live, Personal and Client wording, twice the calls
+EVAL_SET=packs EVAL_RUNS=10 npm run eval:debrief -- --yes   # live, the client packs set
 ```
 
 Without a key and without `EVAL_MOCK=1` it exits 1 with `Set ANTHROPIC_API_KEY or EVAL_MOCK=1`.
 
 | Env | Default | |
 |---|---|---|
-| `EVAL_MODE` | personal | `personal`, `client` or `both`: which wording of the judge prompt to measure (below) |
+| `EVAL_SET` | presets | `presets` (the published fixtures in `fixtures/`) or `packs` (`fixtures-packs/`, below) |
+| `EVAL_MODE` | personal | `personal`, `client` or `both`: which wording of the judge prompt to measure (below). With `EVAL_SET=packs` only `client` (or unset) is accepted |
 | `EVAL_RUNS` | 20 | runs per fixture (per mode) |
 | `EVAL_CONCURRENCY` | 3 | parallel requests |
 | `EVAL_MOCK` | unset | `1` swaps in a seeded stub client |
@@ -48,7 +65,7 @@ modal levels differ between the two wordings (0 is the target) and the gap in me
 ## Output
 
 Written to `eval-results/<date>.json` and `.md` (`-mock` suffix for mock runs, `-client` or `-both`
-for those modes, `-2`, `-3`… if the file exists). `eval-results/` is git-ignored; results are not
+for those modes, `-packs` for the packs set, `-2`, `-3`… if the file exists). `eval-results/` is git-ignored; results are not
 committed. Every figure below is reported per mode. The JSON also records the rubric version and
 `promptSha256`, the hash of each mode's judge prompt for the reference inputs pinned in
 `tests/debriefPrompt.test.ts`, so a result names the exact wording it measured.
@@ -124,3 +141,107 @@ agreement 100% and overall SD 0 in both wordings; verbatim 1,450/1,450 (Personal
 never move the level); 10 of 120 modal levels differ between the wordings; latency p95 12.2s /
 13.1s. Published on `/about`; follow-ups in `docs/STATUS.md` §5 #46, #47, #64. Re-run after any
 change to the debrief prompt, the transcript format or the rubric.
+
+## Client packs set (`EVAL_SET=packs`)
+
+The preset fixtures measure the Client wording on the Personal presets, user first. A pack game
+reaches the judge differently: the scenario is the pack's briefing, the counterpart is the pack's
+client profile, and the transcript opens with the client's line (`Client (Opening): …`). This set
+measures that path.
+
+`fixtures-packs/*.json`: 24 **synthetic** transcripts, each `{id, synthetic, packId, tier,
+difficulty, expectedRank | pair, rationale, messages}`, where `messages` is the pack's opening line
+(role assistant), then six user turns and six client replies.
+
+- 18 ranked fixtures: one strong, one mediocre and one weak conversation per pack, ranks 1–6
+  strong, 7–12 mediocre, 13–18 weak. Each `rationale` says why it sits at its tier; the weak ones
+  show weak behaviour (blaming, caving, pitching, vague endings), not just its absence.
+- 6 minimal pairs, one per competency, each in a different pack: discovery better (quarterly
+  review), listening better (service recovery), value worse (renewal), objections better (fee
+  objection), positions worse (discount at signing), closing better (scope creep). As in the
+  preset set, the client's next line is unchanged, so a variant can read slightly off at that
+  point; it is the user's line that is measured.
+- The client's replies keep to the pack's hidden limits and levers (`lib/server/packs.ts`): the
+  client never agrees past its limit unless the user offers a listed lever. Player lines are
+  original: `tests/evalFixtures.test.ts` checks they reuse no rubric example, no preset fixture
+  line and no sentence of the pack's own text.
+
+**Matching production.** The loader refuses a fixture whose first message is not its pack's
+opening line exactly (the route answers such a debrief with a 400), and a Hard fixture (a Hard
+game always has a curveball, which this set does not grade). Each request is built by
+`debriefRequest(packDebriefContext(pack), messages)` from `lib/server/debrief.ts`, the same
+builder the route uses; `tests/api-negotiate.test.ts` checks that the route's request for a pack
+debrief equals it and is byte-identical to the request before the builder was shared. Then the
+same extraction, parser and quote verification as above.
+
+**Extra figures** (per run file, in a per-pack table and in the summary):
+
+- **order within each pack**: packs whose strong, mediocre and weak transcripts come out in that
+  order by mean overall (strictly), out of 6
+- **quotes of the client's opening line**: quotes the grader returned (evidence, rewrite originals,
+  language flags) that are words of the opening, counted before verification, and how many were
+  still there after it (the target is 0: the opening is never the user's evidence)
+- **fixtures with no overall**: fixtures where every run observed fewer than 2 competencies
+- the prompt SHA-256 is that of one pack's judge prompt (`promptSha256Pack` names it); the prompt
+  differs per pack, since it carries the pack's briefing and profile
+
+Rho is over the 18 ranked fixtures; inversions over every (weak run, strong run) pair.
+
+**Cost.** `EVAL_RUNS=10` is 240 calls: about $2.10 typical and $4.50 upper bound at $1/$5 per
+million tokens (the harness prints the estimate for the current fixtures and prices).
+
+# Client drill grader eval
+
+Measures the client drill grader: how much its score for the same reply varies between runs, and
+whether it scores a strong reply above a weak one and above a reasonable reply that practises a
+different competency. Personal drills are out of scope.
+
+```bash
+EVAL_MOCK=1 npm run eval:drill -- --yes   # stub client: no key, no network, no cost
+npm run eval:drill                        # prints the token/cost estimate and exits
+npm run eval:drill -- --yes               # live run (needs ANTHROPIC_API_KEY)
+```
+
+| Env | Default | |
+|---|---|---|
+| `EVAL_RUNS` | 5 | runs per reply |
+| `EVAL_CONCURRENCY` | 3 | parallel requests |
+| `EVAL_MOCK` | unset | `1` swaps in a seeded stub client |
+| `EVAL_SEED` | 1 | stub seed |
+| `EVAL_OUT_DIR` | `eval-results/` | where the results are written (`<date>-drill.json` and `.md`) |
+| `EVAL_PRICE_INPUT_PER_MTOK` / `EVAL_PRICE_OUTPUT_PER_MTOK` | 1 / 5 | USD per million tokens for the estimate |
+
+**Matching production.** Each request is `drillRequestBody(scenario, reply)` from
+`lib/server/drillRequest.ts`, the builder the route uses: the client drill prompt for the drill's
+competency, the reply fenced in the user message, temperature 0, the production model and
+`max_tokens`. Then `readModelText` and the route's `parseDrillResponse`. `tests/api-negotiate.test.ts`
+checks the route sends this same body for every client drill, byte-identical to before. Every
+reply passes the route's `validateInput`.
+
+**Fixtures.** `drill-fixtures/<drill id>.json`, one per client drill (21), each with three
+**synthetic** replies and a one-line `rationale`:
+
+- `strong`: meets the drill's competency at a strong level;
+- `weak`: attempts the moment but shows that competency's weak anchor;
+- `off`: a reasonable professional reply that practises a different competency, named in
+  `practises` (for example a good reflection on a discovery drill).
+
+The loader refuses a fixture that names an unknown or Personal drill, lacks a tier, or has an off
+reply on the drill's own competency. `tests/evalFixtures.test.ts` checks coverage (all 21 drills,
+63 replies) and that no reply reuses a rubric example, a fixture line or the drill's own text.
+
+**Figures:**
+
+- **score SD per reply** across runs: mean and max over the 63 replies
+- **strong > weak** and **strong > off**: drills where the strong reply's mean score is higher, out
+  of 21
+- **mean score per tier** (strong, weak, off)
+- parse-failure rate, call errors, latency p50/p95/max, tokens and cost
+- the prompt SHA-256 of one drill's prompt (`promptSha256Drill` names it)
+- a per-moment table (seven moments, three drills each) and per-drill and per-reply tables
+
+**Cost.** The default 5 runs is 315 calls: about $0.40 typical and $0.65 upper bound at $1/$5 per
+million tokens.
+
+**Live runs:** none yet for the packs set or the drill grader. Until one is run and published,
+`/about` describes the client drill grader as "in validation".

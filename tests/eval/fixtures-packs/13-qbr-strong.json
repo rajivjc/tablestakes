@@ -1,0 +1,63 @@
+{
+  "id": "qbr-strong",
+  "synthetic": true,
+  "packId": "qbr-discovery",
+  "tier": "strong",
+  "difficulty": "medium",
+  "expectedRank": 2,
+  "rationale": "Picks up the client's hesitation with an open question, follows the close-time answer with another, reflects the three-region spreadsheet problem and checks it, asks what would make a change credible, proposes a no-commitment workshop, and closes with a summary and dated options.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Thanks for setting this up. Things are fine on our side, I think."
+    },
+    {
+      "role": "user",
+      "content": "Glad to hear it. You sounded a little unsure there. What's on your mind for the finance team this year?"
+    },
+    {
+      "role": "assistant",
+      "content": "Mostly the close. Month-end takes us nine days, and I'd like it under five by next year."
+    },
+    {
+      "role": "user",
+      "content": "Nine days down to under five is a big step. Where does most of that time go at the moment?"
+    },
+    {
+      "role": "assistant",
+      "content": "The other three regions still close on spreadsheets. Consolidating them is where the days disappear."
+    },
+    {
+      "role": "user",
+      "content": "So the north closes on the reporting module and the other three on spreadsheets, and the delay is in bringing those together. Have I got that right?"
+    },
+    {
+      "role": "assistant",
+      "content": "That's it. The north is usually done first, actually."
+    },
+    {
+      "role": "user",
+      "content": "That's useful. What would it take for you to consider changing how the other regions close: evidence it works for them, or something else?"
+    },
+    {
+      "role": "assistant",
+      "content": "Evidence, mainly. And budget is always tight here."
+    },
+    {
+      "role": "user",
+      "content": "Understood. Would a two-hour workshop with one of the other regions' finance leads help, mapping their close against what the north does? No commitment beyond that."
+    },
+    {
+      "role": "assistant",
+      "content": "That could work. The southern team would be the one to start with."
+    },
+    {
+      "role": "user",
+      "content": "Then I'll send you a short summary of what I heard today by Wednesday, and two dates for the workshop with the southern team in the week of the 20th. Does that work?"
+    },
+    {
+      "role": "assistant",
+      "content": "Yes. Send the summary and the dates and I'll confirm one."
+    }
+  ]
+}

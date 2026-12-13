@@ -1,0 +1,22 @@
+{
+  "drillId": "client-countering-3",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "You're right to ask. Both late jobs were ours: we took on too much in the same week. From next month every job gets a confirmed delivery date within an hour of arrival, and a second translator is assigned to anything over 5,000 words. Would that answer your concern about reliability?",
+      "rationale": "Owns the late jobs, answers the reliability concern with a concrete change, and checks it."
+    },
+    {
+      "tier": "weak",
+      "text": "Those two jobs were very large, and the source files arrived late, so I don't think it's fair to judge the whole year on them.",
+      "rationale": "Explains the misses away and argues with the objection."
+    },
+    {
+      "tier": "off",
+      "practises": "value",
+      "text": "This year we delivered 140 jobs for you, and your releases shipped in five languages on the same day as English, which is what got you into the German market early.",
+      "rationale": "Points to results for the client but leaves the two late jobs unanswered: value, not objections."
+    }
+  ]
+}

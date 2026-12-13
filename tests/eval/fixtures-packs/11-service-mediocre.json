@@ -1,0 +1,63 @@
+{
+  "id": "service-mediocre",
+  "synthetic": true,
+  "packId": "service-recovery",
+  "tier": "mediocre",
+  "difficulty": "easy",
+  "expectedRank": 11,
+  "rationale": "Apologises but points at the client's late content in the same breath, offers a vague process review, settles the waiver demand with a 10% credit and no plan, and ends with 'I'll keep you posted'.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be honest, this has been a difficult couple of weeks on our side."
+    },
+    {
+      "role": "user",
+      "content": "I'm sorry to hear that. We had some problems on our side, and the product content came in late as well."
+    },
+    {
+      "role": "assistant",
+      "content": "It has been. How do I know this won't happen again?"
+    },
+    {
+      "role": "user",
+      "content": "We're reviewing our testing process so it doesn't happen again."
+    },
+    {
+      "role": "assistant",
+      "content": "Reviewing it how? I need more than that."
+    },
+    {
+      "role": "user",
+      "content": "We'll add more testing time to phase two, and I'll keep a closer eye on it myself."
+    },
+    {
+      "role": "assistant",
+      "content": "I think the final invoice should be waived."
+    },
+    {
+      "role": "user",
+      "content": "We can't waive it, but we could offer a 10% credit on the last invoice."
+    },
+    {
+      "role": "assistant",
+      "content": "Ten percent is the least I'd expect. Fine."
+    },
+    {
+      "role": "user",
+      "content": "Great. Is there anything else you need from us?"
+    },
+    {
+      "role": "assistant",
+      "content": "Just make sure phase two goes better."
+    },
+    {
+      "role": "user",
+      "content": "Absolutely. I'll keep you posted on progress."
+    },
+    {
+      "role": "assistant",
+      "content": "Please do."
+    }
+  ]
+}

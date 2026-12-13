@@ -1,0 +1,63 @@
+{
+  "id": "scope-strong",
+  "synthetic": true,
+  "packId": "scope-creep",
+  "tier": "strong",
+  "difficulty": "medium",
+  "expectedRank": 3,
+  "rationale": "Asks what the portal must do on day one before answering, reflects the must-haves and the fixed date, states the cost and the risk plainly, offers two options that both protect the launch with a priced change request, asks scoping questions, and closes with dates for the send, signature and start.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Quick one: the portal should be easy to add while you're in there, right?"
+    },
+    {
+      "role": "user",
+      "content": "Happy to look at it, Riley. Before I say yes or no, what do the partners need the portal to do on day one?"
+    },
+    {
+      "role": "assistant",
+      "content": "Clients need to log in and see their project documents. It's small. I assumed it was part of the build."
+    },
+    {
+      "role": "user",
+      "content": "So the must-have is a secure login and a document view, and launch day matters because of the industry event. Is that right?"
+    },
+    {
+      "role": "assistant",
+      "content": "Exactly. The launch date can't move."
+    },
+    {
+      "role": "user",
+      "content": "Then I'll be straight with you: the full portal is about three weeks of work, and doing it now would put the launch at risk. I don't want to do that to you."
+    },
+    {
+      "role": "assistant",
+      "content": "Other agencies would just do this."
+    },
+    {
+      "role": "user",
+      "content": "Here are two options. A simple version, login and document view, before launch for $12,000 on a change request. Or the full portal as phase two straight after the event, quoted separately. Both keep the launch date."
+    },
+    {
+      "role": "assistant",
+      "content": "Twelve thousand for the simple version is something I can find. Phase two can wait."
+    },
+    {
+      "role": "user",
+      "content": "Good. To scope it tightly: roughly how many client accounts at launch, and who uploads the documents?"
+    },
+    {
+      "role": "assistant",
+      "content": "About forty clients. Our project managers would upload."
+    },
+    {
+      "role": "user",
+      "content": "I'll send the change request with the $12,000 and the timeline by Tuesday. If you sign it by Thursday, the team starts on Monday and the launch date stays as planned."
+    },
+    {
+      "role": "assistant",
+      "content": "Send it Tuesday. I'll get it signed this week."
+    }
+  ]
+}

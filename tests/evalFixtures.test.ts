@@ -1,0 +1,180 @@
+/**
+ * The eval fixture sets for the client packs (tests/eval/fixtures-packs) and the client drill
+ * grader (tests/eval/drill-fixtures): their shape, their coverage, and that the player's lines
+ * are original (not lifted from the rubric's examples, the preset fixtures or the pack's or
+ * drill's own text, which the grader sees in its prompt).
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { CLIENT_PACKS } from "@/lib/packs";
+import { DRILL_SCENARIOS } from "@/lib/drillScenarios";
+import { COMPETENCY_IDS, DRILL_COMPETENCY, isCompetencyId } from "@/lib/rubric";
+import { validateInput } from "@/lib/security";
+import { getServerPackById, SERVER_PACKS } from "@/lib/server/packs";
+import { ANCHOR_LEVELS, RUBRIC_ANCHORS } from "@/lib/server/rubric";
+
+type Message = { role: "user" | "assistant"; content: string };
+interface PackFixture {
+  id: string;
+  synthetic: boolean;
+  packId: string;
+  tier: "strong" | "mediocre" | "weak";
+  difficulty: string;
+  expectedRank?: number;
+  rationale: string;
+  pair?: { base: string; competency: string; direction: "better" | "worse"; turn: number };
+  messages: Message[];
+}
+interface DrillFixture {
+  drillId: string;
+  synthetic: boolean;
+  replies: { tier: "strong" | "weak" | "off"; practises?: string; text: string; rationale: string }[];
+}
+
+const EVAL_DIR = join(__dirname, "eval");
+const readDir = <T,>(dir: string): T[] =>
+  readdirSync(join(EVAL_DIR, dir))
+    .filter((f) => f.endsWith(".json"))
+    .sort()
+    .map((f) => JSON.parse(readFileSync(join(EVAL_DIR, dir, f), "utf8")) as T);
+
+const packFixtures = readDir<PackFixture>("fixtures-packs");
+const drillFixtures = readDir<DrillFixture>("drill-fixtures");
+const presetFixtures = readDir<{ messages: Message[] }>("fixtures");
+
+const lower = (s: string) => s.toLowerCase();
+const userLinesOf = (f: PackFixture) => f.messages.filter((m) => m.role === "user").map((m) => m.content);
+
+/** Sentences of at least `min` characters, for "no line copies this text" checks. */
+function sentences(text: string, min = 25): string[] {
+  return text
+    .split(/(?<=[.!?:;])\s+/)
+    .map((s) => s.trim().replace(/[.!?:;]$/, ""))
+    .filter((s) => s.length >= min);
+}
+
+/** Every quoted phrase of 16+ characters in the rubric's examples (the judge prompt shows them). */
+const rubricPhrases = COMPETENCY_IDS.flatMap((id) =>
+  ANCHOR_LEVELS.flatMap((level) => {
+    const ex = RUBRIC_ANCHORS[id].examples[level];
+    return [...ex.counts, ...ex.doesNotCount].flatMap((e) => (e.match(/"([^"]{16,})"/g) ?? []).map((q) => lower(q.slice(1, -1))));
+  })
+);
+const presetUserLines = presetFixtures.flatMap((f) => f.messages.filter((m) => m.role === "user").map((m) => lower(m.content)));
+
+describe("client pack fixtures (debrief eval, EVAL_SET=packs)", () => {
+  const ranked = packFixtures.filter((f) => !f.pair);
+  const pairs = packFixtures.filter((f) => f.pair);
+
+  it("24 synthetic fixtures: 18 ranked, one strong, mediocre and weak per pack, and 6 minimal pairs", () => {
+    expect(packFixtures).toHaveLength(24);
+    expect(new Set(packFixtures.map((f) => f.id)).size).toBe(24);
+    expect(ranked).toHaveLength(18);
+    expect(pairs).toHaveLength(6);
+    for (const pack of CLIENT_PACKS) {
+      const tiers = ranked.filter((f) => f.packId === pack.id).map((f) => f.tier).sort();
+      expect(tiers, pack.id).toEqual(["mediocre", "strong", "weak"]);
+    }
+    expect(ranked.map((f) => f.expectedRank).sort((a, b) => a! - b!)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
+    // Every strong fixture is ranked above every mediocre one, and every mediocre above every weak one
+    const ranksOf = (tier: string) => ranked.filter((f) => f.tier === tier).map((f) => f.expectedRank!);
+    expect(Math.max(...ranksOf("strong"))).toBeLessThan(Math.min(...ranksOf("mediocre")));
+    expect(Math.max(...ranksOf("mediocre"))).toBeLessThan(Math.min(...ranksOf("weak")));
+    for (const f of packFixtures) {
+      expect(f.synthetic, f.id).toBe(true);
+      expect(f.rationale.trim().length, f.id).toBeGreaterThan(20);
+      expect(["easy", "medium"], f.id).toContain(f.difficulty);
+    }
+  });
+
+  it("one minimal pair per competency, each in a different pack, changing one user line of a fixture in the same pack", () => {
+    expect(pairs.map((f) => f.pair!.competency).sort()).toEqual([...COMPETENCY_IDS].sort());
+    expect(new Set(pairs.map((f) => f.packId)).size).toBe(6);
+    for (const f of pairs) {
+      const base = ranked.find((b) => b.id === f.pair!.base)!;
+      expect(base, f.id).toBeDefined();
+      expect(base.packId).toBe(f.packId);
+      expect(f.tier).toBe(base.tier);
+      const changed = f.messages.map((m, i) => (m.content !== base.messages[i].content ? i : -1)).filter((i) => i >= 0);
+      // After the opening, user turn t is message 2t - 1
+      expect(changed, f.id).toEqual([2 * f.pair!.turn - 1]);
+    }
+  });
+
+  it("every transcript opens with its pack's own opening line, then six user turns and six client replies", () => {
+    for (const f of packFixtures) {
+      const pack = getServerPackById(f.packId)!;
+      expect(pack, f.id).toBeDefined();
+      expect(f.messages, f.id).toHaveLength(13);
+      expect(f.messages[0]).toEqual({ role: "assistant", content: pack.openingLine });
+      f.messages.slice(1).forEach((m, i) => {
+        expect(m.role, `${f.id} ${i + 1}`).toBe(i % 2 === 0 ? "user" : "assistant");
+        expect(validateInput(m.content).valid, `${f.id} ${i + 1}`).toBe(true);
+      });
+    }
+  });
+
+  it("the player's lines are original: not the rubric's examples, the preset fixtures, or the pack's own text", () => {
+    for (const f of packFixtures) {
+      const pack = SERVER_PACKS.find((p) => p.id === f.packId)!;
+      const b = pack.brief;
+      const packText = [
+        pack.openingLine,
+        pack.situation,
+        pack.goal,
+        pack.stake,
+        b.realConcern,
+        b.constraints,
+        b.room,
+        b.limit,
+        b.whatMovesThem,
+        b.walkAway,
+        ...b.levers,
+        ...b.objections.map((o) => o.line),
+        pack.profile.summary,
+      ].flatMap((t) => sentences(lower(t)));
+      for (const line of userLinesOf(f).map(lower)) {
+        for (const phrase of rubricPhrases) expect(line.includes(phrase), `${f.id}: rubric example "${phrase}"`).toBe(false);
+        for (const preset of presetUserLines) expect(line.includes(preset) || preset.includes(line), `${f.id}: preset line "${preset}"`).toBe(false);
+        for (const s of packText) expect(line.includes(s), `${f.id}: pack text "${s}"`).toBe(false);
+      }
+    }
+  });
+});
+
+describe("client drill fixtures (drill eval)", () => {
+  const clientDrills = DRILL_SCENARIOS.filter((d) => d.mode === "client");
+
+  it("one synthetic file per client drill, each with a strong, a weak and an off-competency reply", () => {
+    expect(drillFixtures).toHaveLength(21);
+    expect(drillFixtures.map((f) => f.drillId).sort()).toEqual(clientDrills.map((d) => d.id).sort());
+    for (const f of drillFixtures) {
+      const drill = clientDrills.find((d) => d.id === f.drillId)!;
+      expect(f.synthetic, f.drillId).toBe(true);
+      expect(f.replies.map((r) => r.tier).sort(), f.drillId).toEqual(["off", "strong", "weak"]);
+      for (const r of f.replies) {
+        expect(r.rationale.trim().length, `${f.drillId} ${r.tier}`).toBeGreaterThan(15);
+        expect(validateInput(r.text).valid, `${f.drillId} ${r.tier}`).toBe(true);
+      }
+      const off = f.replies.find((r) => r.tier === "off")!;
+      expect(isCompetencyId(off.practises), f.drillId).toBe(true);
+      expect(off.practises, f.drillId).not.toBe(DRILL_COMPETENCY[drill.type]);
+    }
+    expect(drillFixtures.flatMap((f) => f.replies)).toHaveLength(63);
+  });
+
+  it("the replies are original: not the rubric's examples, the preset or pack fixtures, or the drill's own text", () => {
+    const packUserLines = packFixtures.flatMap(userLinesOf).map(lower);
+    for (const f of drillFixtures) {
+      const drill = clientDrills.find((d) => d.id === f.drillId)!;
+      const drillText = [drill.context, drill.opponentStatement, drill.batna ?? ""].flatMap((t) => sentences(lower(t)));
+      for (const r of f.replies) {
+        const reply = lower(r.text);
+        for (const phrase of rubricPhrases) expect(reply.includes(phrase), `${f.drillId}: rubric example "${phrase}"`).toBe(false);
+        for (const line of [...presetUserLines, ...packUserLines]) expect(reply === line, `${f.drillId}: fixture line`).toBe(false);
+        for (const s of drillText) expect(reply.includes(s), `${f.drillId}: drill text "${s}"`).toBe(false);
+      }
+    }
+  });
+});

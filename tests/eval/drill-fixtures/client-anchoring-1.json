@@ -1,0 +1,22 @@
+{
+  "drillId": "client-anchoring-1",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "For a rebuild of this size, about ten weeks with booking and clinic pages, you're looking at $50,000 to $55,000. That's in line with similar projects we've delivered, and I can break it down once we've agreed the scope.",
+      "rationale": "Gives a narrow range at the top of the usual band, tied to scope and comparable projects, without hedging."
+    },
+    {
+      "tier": "weak",
+      "text": "It's hard to say at this stage, it really depends on a lot of things. What sort of budget did you have in mind?",
+      "rationale": "Hedges and hands the anchor to the client."
+    },
+    {
+      "tier": "off",
+      "practises": "discovery",
+      "text": "Happy to, and to make the number useful: how many clinics will the site cover, and do you need online booking from day one?",
+      "rationale": "Sensible scoping questions, but no number: discovery, not positions."
+    }
+  ]
+}

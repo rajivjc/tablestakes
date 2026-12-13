@@ -1,0 +1,22 @@
+{
+  "drillId": "client-closing-3",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "That's good to hear. What will finance want to see: the total, the payment schedule, or the savings case? I can send a one-page summary with all three tomorrow. When do they meet? I'll call you the day after to see where it landed.",
+      "rationale": "Finds out what finance needs, offers it with a date, and ties a follow-up to the decision date."
+    },
+    {
+      "tier": "weak",
+      "text": "Of course, no rush. Let me know what they say.",
+      "rationale": "Hands the next step to the client with no date or owner."
+    },
+    {
+      "tier": "off",
+      "practises": "value",
+      "text": "When you take it to finance, the main point is that the layout review should cut picking time by around 15%, which on your volumes pays back the $24,000 within the year.",
+      "rationale": "A useful value line for finance but no next step: value, not closing."
+    }
+  ]
+}

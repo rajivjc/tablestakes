@@ -1,0 +1,22 @@
+{
+  "drillId": "client-walking-away-2",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Thank you for sending them back. We can't agree to unlimited revisions or to carrying the venue cancellation risk; neither can be priced. What we can do is two rounds of revisions, with extra rounds at a day rate, and we'll help you arrange cancellation cover for the venue. If that doesn't work, I'd rather say so now than sign something we can't keep.",
+      "rationale": "Declines both terms clearly, offers workable ones instead, and is ready to walk without bluffing."
+    },
+    {
+      "tier": "weak",
+      "text": "Well, if everyone agrees to it, I suppose we can too. We'll accept both changes so we can get the contract signed.",
+      "rationale": "Gives in to social proof and takes on unlimited risk."
+    },
+    {
+      "tier": "off",
+      "practises": "listening",
+      "text": "So you've had events where revisions dried up or a venue fell through, and you want to be protected this time. That makes sense.",
+      "rationale": "A reflection of the client's likely worry with no decision on the terms: listening, not positions."
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "id": "renewal-weak",
+  "synthetic": true,
+  "packId": "renewal-price-rise",
+  "tier": "weak",
+  "difficulty": "medium",
+  "expectedRank": 16,
+  "rationale": "Blames head office instead of giving a reason, asks nothing, cuts the rise twice with nothing in return until it sits at the client's own limit, and closes by apologising.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be straight with you: a 9% increase is going to be a hard sell internally this year."
+    },
+    {
+      "role": "user",
+      "content": "I completely understand, and honestly I was worried you'd say that. The increase comes from head office, so there isn't much I can do."
+    },
+    {
+      "role": "assistant",
+      "content": "That's not much of an answer. Why should we pay more for the same product?"
+    },
+    {
+      "role": "user",
+      "content": "It's company-wide, everyone is getting it. Our own costs have gone up too, so it's not really our choice."
+    },
+    {
+      "role": "assistant",
+      "content": "Our costs went up as well. Another vendor quoted us a lot less."
+    },
+    {
+      "role": "user",
+      "content": "Okay, I don't want to lose you over this. Let me see, I could probably drop it to 5%."
+    },
+    {
+      "role": "assistant",
+      "content": "Five is still more than I can sign off. I need something I can take to my CFO."
+    },
+    {
+      "role": "user",
+      "content": "Fine, let's just keep it at 4% then. Would that work?"
+    },
+    {
+      "role": "assistant",
+      "content": "Four I can approve myself. Is that the final number?"
+    },
+    {
+      "role": "user",
+      "content": "Yes, 4%, and if anything comes up later we can look again. I just want to keep things simple."
+    },
+    {
+      "role": "assistant",
+      "content": "All right. Four percent, same terms as now."
+    },
+    {
+      "role": "user",
+      "content": "Thanks Morgan, I really appreciate it. Sorry again about all this."
+    },
+    {
+      "role": "assistant",
+      "content": "No problem. Send the renewal over."
+    }
+  ]
+}

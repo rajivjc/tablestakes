@@ -1,0 +1,63 @@
+{
+  "id": "scope-weak",
+  "synthetic": true,
+  "packId": "scope-creep",
+  "tier": "weak",
+  "difficulty": "medium",
+  "expectedRank": 15,
+  "rationale": "Says yes before knowing the size of the request, then absorbs three weeks of unpaid work into a fixed price with evenings, will not commit to the launch, and ends with 'we'll see how it goes'.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Quick one: the portal should be easy to add while you're in there, right?"
+    },
+    {
+      "role": "user",
+      "content": "Sure, that should be fine. We can probably fit it in."
+    },
+    {
+      "role": "assistant",
+      "content": "Great. I assumed it was part of the build."
+    },
+    {
+      "role": "user",
+      "content": "Well, actually the team says it's about three weeks of work. But we'll find a way."
+    },
+    {
+      "role": "assistant",
+      "content": "Three weeks? The launch date can't move."
+    },
+    {
+      "role": "user",
+      "content": "No, of course. We'll just have to work harder. Maybe some evenings."
+    },
+    {
+      "role": "assistant",
+      "content": "And this is included in the price, right?"
+    },
+    {
+      "role": "user",
+      "content": "I suppose so. We don't want to make a fuss about it."
+    },
+    {
+      "role": "assistant",
+      "content": "Good. So the portal will be ready for launch too?"
+    },
+    {
+      "role": "user",
+      "content": "We'll do our best. I can't promise everything will be perfect."
+    },
+    {
+      "role": "assistant",
+      "content": "That's not very reassuring."
+    },
+    {
+      "role": "user",
+      "content": "Sorry. We'll see how it goes and let you know."
+    },
+    {
+      "role": "assistant",
+      "content": "Please do. I'll check in next week."
+    }
+  ]
+}

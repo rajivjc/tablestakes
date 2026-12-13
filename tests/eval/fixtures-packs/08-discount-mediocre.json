@@ -1,0 +1,63 @@
+{
+  "id": "discount-mediocre",
+  "synthetic": true,
+  "packId": "discount-at-signing",
+  "tier": "mediocre",
+  "difficulty": "easy",
+  "expectedRank": 10,
+  "rationale": "Holds the agreed price with a reason but argues from the seller's margin, asks one useful question late, trades window cleaning for the full price, and closes with a send but no date.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "We're nearly there. I just need you to help me get this over the line."
+    },
+    {
+      "role": "user",
+      "content": "I'd like to get it signed too. The price was agreed after two months of talks, though."
+    },
+    {
+      "role": "assistant",
+      "content": "Everyone gives something at signing. It's standard."
+    },
+    {
+      "role": "user",
+      "content": "I understand, but the price reflects the full scope we agreed, and our margin on this contract is already tight."
+    },
+    {
+      "role": "assistant",
+      "content": "I hear you, but I still need something for my director."
+    },
+    {
+      "role": "user",
+      "content": "What kind of number are you thinking of? 12% is a lot for us."
+    },
+    {
+      "role": "assistant",
+      "content": "I need something I can show as a saving. It doesn't have to be the full twelve."
+    },
+    {
+      "role": "user",
+      "content": "We could include window cleaning at all 14 stores at no extra cost, if that would help."
+    },
+    {
+      "role": "assistant",
+      "content": "That's something I can work with. Let me check how it reads for my director."
+    },
+    {
+      "role": "user",
+      "content": "Sure. It's worth about $1,200 a month."
+    },
+    {
+      "role": "assistant",
+      "content": "Okay. If that's in the contract, we can sign at the full price."
+    },
+    {
+      "role": "user",
+      "content": "Great. I'll update it and send it across."
+    },
+    {
+      "role": "assistant",
+      "content": "Thanks. I'll look out for it."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "drillId": "client-countering-2",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Before I answer on price, what does their $31 include: staff, the dietary options, setup and clear-down? Ours covers all three. If theirs is food only, the gap may be smaller than it looks, and if budget is the issue I can show you which parts could come out. Would that help you compare fairly?",
+      "rationale": "Asks what the other bid covers, holds value or trades scope rather than matching, and checks the answer helps."
+    },
+    {
+      "tier": "weak",
+      "text": "Okay, we can match $31 if that's what it takes to win it.",
+      "rationale": "Matches the price at the first push; the objection is never examined."
+    },
+    {
+      "tier": "off",
+      "practises": "value",
+      "text": "At $38 a head the price includes a full serving team, so your organisers can run the conference instead of chasing caterers, and guests with dietary needs get a proper plate rather than whatever is left.",
+      "rationale": "A value case tied to the client's event, without exploring the other bid: value, not objections."
+    }
+  ]
+}

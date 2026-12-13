@@ -1,0 +1,22 @@
+{
+  "drillId": "client-walking-away-1",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "I appreciate the straight answer. At $36,000 we'd be making all twelve at a loss, so I have to say no to that. What I can do is eight videos for $36,000, or the full series at $46,000. If neither works, I understand, and the door stays open.",
+      "rationale": "Declines the below-cost offer calmly with a reason and leaves two workable alternatives."
+    },
+    {
+      "tier": "weak",
+      "text": "That's well below what we quoted, but we really want to work with you. Okay, $36,000 for all twelve.",
+      "rationale": "Accepts a price below cost under a take-it-or-leave-it."
+    },
+    {
+      "tier": "off",
+      "practises": "discovery",
+      "text": "Before I answer, can you tell me how the twelve videos will be used, and which of them you need first?",
+      "rationale": "Useful questions, but no position on the offer: discovery, not positions."
+    }
+  ]
+}

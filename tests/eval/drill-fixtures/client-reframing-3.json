@@ -1,0 +1,22 @@
+{
+  "drillId": "client-reframing-3",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "I'd like to get you started today. You said new reps take nine months to reach target. If this programme brings that to six, that's three extra months of quota from twelve reps, worth far more than $3,600. I'd rather hold the price and make sure we deliver that.",
+      "rationale": "Moves from the discount to time-to-target, ties the price to that outcome, and holds the price."
+    },
+    {
+      "tier": "weak",
+      "text": "Twenty percent is a lot, but I'd like to get this signed today. I can do 10% off, so $16,200.",
+      "rationale": "Splits the difference with no value argument at all."
+    },
+    {
+      "tier": "off",
+      "practises": "closing",
+      "text": "Great, I'm glad you're ready. I'll send the agreement this afternoon, and if it's back by Friday, the first cohort starts on the 3rd, with a kick-off call with your sales director the Monday before.",
+      "rationale": "A clear dated next step that ignores the discount ask: closing, not value."
+    }
+  ]
+}

@@ -1,13 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import {
-  buildNegotiatorPrompt,
-  buildMomentumPrompt,
-  buildDebriefPrompt,
-  getDrillSystemPrompt,
-  buildClientDrillPrompt,
-  clientDrillUserMessage,
-} from "@/lib/prompts";
+import { buildNegotiatorPrompt, buildMomentumPrompt } from "@/lib/prompts";
 import { parseResponse, parseDebriefResponse, parseDrillResponse, parseEvaluatorReply } from "@/lib/parseResponse";
 import { checkRateLimit, checkRequestRateLimit } from "@/lib/rateLimit";
 import { takeUsage } from "@/lib/server/sharedRateLimit";
@@ -20,8 +13,8 @@ import { isMode, type Mode } from "@/lib/modes";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
 import { getServerCurveballById } from "@/lib/server/curveballs";
 import { getServerDrillScenarioById } from "@/lib/server/drillGrading";
-import { DRILL_TYPES } from "@/lib/drillScenarios";
-import { formatDebriefTranscript, debriefRequestBody, userMessagesOf } from "@/lib/server/debrief";
+import { debriefRequest, userMessagesOf } from "@/lib/server/debrief";
+import { drillRequestBody } from "@/lib/server/drillRequest";
 import { readModelText } from "@/lib/server/modelText";
 import {
   newSessionClaims,
@@ -719,24 +712,21 @@ async function handleDebrief(body: DebriefRequest, ip: string) {
   // Determine if prep plan has content
   const hasPrepContent = prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim());
 
-  // Build conversation for debrief
-  // In Client conversations the transcript, the prompt and the request all call the other side the client
-  const conversationText = formatDebriefTranscript(body.messages, mode);
-
+  // In Client conversations the transcript, the prompt and the request all call the other side
+  // the client. The same builder makes the offline eval's request (tests/eval).
   const debriefResult = await client.messages.create(
-    debriefRequestBody(
-      buildDebriefPrompt(
-        scenario.text,
-        counterpart.label,
-        counterpart.description,
+    debriefRequest(
+      {
+        scenarioText: scenario.text,
+        counterpartLabel: counterpart.label,
+        counterpartDescription: counterpart.description,
         // A pack session is never custom, whatever the body says: the seal decides
-        !counterpart.packId && body.isCustomScenario === true,
-        hasPrepContent ? prepPlan : undefined,
-        curveball?.label,
-        mode
-      ),
-      conversationText,
-      mode
+        isCustomScenario: !counterpart.packId && body.isCustomScenario === true,
+        prepPlan: hasPrepContent ? prepPlan : undefined,
+        curveballLabel: curveball?.label,
+        mode,
+      },
+      body.messages
     ),
     {
       timeout: MODEL_TIMEOUT_MS.debrief,
@@ -837,42 +827,10 @@ async function handleDrill(body: DrillRequest, ip: string) {
     return NextResponse.json({ error: usage.reason }, { status: 429 });
   }
 
-  // Client drills: graded against one rubric competency, at temperature 0 like the debrief
-  // judge, with the reply in the user message. Personal drills: the original prompt and call.
-  const competency = scenario.mode === "client" ? scenario.competency : undefined;
-  const clientDrill = competency !== undefined;
-  const systemPrompt = competency
-    ? buildClientDrillPrompt(
-        competency,
-        DRILL_TYPES.find((d) => d.type === scenario.type)?.moment ?? scenario.type,
-        scenario.context,
-        scenario.opponentStatement,
-        scenario.gradingFocus,
-        scenario.batna
-      )
-    : getDrillSystemPrompt(
-        scenario.type,
-        scenario.context,
-        scenario.opponentStatement,
-        body.userResponse,
-        scenario.gradingFocus,
-        scenario.batna
-      );
-
-  const result = await client.messages.create({
-    model: MODEL_ID,
-    max_tokens: MAX_TOKENS.drill,
-    temperature: clientDrill ? 0 : 0.3,
-    system: systemPrompt,
-    messages: [
-      {
-        role: "user",
-        content: clientDrill
-          ? clientDrillUserMessage(body.userResponse)
-          : "Grade this drill response. Return only the JSON object.",
-      },
-    ],
-  }, {
+  // Client drills: graded against one rubric competency at temperature 0, the reply in the user
+  // message; Personal drills: the original prompt and call. The same builder makes the offline
+  // eval's request (tests/eval).
+  const result = await client.messages.create(drillRequestBody(scenario, body.userResponse), {
     timeout: MODEL_TIMEOUT_MS.drill,
     maxRetries: MODEL_MAX_RETRIES,
     signal: AbortSignal.timeout(MODEL_DEADLINE_MS),

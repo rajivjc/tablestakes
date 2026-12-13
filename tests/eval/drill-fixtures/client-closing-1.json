@@ -1,0 +1,22 @@
+{
+  "drillId": "client-closing-1",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Glad it helped. Rather than leave it open, shall we look at your waste figures together? If you send me last month's numbers by Wednesday, I'll show you on a 30-minute call next Thursday at ten what the software would have flagged. Does that work?",
+      "rationale": "Turns 'stay in touch' into a specific next step with who does what and a date."
+    },
+    {
+      "tier": "weak",
+      "text": "Great, thanks for your time. I'll be in touch.",
+      "rationale": "Accepts the vague ending with no step, owner or date."
+    },
+    {
+      "tier": "off",
+      "practises": "value",
+      "text": "If the software cuts your daily waste by even a third, that's around twelve trays of bread a day across the chain that you're no longer throwing away.",
+      "rationale": "Restates the value in the client's terms but sets no next step: value, not closing."
+    }
+  ]
+}

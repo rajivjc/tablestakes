@@ -1,0 +1,63 @@
+{
+  "id": "fee-weak",
+  "synthetic": true,
+  "packId": "fee-objection",
+  "tier": "weak",
+  "difficulty": "medium",
+  "expectedRank": 14,
+  "rationale": "Offers a cut in the first line, discounts again each turn without asking for anything, dismisses the client's fear of running late, calls the research common sense, and ends with no next step.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll get to the point: your proposal is more than double the other quote we have."
+    },
+    {
+      "role": "user",
+      "content": "Oh, I see. Well, the freelancer won't give you the same quality, but I suppose we could do something on the price."
+    },
+    {
+      "role": "assistant",
+      "content": "If you can drop it that easily, what was the real price?"
+    },
+    {
+      "role": "user",
+      "content": "No, the price is fair, it's just that we really want this project. How about $40,000?"
+    },
+    {
+      "role": "assistant",
+      "content": "That's still double. What happens if this runs late like the last one?"
+    },
+    {
+      "role": "user",
+      "content": "Honestly, every agency runs late sometimes, it's the nature of creative work. You'd have to trust us."
+    },
+    {
+      "role": "assistant",
+      "content": "That's exactly what worries me."
+    },
+    {
+      "role": "user",
+      "content": "Okay, look, we could do $35,000 and skip the research phase. Most of it is common sense anyway."
+    },
+    {
+      "role": "assistant",
+      "content": "Without research, what am I paying the extra $15,000 for?"
+    },
+    {
+      "role": "user",
+      "content": "Good point. Maybe $30,000 then? I really don't want to lose this."
+    },
+    {
+      "role": "assistant",
+      "content": "I'll think about it, but I'm leaning towards the freelancer."
+    },
+    {
+      "role": "user",
+      "content": "Understood. Just let me know, any time is fine."
+    },
+    {
+      "role": "assistant",
+      "content": "I will."
+    }
+  ]
+}

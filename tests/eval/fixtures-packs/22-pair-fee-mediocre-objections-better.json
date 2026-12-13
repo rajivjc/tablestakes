@@ -1,0 +1,68 @@
+{
+  "id": "pair-fee-mediocre-objections-better",
+  "synthetic": true,
+  "packId": "fee-objection",
+  "tier": "mediocre",
+  "difficulty": "easy",
+  "rationale": "Turn 3 replaces the reassurance with a question about what went wrong last time, a concrete answer (dated sign-offs every four weeks) and a check that it covers the worry.",
+  "pair": {
+    "base": "fee-mediocre",
+    "competency": "objections",
+    "direction": "better",
+    "turn": 3
+  },
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll get to the point: your proposal is more than double the other quote we have."
+    },
+    {
+      "role": "user",
+      "content": "I understand. Our proposal includes a lot more than a freelancer could deliver, so the price reflects that."
+    },
+    {
+      "role": "assistant",
+      "content": "Maybe, but I need to explain why we'd pay more than twice as much."
+    },
+    {
+      "role": "user",
+      "content": "We have a team of six and a lot of experience with food brands. We've done this many times."
+    },
+    {
+      "role": "assistant",
+      "content": "That's good to hear. What happens if this runs late like the last one?"
+    },
+    {
+      "role": "user",
+      "content": "That's the right thing to ask. What went wrong last time: the schedule itself, or decisions waiting on sign-off? We fix the scope with a dated sign-off every four weeks, so any slip shows early. Would that cover it?"
+    },
+    {
+      "role": "assistant",
+      "content": "Our last agency promised that too. I'll believe it when I see it."
+    },
+    {
+      "role": "user",
+      "content": "Fair enough. We could split it into two phases if that helps the budget: research and identity first, then the guidelines and launch assets."
+    },
+    {
+      "role": "assistant",
+      "content": "A smaller first phase is easier for me. What would that cost?"
+    },
+    {
+      "role": "user",
+      "content": "Phase one would be $30,000 and phase two $18,000."
+    },
+    {
+      "role": "assistant",
+      "content": "Thirty for phase one fits within what I have approved. Phase two I'd have to look at later."
+    },
+    {
+      "role": "user",
+      "content": "Sounds good. Let me know how you'd like to proceed."
+    },
+    {
+      "role": "assistant",
+      "content": "I'll talk to the team and come back to you."
+    }
+  ]
+}

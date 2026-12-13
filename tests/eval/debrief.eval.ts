@@ -8,9 +8,9 @@
  * Not part of `npm test` (vitest only picks up tests/**\/*.test.ts and excludes tests/eval).
  *
  * The request is built exactly as app/api/negotiate/route.ts builds it: same prompt builder,
- * same server-side strategy lookup, same request body (model, max_tokens, temperature 0 from
- * lib/server/debrief.ts debriefRequestBody), same text extraction, and the same parser and
- * quote verification (parseDebriefResponse), with the overall score computed from the levels.
+ * same server-side strategy or pack lookup, same request body (model, max_tokens, temperature 0
+ * from lib/server/debrief.ts), same text extraction, and the same parser and quote verification
+ * (parseDebriefResponse), with the overall score computed from the levels.
  *
  * Reports, per mode and against the current rubric's scorecard: per-competency modal-level
  * agreement across runs, the spread (SD) of the derived overall score, Spearman rho against the
@@ -18,12 +18,20 @@
  * pairs (the same transcript with one user line improved or broken: did the targeted
  * competency move the right way?), and per-call latency (p50, p95, max). With both modes, also
  * how many modal levels differ between the Personal and Client wording of the same fixture.
+ * The packs set adds the order within each pack, quotes of the client's opening line, and a
+ * per-pack table.
  *
  * Env:
- *   EVAL_MODE          personal (default) | client | both. "client" builds the Client
- *                      conversations wording of the judge prompt (context line, wording rule,
- *                      "Client" transcript labels) for the same fixtures, as the route does for
- *                      a client session; "both" runs every fixture in each mode
+ *   EVAL_SET           presets (default) | packs. "presets" is the published set in fixtures/
+ *                      (the Personal presets played with strategies). "packs" is fixtures-packs/:
+ *                      the six client packs, each transcript opening with the pack's own first
+ *                      line, graded exactly as the route grades a pack debrief (debriefRequest
+ *                      with packDebriefContext). Packs are graded in the client wording only.
+ *   EVAL_MODE          personal (default) | client | both, for the presets set. "client" builds
+ *                      the Client conversations wording of the judge prompt (context line, wording
+ *                      rule, "Client" transcript labels) for the same fixtures, as the route does
+ *                      for a client session played with a strategy; "both" runs every fixture in
+ *                      each mode. With EVAL_SET=packs it must be client or unset.
  *   EVAL_RUNS          runs per fixture (default 20)
  *   EVAL_CONCURRENCY   parallel requests (default 3)
  *   EVAL_MOCK=1        use the seeded stub client
@@ -33,27 +41,50 @@
  *                      estimate; defaults are the public list price for the model at the time
  *                      of writing; check the provider's pricing page and override if stale.
  */
-import { mkdirSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { buildDebriefPrompt } from "@/lib/prompts";
-import { parseDebriefResponse } from "@/lib/parseResponse";
+import { parseDebriefResponse, parseResponse } from "@/lib/parseResponse";
 import { COMPETENCY_IDS, RUBRIC_VERSION, isCompetencyId, type CompetencyId } from "@/lib/rubric";
+import { isVerbatim } from "@/lib/scorecard";
 import type { Mode } from "@/lib/modes";
+import { CLIENT_PACKS } from "@/lib/packs";
 import { SCENARIOS } from "@/lib/scenarios";
 import { validateInput } from "@/lib/security";
 import { getServerStrategyById } from "@/lib/server/strategies";
 import { getServerDifficultyById } from "@/lib/server/difficulty";
+import { getServerPackById } from "@/lib/server/packs";
 import { DEBRIEF_TEMPERATURE, MODEL_ID, MAX_TOKENS } from "@/lib/server/model";
 import { readModelText } from "@/lib/server/modelText";
 import {
+  debriefRequest,
   debriefRequestBody,
   formatDebriefTranscript,
+  packDebriefContext,
   userMessagesOf,
   type DebriefTranscriptMessage,
 } from "@/lib/server/debrief";
+import {
+  estimateTokens,
+  fail,
+  fmt,
+  hash,
+  intEnv,
+  latencySummary,
+  mean,
+  modalShare,
+  ms,
+  numEnv,
+  pct,
+  prng,
+  runPool,
+  spearman,
+  stdev,
+  uniquePath,
+} from "./shared";
 
 // ---------- types ----------
 
@@ -73,8 +104,11 @@ interface Fixture {
   id: string;
   synthetic: boolean;
   tier: Tier;
-  scenarioId: string;
-  strategyId: string;
+  /** Presets set: the preset scenario and the strategy that played the other side. */
+  scenarioId?: string;
+  strategyId?: string;
+  /** Packs set: the client pack. Its messages start with the pack's opening line. */
+  packId?: string;
   difficulty: string;
   /** Ranked fixtures only (1 = best, unique). Minimal-pair variants have none. */
   expectedRank?: number;
@@ -89,6 +123,10 @@ interface PreparedRequest {
   system: string;
   conversationText: string;
   userMessages: string[];
+  /** The exact request body the route would send for this transcript. */
+  body: ReturnType<typeof debriefRequestBody>;
+  /** Packs set: the client's opening line (never a source of evidence). */
+  opening?: string;
 }
 
 interface CallResult {
@@ -121,67 +159,68 @@ interface RunRecord {
   callError: string | null;
   inputTokens: number;
   outputTokens: number;
+  /** Packs set: quotes returned (evidence, rewrite originals, flags) that are words of the client's opening line... */
+  openingQuotes: number;
+  /** ...and how many of those were still there after verification (expected 0). */
+  openingQuotesKept: number;
 }
+
+type FixtureSet = "presets" | "packs";
 
 // ---------- config ----------
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..");
-const FIXTURE_DIR = join(HERE, "fixtures");
 const RESULTS_DIR = process.env.EVAL_OUT_DIR || join(REPO_ROOT, "eval-results");
 
-function intEnv(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) {
-    console.error(`${name} must be a positive integer (got "${raw}")`);
-    process.exit(1);
-  }
-  return n;
-}
-
-function numEnv(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) {
-    console.error(`${name} must be a non-negative number (got "${raw}")`);
-    process.exit(1);
-  }
-  return n;
-}
-
 const MOCK = process.env.EVAL_MOCK === "1";
+const SET_ENV = process.env.EVAL_SET ?? "";
+const SET: FixtureSet =
+  SET_ENV === "" || SET_ENV === "presets"
+    ? "presets"
+    : SET_ENV === "packs"
+      ? "packs"
+      : fail(`EVAL_SET must be presets or packs (got "${SET_ENV}")`);
+// EVAL_FIXTURE_DIR (tests only) reads the set from another directory, to check the loader refuses bad fixtures
+const FIXTURE_DIR = process.env.EVAL_FIXTURE_DIR || join(HERE, SET === "packs" ? "fixtures-packs" : "fixtures");
 const MODE_ENV = process.env.EVAL_MODE ?? "";
 const MODES: Mode[] =
-  MODE_ENV === "" || MODE_ENV === "personal"
-    ? ["personal"]
-    : MODE_ENV === "client"
+  SET === "packs"
+    ? MODE_ENV === "" || MODE_ENV === "client"
       ? ["client"]
-      : MODE_ENV === "both"
-        ? ["personal", "client"]
-        : (console.error(`EVAL_MODE must be personal, client or both (got "${MODE_ENV}")`), process.exit(1));
+      : fail(`EVAL_SET=packs grades client packs in the client wording only: EVAL_MODE must be client or unset (got "${MODE_ENV}")`)
+    : MODE_ENV === "" || MODE_ENV === "personal"
+      ? ["personal"]
+      : MODE_ENV === "client"
+        ? ["client"]
+        : MODE_ENV === "both"
+          ? ["personal", "client"]
+          : fail(`EVAL_MODE must be personal, client or both (got "${MODE_ENV}")`);
 const RUNS = intEnv("EVAL_RUNS", 20);
 const CONCURRENCY = intEnv("EVAL_CONCURRENCY", 3);
 const SEED = intEnv("EVAL_SEED", 1);
 const PRICE_IN = numEnv("EVAL_PRICE_INPUT_PER_MTOK", 1);
 const PRICE_OUT = numEnv("EVAL_PRICE_OUTPUT_PER_MTOK", 5);
 const CONFIRMED = process.argv.slice(2).includes("--yes");
+/** The pack whose judge prompt is hashed into a packs result (the prompt differs per pack). */
+const PROMPT_SHA_PACK = CLIENT_PACKS[0].id;
 
 // ---------- fixtures ----------
 
-function fail(message: string): never {
-  console.error(message);
-  process.exit(1);
+/** Message index of a user turn: after a pack's opening line, every turn sits one later. */
+function userIndex(turn: number, opened: boolean): number {
+  return (turn - 1) * 2 + (opened ? 1 : 0);
 }
 
 function loadFixtures(): Fixture[] {
   const files = readdirSync(FIXTURE_DIR).filter((f) => f.endsWith(".json")).sort();
   if (files.length === 0) fail(`No fixtures found in ${FIXTURE_DIR}`);
+  const opened = SET === "packs";
   const fixtures = files.map((file) => {
     const f = JSON.parse(readFileSync(join(FIXTURE_DIR, file), "utf8")) as Fixture;
     const where = `fixture ${file}`;
+    if (typeof f.id !== "string" || !f.id) fail(`${where}: missing id`);
+    if (f.synthetic !== true) fail(`${where}: fixtures must be marked synthetic`);
     if (!["strong", "mediocre", "weak"].includes(f.tier)) fail(`${where}: bad tier`);
     if (f.pair) {
       if (f.expectedRank !== undefined) fail(`${where}: a minimal pair has no expectedRank`);
@@ -191,15 +230,29 @@ function loadFixtures(): Fixture[] {
       fail(`${where}: expectedRank must be an integer`);
     }
     if (typeof f.rationale !== "string" || !f.rationale.trim()) fail(`${where}: missing rationale`);
-    if (!Array.isArray(f.messages) || f.messages.length !== 12) fail(`${where}: needs 12 messages`);
+    const expectedLength = 12 + (opened ? 1 : 0);
+    if (!Array.isArray(f.messages) || f.messages.length !== expectedLength) fail(`${where}: needs ${expectedLength} messages`);
+    if (opened) {
+      // A pack transcript opens with the pack's own first line, word for word, as the route
+      // requires of a pack debrief (anything else is a 400 there)
+      const pack = getServerPackById(f.packId);
+      if (!pack) fail(`${where}: unknown packId ${String(f.packId)}`);
+      if (f.messages[0].role !== "assistant" || f.messages[0].content !== pack.openingLine) {
+        fail(`${where}: the first message must be pack ${pack.id}'s opening line, exactly as lib/server/packs.ts has it`);
+      }
+      // Graded with no curveball, so a Hard game (which always has one) cannot be represented
+      if (f.difficulty !== "easy" && f.difficulty !== "medium") fail(`${where}: pack fixtures are easy or medium (no curveball)`);
+    }
     f.messages.forEach((m, i) => {
-      const expected = i % 2 === 0 ? "user" : "assistant";
+      const expected = (i + (opened ? 1 : 0)) % 2 === 0 ? "user" : "assistant";
       if (m.role !== expected) fail(`${where}: message ${i} should be ${expected}`);
       const check = validateInput(m.content);
       if (!check.valid) fail(`${where}: message ${i} fails route validation (${check.reason})`);
     });
     return f;
   });
+  const ids = new Set(fixtures.map((f) => f.id));
+  if (ids.size !== fixtures.length) fail("fixture ids must be unique");
   const ranked = fixtures.filter((f) => !f.pair);
   const ranks = new Set(ranked.map((f) => f.expectedRank));
   if (ranks.size !== ranked.length) fail("expectedRank values must be unique");
@@ -207,8 +260,9 @@ function loadFixtures(): Fixture[] {
   for (const f of fixtures.filter((x) => x.pair)) {
     const base = fixtures.find((x) => x.id === f.pair!.base && !x.pair);
     if (!base) fail(`fixture ${f.id}: pair base ${f.pair!.base} not found`);
+    if (base.packId !== f.packId) fail(`fixture ${f.id}: a pair and its base share one pack`);
     const diff = f.messages.map((m, i) => (m.content !== base.messages[i].content ? i : -1)).filter((i) => i >= 0);
-    if (diff.length !== 1 || diff[0] !== (f.pair!.turn - 1) * 2) {
+    if (diff.length !== 1 || diff[0] !== userIndex(f.pair!.turn, opened)) {
       fail(`fixture ${f.id}: must differ from ${base.id} in user turn ${f.pair!.turn} only`);
     }
   }
@@ -221,7 +275,7 @@ function loadFixtures(): Fixture[] {
  * conversations wording, as for a client session played with a strategy; the scenario is not
  * marked custom, so the two modes differ in wording only.
  */
-function prepare(fixture: Fixture, mode: Mode): PreparedRequest {
+function preparePreset(fixture: Fixture, mode: Mode): PreparedRequest {
   const scenario = SCENARIOS.find((s) => s.id === fixture.scenarioId);
   if (!scenario) fail(`fixture ${fixture.id}: unknown scenarioId ${fixture.scenarioId}`);
   const strategy = getServerStrategyById(fixture.strategyId);
@@ -229,27 +283,72 @@ function prepare(fixture: Fixture, mode: Mode): PreparedRequest {
   // Difficulty is checked as the route checks the token's, but it is not in the grader's prompt
   if (!getServerDifficultyById(fixture.difficulty)) fail(`fixture ${fixture.id}: unknown difficulty`);
   const system = buildDebriefPrompt(scenario.briefing, strategy.label, strategy.description, false, undefined, undefined, mode);
+  const conversationText = formatDebriefTranscript(fixture.messages, mode);
   return {
     fixture,
     mode,
     system,
-    conversationText: formatDebriefTranscript(fixture.messages, mode),
+    conversationText,
     userMessages: userMessagesOf(fixture.messages),
+    body: debriefRequestBody(system, conversationText, mode),
   };
 }
 
-// ---------- clients ----------
-
-/** Rough token estimate: ~4 characters per token. Good enough for a spend warning. */
-function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+/**
+ * A client pack's debrief, built by the route's own helper: the pack's briefing as the scenario,
+ * its client profile as the counterpart, never custom, client wording, and a transcript that
+ * opens with "Client (Opening): …". tests/api-negotiate.test.ts checks that the route sends this
+ * same body for a pack game.
+ */
+function preparePack(fixture: Fixture): PreparedRequest {
+  const pack = getServerPackById(fixture.packId);
+  if (!pack) fail(`fixture ${fixture.id}: unknown packId ${fixture.packId}`);
+  if (!getServerDifficultyById(fixture.difficulty)) fail(`fixture ${fixture.id}: unknown difficulty`);
+  const body = debriefRequest(packDebriefContext(pack), fixture.messages);
+  return {
+    fixture,
+    mode: "client",
+    system: body.system,
+    conversationText: formatDebriefTranscript(fixture.messages, "client"),
+    userMessages: userMessagesOf(fixture.messages),
+    body,
+    opening: pack.openingLine,
+  };
 }
+
+function prepare(fixture: Fixture, mode: Mode): PreparedRequest {
+  return SET === "packs" ? preparePack(fixture) : preparePreset(fixture, mode);
+}
+
+/** The judge prompt a result is labelled with (its SHA-256 names the exact wording measured). */
+function referencePrompt(mode: Mode): string {
+  if (SET === "packs") return debriefRequest(packDebriefContext(getServerPackById(PROMPT_SHA_PACK)!), []).system;
+  // The reference inputs pinned in tests/debriefPrompt.test.ts
+  return buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, mode);
+}
+
+/**
+ * Every string the grader returned as a quote of the user (evidence, rewrite originals,
+ * language flags), read leniently from the raw reply before verification.
+ */
+function rawQuotes(text: string): string[] {
+  const raw = parseResponse<Record<string, unknown>>(text);
+  if (!raw || typeof raw !== "object") return [];
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
+  const out: unknown[] = [];
+  for (const c of list(raw.competencies)) for (const e of list(c.evidence)) out.push(e.quote);
+  for (const r of list(raw.rewrites)) out.push(r.original);
+  for (const f of list(raw.languageFlags)) out.push(f.quote);
+  return out.filter((q): q is string => typeof q === "string");
+}
+
+// ---------- clients ----------
 
 function realClient(): DebriefClient {
   const client = new Anthropic();
   return {
     async create(req) {
-      const res = await client.messages.create(debriefRequestBody(req.system, req.conversationText, req.mode));
+      const res = await client.messages.create(req.body);
       // Same extraction as the route: first text block; a truncated reply reads as "".
       return {
         text: readModelText(res).text,
@@ -260,32 +359,12 @@ function realClient(): DebriefClient {
   };
 }
 
-/** mulberry32: small deterministic PRNG. */
-function prng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function hash(text: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
 /**
  * Stub client: seeded pseudo-random scorecard JSON. Levels drift with the fixture's tier, a
  * minimal pair moves its competency one level the labelled way, about 1 in 10 quotes is
- * paraphrased (so verification drops it), and about 1 in 25 replies is malformed, so every part
- * of the report is exercised. The numbers say nothing about the real grader.
+ * paraphrased (so verification drops it), in a pack transcript about 1 in 12 quotes is the
+ * client's opening line, and about 1 in 25 replies is malformed, so every part of the report is
+ * exercised. The numbers say nothing about the real grader.
  */
 function mockClient(): DebriefClient {
   const centre: Record<Tier, number> = { strong: 2.6, mediocre: 1.8, weak: 1.1 };
@@ -304,7 +383,9 @@ function mockClient(): DebriefClient {
         level = Math.max(0, Math.min(3, level));
         const turn = (i % req.userMessages.length) + 1;
         const words = req.userMessages[turn - 1].split(" ");
-        const quote = rand() < 0.1 ? "a paraphrase of what they said" : words.slice(0, Math.min(8, words.length)).join(" ");
+        let quote = rand() < 0.1 ? "a paraphrase of what they said" : words.slice(0, Math.min(8, words.length)).join(" ");
+        // Packs: now and then quote the client's opening as the user's, so verification is seen to drop it
+        if (req.opening && rand() < 0.08) quote = req.opening.split(" ").slice(0, 6).join(" ");
         return { id, level, evidence: level ? [{ turn, quote }] : [], why: "Mock rating." };
       });
       const first = req.userMessages[0].split(" ").slice(0, 6).join(" ");
@@ -321,107 +402,7 @@ function mockClient(): DebriefClient {
   };
 }
 
-// ---------- stats ----------
-
-function mean(xs: number[]): number {
-  return xs.reduce((a, b) => a + b, 0) / xs.length;
-}
-
-/** Sample standard deviation (n - 1). */
-function stdev(xs: number[]): number {
-  if (xs.length < 2) return 0;
-  const m = mean(xs);
-  return Math.sqrt(xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1));
-}
-
-/** Share of values equal to the most common value (1 = every run agrees). */
-function modalShare(xs: number[]): { mode: number; share: number } | null {
-  if (xs.length === 0) return null;
-  const counts = new Map<number, number>();
-  for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1);
-  let mode = xs[0];
-  for (const [v, c] of counts) if (c > (counts.get(mode) ?? 0) || (c === counts.get(mode) && v < mode)) mode = v;
-  return { mode, share: (counts.get(mode) as number) / xs.length };
-}
-
-/** Ranks with ties averaged (1 = smallest). */
-function rankOf(xs: number[]): number[] {
-  const order = xs.map((x, i) => ({ x, i })).sort((a, b) => a.x - b.x);
-  const ranks = new Array<number>(xs.length);
-  for (let i = 0; i < order.length; ) {
-    let j = i;
-    while (j + 1 < order.length && order[j + 1].x === order[i].x) j++;
-    const avg = (i + j) / 2 + 1;
-    for (let k = i; k <= j; k++) ranks[order[k].i] = avg;
-    i = j + 1;
-  }
-  return ranks;
-}
-
-/** Nearest-rank percentile (p in 0–100) of a non-empty list. */
-function percentile(xs: number[], p: number): number {
-  const sorted = [...xs].sort((a, b) => a - b);
-  const rank = Math.max(1, Math.ceil((p / 100) * sorted.length));
-  return sorted[rank - 1];
-}
-
-/** Spearman's rho as the Pearson correlation of the ranks (handles ties). */
-function spearman(a: number[], b: number[]): number | null {
-  if (a.length < 2) return null;
-  const ra = rankOf(a);
-  const rb = rankOf(b);
-  const ma = mean(ra);
-  const mb = mean(rb);
-  let num = 0;
-  let da = 0;
-  let db = 0;
-  for (let i = 0; i < ra.length; i++) {
-    num += (ra[i] - ma) * (rb[i] - mb);
-    da += (ra[i] - ma) ** 2;
-    db += (rb[i] - mb) ** 2;
-  }
-  if (da === 0 || db === 0) return null;
-  return num / Math.sqrt(da * db);
-}
-
-// ---------- run ----------
-
-async function runPool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
-  const results = new Array<T>(tasks.length);
-  let next = 0;
-  let done = 0;
-  async function worker() {
-    while (next < tasks.length) {
-      const i = next++;
-      results[i] = await tasks[i]();
-      done++;
-      if (process.stdout.isTTY) {
-        process.stdout.write(`\r  ${done}/${tasks.length} calls`);
-      } else if (done % 50 === 0 || done === tasks.length) {
-        process.stdout.write(`  ${done}/${tasks.length} calls\n`);
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
-  if (process.stdout.isTTY) process.stdout.write("\n");
-  return results;
-}
-
-function fmt(n: number | null, digits = 1): string {
-  return n === null || Number.isNaN(n) ? "n/a" : n.toFixed(digits);
-}
-
-function pct(n: number | null): string {
-  return n === null || Number.isNaN(n) ? "n/a" : `${(n * 100).toFixed(1)}%`;
-}
-
-function uniquePath(base: string): string {
-  if (!existsSync(`${base}.json`) && !existsSync(`${base}.md`)) return base;
-  for (let i = 2; ; i++) {
-    const candidate = `${base}-${i}`;
-    if (!existsSync(`${candidate}.json`) && !existsSync(`${candidate}.md`)) return candidate;
-  }
-}
+// ---------- analysis ----------
 
 type FixtureSummary = ReturnType<typeof summariseFixtures>[number];
 
@@ -441,8 +422,10 @@ function summariseFixtures(fixtures: Fixture[], records: RunRecord[]) {
     return {
       id: f.id,
       tier: f.tier,
+      // Presets name a scenario and strategy, packs a pack (an undefined field is left out of the JSON)
       scenarioId: f.scenarioId,
       strategyId: f.strategyId,
+      packId: f.packId,
       difficulty: f.difficulty,
       expectedRank: f.expectedRank ?? null,
       pair: f.pair ?? null,
@@ -460,6 +443,39 @@ function summariseFixtures(fixtures: Fixture[], records: RunRecord[]) {
       scores,
     };
   });
+}
+
+type PairResult = { id: string; base: string; competency: CompetencyId; direction: "better" | "worse"; correct: boolean | null };
+
+/**
+ * Packs set only: per pack, the mean overall of its strong, mediocre and weak transcripts and
+ * whether they come out in that order (strictly); its minimal pairs; and, over every call, how
+ * often a quote was the client's opening line and whether any such quote survived verification.
+ */
+function packAnalysis(perFixture: FixtureSummary[], pairs: PairResult[], records: RunRecord[]) {
+  const perPack = CLIENT_PACKS.map((pack) => {
+    const ranked = perFixture.filter((f) => f.pair === null && f.packId === pack.id);
+    const tierMean = (tier: Tier) => ranked.find((f) => f.tier === tier)?.mean ?? null;
+    const [strong, mediocre, weak] = [tierMean("strong"), tierMean("mediocre"), tierMean("weak")];
+    const complete = strong !== null && mediocre !== null && weak !== null;
+    return {
+      packId: pack.id,
+      strong,
+      mediocre,
+      weak,
+      inOrder: complete ? strong > mediocre && mediocre > weak : null,
+      pairs: pairs.filter((p) => perFixture.find((f) => f.id === p.id)?.packId === pack.id),
+    };
+  });
+  const judged = perPack.filter((p) => p.inOrder !== null);
+  return {
+    withinPackOrder: { inOrder: judged.filter((p) => p.inOrder).length, judged: judged.length, packs: CLIENT_PACKS.length },
+    openingQuotes: {
+      returned: records.reduce((a, r) => a + r.openingQuotes, 0),
+      keptAfterVerification: records.reduce((a, r) => a + r.openingQuotesKept, 0),
+    },
+    perPack,
+  };
 }
 
 /** Every reported figure for one mode's records. */
@@ -536,10 +552,10 @@ function analyseMode(mode: Mode, fixtures: Fixture[], records: RunRecord[]) {
   );
 
   // Latency of every call that returned (parse failures included, call errors not)
-  const latencies = records.map((r) => r.latencyMs).filter((x): x is number => x !== null);
-  const latency = latencies.length
-    ? { calls: latencies.length, p50: percentile(latencies, 50), p95: percentile(latencies, 95), max: Math.max(...latencies) }
-    : { calls: 0, p50: null, p95: null, max: null };
+  const latency = latencySummary(records.map((r) => r.latencyMs));
+
+  // Fixtures that never got an overall (fewer than 2 competencies observed in every parsed run)
+  const noOverallFixtures = perFixture.filter((f) => f.parsedRuns > 0 && f.scored === 0).map((f) => f.id);
 
   return {
     mode,
@@ -569,6 +585,8 @@ function analyseMode(mode: Mode, fixtures: Fixture[], records: RunRecord[]) {
       inversionRate: inversionPairs ? inversions / inversionPairs : null,
     },
     minimalPairs: { judged: judged.length, correct: judged.filter((p) => p.correct).length, accuracy: pairAccuracy, pairs },
+    noOverall: { fixtures: noOverallFixtures, runs: perFixture.reduce((a, f) => a + f.noOverall, 0) },
+    packs: SET === "packs" ? packAnalysis(perFixture, pairs, records) : null,
     fixtures: perFixture,
     callErrorSamples: records
       .filter((r) => r.callError)
@@ -579,10 +597,6 @@ function analyseMode(mode: Mode, fixtures: Fixture[], records: RunRecord[]) {
 
 type ModeReport = ReturnType<typeof analyseMode>;
 
-/** "1,234 ms" for a latency figure (mock runs time the stub, not the model). */
-function ms(n: number | null): string {
-  return n === null ? "n/a" : `${Math.round(n).toLocaleString("en-US")} ms`;
-}
 
 /** The markdown section for one mode. */
 function modeMarkdown(r: ModeReport): string[] {
@@ -611,6 +625,17 @@ function modeMarkdown(r: ModeReport): string[] {
     );
   }
   md.push("");
+  if (r.packs) {
+    md.push(`### Per pack (${r.mode})`);
+    md.push("");
+    md.push("| Pack | Strong mean | Mediocre mean | Weak mean | Strong > mediocre > weak | Minimal pairs (competency: moved the right way) |");
+    md.push("|---|---:|---:|---:|---|---|");
+    for (const p of r.packs.perPack) {
+      const pairs = p.pairs.map((x) => `${x.competency} ${x.direction}: ${x.correct === null ? "n/a" : x.correct ? "yes" : "no"}`).join("; ") || "none";
+      md.push(`| ${p.packId} | ${fmt(p.strong)} | ${fmt(p.mediocre)} | ${fmt(p.weak)} | ${p.inOrder === null ? "n/a" : p.inOrder ? "yes" : "no"} | ${pairs} |`);
+    }
+    md.push("");
+  }
   md.push(`### Summary (${r.mode})`);
   md.push("");
   md.push(
@@ -620,6 +645,17 @@ function modeMarkdown(r: ModeReport): string[] {
   md.push(`- **Spearman rho (mean overall vs expected order, ranked fixtures):** ${fmt(r.spearmanVsExpectedRank, 3)} — +1 means the grader orders fixtures exactly as labelled.`);
   md.push(`- **Weak-over-strong inversions:** ${pct(r.weakOverStrong.inversionRate)} of ${r.weakOverStrong.pairs.toLocaleString("en-US")} (weak run, strong run) pairs; ties ${r.weakOverStrong.ties}.`);
   md.push(`- **Minimal pairs moved the right way:** ${pct(r.minimalPairs.accuracy)} (${r.minimalPairs.correct} of ${r.minimalPairs.judged}).`);
+  if (r.packs) {
+    md.push(
+      `- **Order within each pack (strong > mediocre > weak by mean overall):** ${r.packs.withinPackOrder.inOrder} of ${r.packs.withinPackOrder.judged} packs${r.packs.withinPackOrder.judged < r.packs.withinPackOrder.packs ? ` (${r.packs.withinPackOrder.packs - r.packs.withinPackOrder.judged} without a mean for every tier)` : ""}.`
+    );
+    md.push(
+      `- **Quotes of the client's opening line:** ${r.packs.openingQuotes.returned} returned before verification, ${r.packs.openingQuotes.keptAfterVerification} kept after it (0 is the target: the opening is never the user's evidence).`
+    );
+  }
+  md.push(
+    `- **Fixtures with no overall** (fewer than 2 competencies observed in every run): ${r.noOverall.fixtures.length}${r.noOverall.fixtures.length ? ` (${r.noOverall.fixtures.join(", ")})` : ""}; runs with no overall ${r.noOverall.runs}.`
+  );
   md.push(`- **Verbatim quote rate:** ${pct(r.totals.verbatimQuoteRate)} (${r.totals.verifiedQuotes} of ${r.totals.quotes} quotes); rewrites kept ${pct(r.totals.verbatimRewriteRate)}.`);
   md.push(`- **Parse-failure rate:** ${pct(r.totals.parseFailureRate)} (${r.totals.parseFailures} of ${r.totals.calls - r.totals.callErrors} completed calls).`);
   md.push(`- **Call errors:** ${r.totals.callErrors} of ${r.totals.calls}.`);
@@ -685,6 +721,7 @@ async function main() {
 
   console.log(`Debrief grader eval — ${MOCK ? "MOCK (stub client, no API calls)" : "LIVE"}`);
   console.log(`  model ${MODEL_ID}, max_tokens ${MAX_TOKENS.debrief}, temperature ${DEBRIEF_TEMPERATURE}, rubric v${RUBRIC_VERSION}`);
+  console.log(`  set: ${SET}${SET === "packs" ? " (client packs, opening line first)" : ""}`);
   console.log(`  modes: ${MODES.join(", ")}`);
   console.log(
     `  ${fixtures.length} fixtures (${fixtures.length - pairCount} ranked, ${pairCount} minimal pairs) x ${MODES.length} mode${MODES.length > 1 ? "s" : ""} x ${RUNS} runs = ${totalCalls} calls, concurrency ${CONCURRENCY}`
@@ -712,6 +749,16 @@ async function main() {
         const latencyMs = performance.now() - t0;
         // Same parser and quote verification as the route; the overall comes from the levels.
         const parsed = parseDebriefResponse(res.text, p.userMessages);
+        // Packs: quotes that are words of the client's opening, before and after verification
+        const opening = p.opening;
+        const ofOpening = (quotes: string[]) => (opening ? quotes.filter((q) => isVerbatim(q, opening)).length : 0);
+        const kept = parsed
+          ? [
+              ...parsed.scorecard.competencies.flatMap((c) => c.evidence.map((e) => e.quote)),
+              ...parsed.scorecard.rewrites.map((x) => x.original),
+              ...parsed.scorecard.languageFlags.map((x) => x.quote),
+            ]
+          : [];
         return {
           fixtureId: p.fixture.id,
           mode: p.mode,
@@ -728,6 +775,8 @@ async function main() {
           callError: null,
           inputTokens: res.inputTokens,
           outputTokens: res.outputTokens,
+          openingQuotes: ofOpening(rawQuotes(res.text)),
+          openingQuotesKept: ofOpening(kept),
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -747,6 +796,8 @@ async function main() {
           callError: message.slice(0, 200),
           inputTokens: 0,
           outputTokens: 0,
+          openingQuotes: 0,
+          openingQuotesKept: 0,
         };
       }
     })
@@ -766,17 +817,13 @@ async function main() {
     maxTokens: MAX_TOKENS.debrief,
     temperature: DEBRIEF_TEMPERATURE,
     rubricVersion: RUBRIC_VERSION,
+    set: SET,
     modes: MODES,
-    // SHA-256 of each mode's judge prompt for the reference inputs pinned in
-    // tests/debriefPrompt.test.ts, so a result names the exact wording it measured
-    promptSha256: Object.fromEntries(
-      MODES.map((mode) => [
-        mode,
-        createHash("sha256")
-          .update(buildDebriefPrompt("Scn", "Hardball", "Pushes.", false, undefined, undefined, mode))
-          .digest("hex"),
-      ])
-    ),
+    // SHA-256 of each mode's judge prompt, so a result names the exact wording it measured: for
+    // presets, the reference inputs pinned in tests/debriefPrompt.test.ts; for packs, the prompt
+    // of one pack (promptSha256Pack), as the route builds it
+    promptSha256: Object.fromEntries(MODES.map((mode) => [mode, createHash("sha256").update(referencePrompt(mode)).digest("hex")])),
+    ...(SET === "packs" ? { promptSha256Pack: PROMPT_SHA_PACK } : {}),
     runsPerFixture: RUNS,
     concurrency: CONCURRENCY,
     seed: MOCK ? SEED : undefined,
@@ -795,7 +842,12 @@ async function main() {
     `Model \`${MODEL_ID}\`, max_tokens ${MAX_TOKENS.debrief}, temperature ${DEBRIEF_TEMPERATURE}, rubric v${RUBRIC_VERSION}, modes ${MODES.join(" and ")}, ${RUNS} runs per fixture, concurrency ${CONCURRENCY}. Fixtures are synthetic.`
   );
   md.push("");
-  if (MODES.includes("client")) {
+  if (SET === "packs") {
+    md.push(
+      "> Packs set: the six client packs, each transcript opening with the pack's own first line (`Client (Opening)`), graded as the route grades a pack debrief: the pack's briefing as the scenario, its client profile as the counterpart, client wording, no prep plan and no curveball. The order labels are the author's judgement."
+    );
+    md.push("");
+  } else if (MODES.includes("client")) {
     md.push(
       "> Client mode grades the same Personal fixtures with the Client wording (context line, wording rule, transcript labels). Its context line carries the fixture's strategy label and description, not a client pack's profile as the route sends, so the cross-mode comparison checks wording only."
     );
@@ -816,7 +868,7 @@ async function main() {
   }
 
   mkdirSync(RESULTS_DIR, { recursive: true });
-  const suffix = `${MOCK ? "-mock" : ""}${MODES.length === 1 && MODES[0] === "client" ? "-client" : MODES.length > 1 ? "-both" : ""}`;
+  const suffix = `${MOCK ? "-mock" : ""}${SET === "packs" ? "-packs" : MODES.length === 1 && MODES[0] === "client" ? "-client" : MODES.length > 1 ? "-both" : ""}`;
   const base = uniquePath(join(RESULTS_DIR, `${summary.startedAt.slice(0, 10)}${suffix}`));
   writeFileSync(`${base}.json`, JSON.stringify(summary, null, 2) + "\n");
   writeFileSync(`${base}.md`, md.join("\n"));

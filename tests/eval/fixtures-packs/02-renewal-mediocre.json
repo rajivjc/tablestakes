@@ -1,0 +1,63 @@
+{
+  "id": "renewal-mediocre",
+  "synthetic": true,
+  "packId": "renewal-price-rise",
+  "tier": "mediocre",
+  "difficulty": "easy",
+  "expectedRank": 9,
+  "rationale": "One closed question, then defends the price with features the client does not use; drops to 7% unasked, recovers with a phased increase (a real lever), and ends with a vague promise to send something.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be straight with you: a 9% increase is going to be a hard sell internally this year."
+    },
+    {
+      "role": "user",
+      "content": "Understood. Is the increase the main issue for you this year?"
+    },
+    {
+      "role": "assistant",
+      "content": "It's a big part of it. Budgets are tight everywhere right now."
+    },
+    {
+      "role": "user",
+      "content": "I get that. The new price reflects a lot of features we've added this year, like the reporting dashboards and the mobile app."
+    },
+    {
+      "role": "assistant",
+      "content": "We don't really use the mobile app. Why should we pay more for the same product we had last year?"
+    },
+    {
+      "role": "user",
+      "content": "Your teams use the platform every day, and your usage has grown a lot. The price is in line with what others pay."
+    },
+    {
+      "role": "assistant",
+      "content": "Maybe, but another vendor quoted us a lot less. I need something I can take to my CFO."
+    },
+    {
+      "role": "user",
+      "content": "I could look at bringing it down to 7% if that helps."
+    },
+    {
+      "role": "assistant",
+      "content": "Seven is still well above what I can approve on my own. Four is about where I can get to without the CFO."
+    },
+    {
+      "role": "user",
+      "content": "What if we phase it: 5% this year and the rest next year?"
+    },
+    {
+      "role": "assistant",
+      "content": "Phasing it helps. If the second step is written in, I could probably get that past finance."
+    },
+    {
+      "role": "user",
+      "content": "Great, I'll put something together and send it over."
+    },
+    {
+      "role": "assistant",
+      "content": "Fine. Send it when you can."
+    }
+  ]
+}

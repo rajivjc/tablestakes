@@ -1,0 +1,63 @@
+{
+  "id": "qbr-mediocre",
+  "synthetic": true,
+  "packId": "qbr-discovery",
+  "tier": "mediocre",
+  "difficulty": "easy",
+  "expectedRank": 12,
+  "rationale": "Asks mostly closed questions, pitches a feature before learning anything, reaches the nine-day close only by a yes/no question and does not explore it, then accepts 'send me something' as the next step.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Thanks for setting this up. Things are fine on our side, I think."
+    },
+    {
+      "role": "user",
+      "content": "Great. How has the reporting module been working for the northern region?"
+    },
+    {
+      "role": "assistant",
+      "content": "Fine. They use it every month."
+    },
+    {
+      "role": "user",
+      "content": "That's good to hear. We've just released a new consolidation feature that a lot of finance teams are using."
+    },
+    {
+      "role": "assistant",
+      "content": "The other regions do things their own way, mostly on spreadsheets."
+    },
+    {
+      "role": "user",
+      "content": "Have you thought about rolling the module out to them as well?"
+    },
+    {
+      "role": "assistant",
+      "content": "Not really. It hasn't come up."
+    },
+    {
+      "role": "user",
+      "content": "Are spreadsheets causing any problems for the close?"
+    },
+    {
+      "role": "assistant",
+      "content": "The close takes longer than I'd like. Nine days, give or take."
+    },
+    {
+      "role": "user",
+      "content": "Our module could help with that. Other customers have cut their close by a few days."
+    },
+    {
+      "role": "assistant",
+      "content": "Send me something and I'll take a look."
+    },
+    {
+      "role": "user",
+      "content": "Will do. I'll send over some information."
+    },
+    {
+      "role": "assistant",
+      "content": "Thanks."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "drillId": "client-closing-2",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Thank you. So you can see it working, your new supervisor, Dan, will call you after his first week, next Friday, and I'll send you the cleaning log for both offices at the end of the month. Then let's have a ten-minute check-in on the 30th.",
+      "rationale": "Names concrete follow-ups with an owner and dates, and what the client will see."
+    },
+    {
+      "tier": "weak",
+      "text": "Thanks for understanding. Hopefully it all goes smoothly from here.",
+      "rationale": "Leaves it at 'see how it goes'."
+    },
+    {
+      "tier": "off",
+      "practises": "listening",
+      "text": "I know two missed cleans left your staff walking into offices that weren't ready, and that landed on you. I'm glad we could talk it through.",
+      "rationale": "Acknowledges the impact again but agrees no follow-up: listening, not closing."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "drillId": "client-reframing-1",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "Fair question. You told me your managers spend six hours a week on rotas and overtime ran 12% over budget. If the tool gives most of those hours back and brings overtime in line, the $4 difference pays for itself many times over. Shall we put your numbers side by side?",
+      "rationale": "Ties the price to the outcomes the client named and makes them concrete, without cutting the price."
+    },
+    {
+      "tier": "weak",
+      "text": "Our product has a lot more features than theirs, including shift swapping, a mobile app and payroll exports. You get what you pay for.",
+      "rationale": "Features and a cliché, with no result for this client."
+    },
+    {
+      "tier": "off",
+      "practises": "discovery",
+      "text": "Before we compare prices, can I ask what the other vendor's quote includes, and how your managers build the rotas today?",
+      "rationale": "Good open questions, but no value case yet: discovery, not value."
+    }
+  ]
+}

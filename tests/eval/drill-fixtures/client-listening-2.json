@@ -1,0 +1,22 @@
+{
+  "drillId": "client-listening-2",
+  "synthetic": true,
+  "replies": [
+    {
+      "tier": "strong",
+      "text": "So each month an invoice lands, you can't see what it bought, and then you're the one the board asks to justify it. That's an uncomfortable place to be. Is the main gap knowing what we did, or what it achieved?",
+      "rationale": "Reflects both parts (no visible value, the board asking), names the pressure and checks understanding."
+    },
+    {
+      "tier": "weak",
+      "text": "I hear you. Every hour on the invoice is logged in our system, so it is all accounted for. I can send you the timesheets.",
+      "rationale": "A token 'I hear you' then a defence of the invoice."
+    },
+    {
+      "tier": "off",
+      "practises": "value",
+      "text": "Last quarter the retainer covered the new class-booking pages, which lifted online bookings by 22%, and the January campaign that brought in 340 trial members.",
+      "rationale": "Answers with results the client got, without acknowledging the concern: value, not listening."
+    }
+  ]
+}

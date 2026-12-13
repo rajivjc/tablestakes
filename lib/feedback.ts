@@ -28,6 +28,18 @@ export const FAIR_ANSWERS: readonly { id: FairAnswer; label: string }[] = [
   { id: "no", label: "No" },
 ];
 
+/** The status line under the question, before and after an answer. */
+export const FAIRNESS_NOTE = "Optional. Only the answer is counted, as an anonymous total; nothing you wrote is sent.";
+export const FAIRNESS_THANKS = "Thanks.";
+
+/**
+ * One answer button's state. Once answered every button is `aria-disabled` (never `disabled`,
+ * so the button the user just pressed keeps keyboard focus) and the chosen one is pressed.
+ */
+export function fairButtonState(answer: FairAnswer | null, id: FairAnswer): { ariaDisabled: boolean; pressed: boolean } {
+  return { ariaDisabled: answer !== null, pressed: answer === id };
+}
+
 const answeredGames = new Set<string>();
 
 /** True when the game with this key (its session token) was answered on this page load. */

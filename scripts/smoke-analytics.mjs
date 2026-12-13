@@ -137,17 +137,23 @@ async function runFlow(query, { rateLimitTurn = 0, drill = false, planFirst = fa
       await page.waitForTimeout(2500);
       debriefErrorVisible = await page.getByTestId('debrief-failure').isVisible().catch(() => false);
     }
-    // FAIR-1: one answer per review, then "Thanks." and every button disabled; the feedback link is a
-    // mailto with the subject only
+    // FAIR-1: one answer per review, then "Thanks." and every button aria-disabled (the pressed one
+    // keeps keyboard focus); the feedback link is a mailto with the subject only
     if (fairAnswer && !debriefFail && !limitCardVisible) {
       const q = page.getByTestId('fairness-question');
       await q.scrollIntoViewIfNeeded();
-      await q.getByRole('button', { name: fairAnswer, exact: true }).click(); await page.waitForTimeout(300);
+      // Answer from the keyboard, as a keyboard or switch user would
+      const chosen = q.getByRole('button', { name: fairAnswer, exact: true });
+      await chosen.focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+      const focusAfter = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName);
       const other = q.getByRole('button', { name: fairAnswer === 'Yes' ? 'No' : 'Yes', exact: true });
-      // A second press is refused: the button is disabled, so a forced click does nothing
+      // A second press is refused: the buttons are aria-disabled, so a forced click does nothing
       await other.click({ force: true, timeout: 1000 }).catch(() => {}); await page.waitForTimeout(300);
       fair = {
         status: (await page.getByTestId('fairness-status').textContent())?.trim(),
+        focusAfter,
+        chosenId: `fairness-${fairAnswer.toLowerCase()}`,
+        ariaDisabled: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-disabled'))),
         disabled: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => b.disabled)),
         pressed: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-pressed'))),
         heights: await q.getByRole('button').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().height))),
@@ -280,9 +286,12 @@ for (const [label, opts, answer, mode] of [['personal', {}, 'Partly', 'personal'
   const bodies = f.events.filter((b) => b.includes('feedback_fair'));
   expectTrue(`${label}: sent once as exactly {e, p} with the answer and the mode`,
     bodies.length === 1 && bodies[0] === `{"e":"feedback_fair","p":{"answer":"${answer.toLowerCase()}","mode":"${mode}"}}`, bodies.join(' | '));
-  expectTrue(`${label}: then "Thanks.", the three buttons disabled, the chosen one pressed, 44px tall`,
-    f.fair && f.fair.status === 'Thanks.' && f.fair.disabled.every(Boolean) && f.fair.disabled.length === 3 &&
+  expectTrue(`${label}: then "Thanks.", the three buttons aria-disabled (not disabled), the chosen one pressed, 44px tall`,
+    f.fair && f.fair.status === 'Thanks.' && f.fair.ariaDisabled.length === 3 && f.fair.ariaDisabled.every((x) => x === 'true') &&
+    f.fair.disabled.every((x) => x === false) &&
     f.fair.pressed.filter((x) => x === 'true').length === 1 && f.fair.heights.every((h) => h >= 44), JSON.stringify(f.fair));
+  expectTrue(`${label}: answered from the keyboard, focus stays on the chosen button`, f.fair && f.fair.focusAfter === f.fair.chosenId,
+    f.fair && `${f.fair.focusAfter} vs ${f.fair.chosenId}`);
   expectTrue(`${label}: the review's Send feedback link is the mailto with the subject only`, f.fair && f.fair.href === MAILTO, f.fair && f.fair.href);
   expectTrue(`${label}: no console errors`, f.errors.length === 0, f.errors.slice(0, 3).join(' | '));
 }

@@ -13,7 +13,7 @@
  */
 
 import { TOTAL_TURNS, WRAP_UP_FROM_TURN } from "./config";
-import type { FairAnswer } from "./feedback";
+import { FAIR_ANSWERS, type FairAnswer } from "./feedback";
 
 export type ReferralSource = "direct" | "x" | "li" | "copy" | "hn" | "ph" | "reddit" | "native";
 export type ScoreBucket = "0-19" | "20-39" | "40-59" | "60-79" | "80-100";
@@ -121,7 +121,7 @@ const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   replay_completed: { mode: oneOf(...MODES), from_turn: intIn(1, TOTAL_TURNS) },
   voice_used: {},
   wrapped_up: { n: intIn(WRAP_UP_FROM_TURN, TOTAL_TURNS - 1) },
-  feedback_fair: { answer: oneOf("yes", "partly", "no"), mode: oneOf(...MODES) },
+  feedback_fair: { answer: oneOf(...FAIR_ANSWERS.map((a) => a.id)), mode: oneOf(...MODES) },
 };
 
 /** True when props has exactly the schema's keys and every value passes its check. */

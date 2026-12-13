@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReviewFeedback, { FeedbackLink } from "@/components/ReviewFeedback";
 import {
   FAIR_ANSWERS,
+  FAIRNESS_NOTE,
   FEEDBACK_SUBJECT,
+  fairButtonState,
   fairnessAnswered,
   feedbackMailto,
   markFairnessAnswered,
@@ -37,6 +39,28 @@ describe("fairness answers", () => {
     }
   });
 
+  it("the analytics schema accepts exactly these answers", () => {
+    const ids = FAIR_ANSWERS.map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const answer of ["", "Yes", "YES", "maybe", "unsure", "fair", "0", "yes ", "partly,no"]) {
+      expect(isValidEvent("feedback_fair", { answer, mode: "client" })).toBe(false);
+    }
+    for (const answer of [1, true, null, ["yes"]]) {
+      expect(isValidEvent("feedback_fair", { answer, mode: "client" })).toBe(false);
+    }
+  });
+
+  it("after an answer every button is aria-disabled, not disabled, and only the chosen one is pressed", () => {
+    for (const { id } of FAIR_ANSWERS) expect(fairButtonState(null, id)).toEqual({ ariaDisabled: false, pressed: false });
+    for (const { id: chosen } of FAIR_ANSWERS) {
+      const states = FAIR_ANSWERS.map(({ id }) => fairButtonState(chosen, id));
+      expect(states.every((st) => st.ariaDisabled)).toBe(true);
+      expect(states.filter((st) => st.pressed)).toHaveLength(1);
+      expect(fairButtonState(chosen, chosen).pressed).toBe(true);
+      for (const st of states) expect(Object.keys(st).sort()).toEqual(["ariaDisabled", "pressed"]);
+    }
+  });
+
   it("remembers an answered game by its key, in memory, and never a game without one", () => {
     expect(fairnessAnswered("tok-1")).toBe(false);
     markFairnessAnswered("tok-1");
@@ -60,7 +84,10 @@ describe("ReviewFeedback (server render)", () => {
     expect(count(html, 'aria-pressed="false"')).toBe(3);
     expect(count(html, "min-h-[44px]")).toBe(4);
     expect(html).not.toMatch(/disabled=""/);
-    expect(t).toContain("Optional. Counted as an anonymous total, nothing you wrote is sent.");
+    expect(FAIRNESS_NOTE).toBe("Optional. Only the answer is counted, as an anonymous total; nothing you wrote is sent.");
+    expect(t).toContain(FAIRNESS_NOTE);
+    // Never the disabled attribute: an answered button must keep keyboard focus
+    expect(count(html, 'aria-disabled="false"')).toBe(3);
     expect(t).not.toContain("Thanks.");
     expect(html).toContain('role="status"');
     expect(html).toContain('href="mailto:hello@kitarun.com?subject=TableStakes%20feedback"');

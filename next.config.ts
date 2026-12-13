@@ -45,7 +45,9 @@ const nextConfig: NextConfig = {
           },
           {
             key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=()",
+            // The microphone is allowed for this site only (voice input, transcribed by the browser);
+            // camera and location stay off
+            value: "camera=(), microphone=(self), geolocation=()",
           },
         ],
       },

@@ -12,6 +12,7 @@ const SHORT_VERSION: string[] = [
   "No accounts. No cookies. No database of your games.",
   "Your history stays in your browser.",
   "What you type is sent to Anthropic to generate the replies and scores.",
+  "Voice input is turned into text by your browser's maker (for example Google in Chrome, Apple in Safari). TableStakes never receives audio.",
   "The server keeps hashed daily request counts, and a hashed id of each Random game, deleted within 2 days.",
   "And anonymous daily totals of what was used: no IP, no id, nothing you typed.",
 ];
@@ -89,7 +90,7 @@ export default function PrivacyPage() {
             <div className="space-y-2 text-sm text-gray-400 leading-relaxed">
               <p>
                 Your game history (up to 50 games), drill results (up to 100) and your setup choices (Plan first,
-                Client conversations or Personal mode, and which mode History shows) are saved in this browser&apos;s localStorage under{" "}
+                Client conversations or Personal mode, which mode History shows, and whether you have seen the voice input note) are saved in this browser&apos;s localStorage under{" "}
                 <Code>tablestakes_sessions</Code>, <Code>tablestakes-drills</Code> and{" "}
                 <Code>tablestakes-prefs</Code>. A game in progress is kept in this tab&apos;s
                 sessionStorage under <Code>tablestakes-inprogress</Code> so a reload can resume it.
@@ -129,6 +130,14 @@ export default function PrivacyPage() {
               </p>
               <p className="text-gray-300">
                 Do not enter real names or confidential figures. Use placeholders.
+              </p>
+              <p data-testid="privacy-voice">
+                Voice input (the mic button by a text box, where your browser offers it) uses your
+                browser&apos;s own speech recognition. Your browser&apos;s maker turns what you say into
+                text, under its own terms: for example Google in Chrome, Apple in Safari. That text
+                appears in the box for you to read, edit and send like anything you type. TableStakes
+                never receives audio, and nothing is sent until you press Send. The site asks for the
+                microphone only when you press the mic, and only for itself.
               </p>
               <p>
                 Replies coming back are screened: anything shaped like an email address, phone
@@ -188,8 +197,8 @@ export default function PrivacyPage() {
               browser sends our own server the name of that event and a few fixed labels (for
               example the difficulty, the mode, or a score band like 60-79). The server adds one to that
               day&apos;s total in the Supabase database and stores nothing else: no IP address, no
-              cookie or id, no time of day and nothing you typed or the AI wrote. Totals are deleted
-              after 13 months.
+              cookie or id, no time of day and nothing you typed, said or the AI wrote. Pressing the
+              mic counts as one event, with no labels at all. Totals are deleted after 13 months.
             </p>
             <p className="text-sm text-gray-400 leading-relaxed">
               If your browser sends Global Privacy Control or Do Not Track, nothing is sent. No

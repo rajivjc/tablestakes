@@ -84,6 +84,17 @@ describe("parsePrefs", () => {
     expect(JSON.parse(withHistory)).toEqual({ planFirst: false, mode: "client", historyMode: "personal" });
     expect(parsePrefs(withHistory)).toEqual({ planFirst: false, mode: "client", historyMode: "personal" });
   });
+
+  it("reads the voice note flag only when true; older values read as not shown", () => {
+    expect(parsePrefs('{"planFirst":true,"mode":"client"}').voiceNoteSeen).toBeUndefined();
+    expect(parsePrefs('{"voiceNoteSeen":"yes"}').voiceNoteSeen).toBeUndefined();
+    expect(parsePrefs('{"voiceNoteSeen":false}').voiceNoteSeen).toBeUndefined();
+    expect(parsePrefs('{"voiceNoteSeen":true}')).toEqual({ ...DEFAULT_PREFS, voiceNoteSeen: true });
+    const raw = serializePrefs({ planFirst: false, mode: "client", historyMode: null, voiceNoteSeen: true });
+    expect(JSON.parse(raw)).toEqual({ planFirst: false, mode: "client", voiceNoteSeen: true });
+    expect(parsePrefs(raw).voiceNoteSeen).toBe(true);
+    expect(JSON.parse(serializePrefs(DEFAULT_PREFS))).not.toHaveProperty("voiceNoteSeen");
+  });
 });
 
 describe("readPrefs / updatePrefs", () => {
@@ -107,6 +118,13 @@ describe("readPrefs / updatePrefs", () => {
     updatePrefs({ mode: "client", historyMode: null });
     expect(JSON.parse(store.get(PREFS_KEY)!)).toEqual({ planFirst: false, mode: "client" });
     expect(historyModeOf(readPrefs())).toBe("client");
+  });
+
+  it("keeps the voice note flag through other changes", () => {
+    updatePrefs({ voiceNoteSeen: true });
+    updatePrefs({ mode: "personal", historyMode: null });
+    updatePrefs({ planFirst: true });
+    expect(JSON.parse(store.get(PREFS_KEY)!)).toEqual({ planFirst: true, mode: "personal", voiceNoteSeen: true });
   });
 
   it("falls back to the defaults when storage throws", () => {

@@ -2128,6 +2128,167 @@ rec('── 14. Replay from a turn ──');
   }
 }
 
+// ── 15. Voice input: push-to-talk fills the reply box; nothing is sent until Send ──
+// Headless Chromium has no working speech service. An init script reads localStorage
+// 'smoke-voice': 'fake' installs a fake recognition that hears an interim phrase, then the
+// final words on Stop; 'deny' fails with not-allowed; 'none' removes the constructors (the
+// unsupported path). Any other value leaves the browser as it is.
+rec('── 15. Voice input ──');
+await page.addInitScript(() => {
+  const flag = localStorage.getItem('smoke-voice');
+  if (!flag) return;
+  const drop = () => {
+    for (const k of ['SpeechRecognition', 'webkitSpeechRecognition']) { try { delete window[k]; } catch {} try { window[k] = undefined; } catch {} }
+  };
+  drop();
+  if (flag === 'none') return;
+  const log = (window.__voiceLog = []);
+  const list = (items) => items.map(([t, f]) => Object.assign([{ transcript: t }], { isFinal: f }));
+  class FakeRecognition {
+    constructor() { this.onresult = null; this.onerror = null; this.onend = null; this.lang = ''; }
+    start() {
+      log.push(`start:${this.lang}:${this.continuous}:${this.interimResults}`);
+      if (flag === 'deny') { setTimeout(() => { this.onerror && this.onerror({ error: 'not-allowed' }); this.onend && this.onend(); }, 100); return; }
+      setTimeout(() => this.onresult && this.onresult({ results: list([['So the budget review', false]]) }), 150);
+    }
+    stop() {
+      log.push('stop');
+      setTimeout(() => {
+        this.onresult && this.onresult({ results: list([['So the budget review is what changed.', true], [' What does finance need to see?', true]]) });
+        this.onend && this.onend();
+      }, 100);
+    }
+    abort() { log.push('abort'); }
+  }
+  window.webkitSpeechRecognition = FakeRecognition;
+});
+{
+  const setVoice = (v) => page.evaluate((x) => localStorage.setItem('smoke-voice', x), v);
+  const composer = () => page.locator('textarea').last();
+  const micBtn = () => page.getByTestId('voice-button');
+  const voiceState = () => page.evaluate(() => ({
+    value: document.querySelector('textarea:last-of-type') ? [...document.querySelectorAll('textarea')].pop().value : null,
+    focused: document.activeElement && document.activeElement.tagName === 'TEXTAREA',
+    readOnly: [...document.querySelectorAll('textarea')].pop()?.readOnly ?? null,
+    status: (document.querySelector('[data-testid="voice-status"]')?.textContent || '').trim(),
+    live: document.querySelector('[data-testid="voice-status"]')?.getAttribute('aria-live') || null,
+    note: (document.querySelector('[data-testid="voice-note"]')?.textContent || '').trim(),
+    hint: (document.querySelector('[data-testid="voice-hint"]')?.textContent || '').trim(),
+    lengthHint: (document.querySelector('[data-testid="reply-length-hint"]')?.textContent || '').trim(),
+    button: document.querySelector('[data-testid="voice-button"]') ? { label: document.querySelector('[data-testid="voice-button"]').getAttribute('aria-label'), pressed: document.querySelector('[data-testid="voice-button"]').getAttribute('aria-pressed') } : null,
+    log: window.__voiceLog || null,
+    prefs: JSON.parse(localStorage.getItem('tablestakes-prefs') || '{}'),
+  }));
+
+  // A client pack conversation with the fake recognition
+  await reset();
+  await setVoice('fake');
+  await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('tablestakes-prefs') || '{}'); delete p.voiceNoteSeen; localStorage.setItem('tablestakes-prefs', JSON.stringify(p)); });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByTestId('mode-toggle').getByRole('button', { name: 'Client conversations' }).click(); await page.waitForTimeout(200);
+  await setPlanFirst(false);
+  turnIdx = 0; turnBodies = [];
+  await page.getByRole('button', { name: 'Start conversation', exact: true }).click(); await page.waitForTimeout(700);
+  const v0 = await voiceState();
+  const mic = await micBtn().boundingBox();
+  const send = await page.getByTestId('send-button').boundingBox();
+  const ta = await composer().boundingBox();
+  assert(v0.button && v0.button.label === 'Speak your reply' && v0.button.pressed === 'false' && v0.lengthHint === 'Two or three sentences is enough.'
+      && v0.hint === '' && v0.status === '' && v0.live === 'polite' && v0.note === ''
+      && mic && mic.width >= 44 && mic.height >= 44 && send && ta && mic.x >= ta.x + ta.width && mic.x + mic.width <= send.x && send.x + send.width <= 375,
+    `V1. the reply box has a 44px mic button between the box and Send, and the line "Two or three sentences is enough." ${JSON.stringify({ v0: { ...v0, prefs: undefined }, mic, send })}`);
+  await check('voice / idle');
+
+  const bodiesBefore = allApiBodies.length, eventsBefore = eventBodies.length;
+  await micBtn().click(); await page.waitForTimeout(450);
+  const v1 = await voiceState();
+  const voiceEvents = eventBodies.slice(eventsBefore);
+  assert(v1.value === 'So the budget review' && v1.readOnly === true && v1.button && v1.button.label === 'Stop voice input' && v1.button.pressed === 'true'
+      && v1.status === "Listening. Press stop when you're done." && /Google in Chrome, Apple in Safari/.test(v1.note) && /TableStakes never receives audio\./.test(v1.note)
+      && v1.prefs.voiceNoteSeen === true && v1.log && /^start:[A-Za-z-]+:true:true$/.test(v1.log[0])
+      && allApiBodies.length === bodiesBefore && voiceEvents.length === 1 && JSON.stringify(voiceEvents[0]) === JSON.stringify({ e: 'voice_used', p: {} }),
+    `V2. pressing the mic listens (visible, aria-live), fills the box with the interim words (read-only while listening), shows the first-use note, sends nothing to the API, and counts one voice_used event with no props ${JSON.stringify({ ...v1, prefs: v1.prefs.voiceNoteSeen, voiceEvents })}`);
+  await check('voice / listening'); await shot('15a-voice-listening');
+  const dotAnim = async () => page.evaluate(() => { const d = document.querySelector('[data-testid="voice-status"] span[aria-hidden="true"]'); return d ? getComputedStyle(d).animationName : null; });
+  const animOn = await dotAnim();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const animReduced = await dotAnim();
+  await page.emulateMedia({ reducedMotion: null });
+  assert(animOn && animOn !== 'none' && animReduced === 'none', `V3. the listening dot pulses, and not with reduced motion ${JSON.stringify({ animOn, animReduced })}`);
+
+  await micBtn().click(); await page.waitForTimeout(450);
+  const v2 = await voiceState();
+  assert(v2.value === 'So the budget review is what changed. What does finance need to see?' && v2.status === '' && v2.button && v2.button.label === 'Speak your reply'
+      && v2.focused && v2.readOnly === false && v2.log.includes('stop') && allApiBodies.length === bodiesBefore,
+    `V4. Stop keeps the final words in the box, returns to idle, puts focus in the box, editable again, and still sends nothing ${JSON.stringify({ ...v2, prefs: undefined })}`);
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Is it the total or the timing?');
+  await page.getByTestId('send-button').click(); await page.waitForTimeout(900);
+  const sentTurn = turnBodies[0];
+  const sentText = sentTurn && sentTurn.messages[sentTurn.messages.length - 1].content;
+  assert(sentTurn && sentTurn.turnNumber === 1 && sentText === 'So the budget review is what changed. What does finance need to see? Is it the total or the timing?'
+      && (await composer().inputValue()) === '',
+    `V5. Send sends the box as edited (spoken plus typed), once, and clears it ${JSON.stringify({ t: sentTurn && sentTurn.turnNumber, sentText })}`);
+  // A second use in this browser: no note
+  await micBtn().click(); await page.waitForTimeout(300);
+  const v3 = await voiceState();
+  // Sending while listening cancels the microphone first: no late words land in the cleared box
+  turnBodies = [];
+  await page.getByTestId('send-button').click(); await page.waitForTimeout(900);
+  const v4 = await voiceState();
+  assert(v3.note === '' && v3.value === 'So the budget review' && turnBodies.length === 1 && turnBodies[0].messages[turnBodies[0].messages.length - 1].content === 'So the budget review'
+      && v4.log.includes('abort') && v4.value === '' && v4.status === '',
+    `V6. a later use shows no note; Send while listening aborts the recognition and leaves the box empty ${JSON.stringify({ note: v3.note, v3: v3.value, v4: { value: v4.value, status: v4.status, log: v4.log } })}`);
+
+  // Permission denied: one honest line, the box untouched
+  await setVoice('deny');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
+  await composer().fill('Typed first.');
+  await micBtn().click(); await page.waitForTimeout(400);
+  const v5 = await voiceState();
+  assert(v5.status === 'The microphone is blocked. Allow it for this site, or type instead.' && v5.value === 'Typed first.' && v5.button && v5.button.pressed === 'false',
+    `V7. a denied microphone shows one honest line and leaves the box as it was ${JSON.stringify({ status: v5.status, value: v5.value })}`);
+  await check('voice / denied'); await shot('15b-voice-denied');
+
+  // No speech recognition in this browser: no button, the keyboard-mic hint
+  await setVoice('none');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
+  const v6 = await voiceState();
+  assert(!v6.button && v6.hint === "To talk instead of typing, use your keyboard's mic." && v6.lengthHint === 'Two or three sentences is enough.',
+    `V8. without speech recognition there is no mic button, and a one-line hint to use the keyboard's mic ${JSON.stringify({ button: v6.button, hint: v6.hint })}`);
+  await check('voice / unsupported'); await shot('15c-voice-unsupported');
+
+  // The prep plan's three fields and the drill reply have it too
+  await setVoice('fake');
+  await reset();
+  await page.reload({ waitUntil: 'networkidle' });
+  await setPlanFirst(true);
+  await page.getByRole('button', { name: 'Start conversation', exact: true }).click(); await page.waitForTimeout(600);
+  const prepMics = await page.getByTestId('voice-button').count();
+  await page.getByTestId('voice-button').nth(1).click(); await page.waitForTimeout(300);
+  await page.getByTestId('voice-button').nth(1).click(); await page.waitForTimeout(300);
+  const prepValues = await page.locator('textarea').evaluateAll(els => els.map(e => e.value));
+  await check('voice / prep'); await shot('15d-voice-prep');
+  assert(prepMics === 3 && prepValues[0] === '' && prepValues[1] === 'So the budget review is what changed. What does finance need to see?' && prepValues[2] === '',
+    `V9. each of the three plan fields has a mic, and speech fills only the field whose mic was pressed ${JSON.stringify({ prepMics, prepValues })}`);
+  await page.getByRole('button', { name: 'Back', exact: true }).click(); await page.waitForTimeout(300);
+  await setPlanFirst(false);
+  await page.getByRole('button', { name: /Practice one moment/ }).click(); await page.waitForTimeout(600);
+  await page.getByTestId('drill-row-listening').click(); await page.waitForTimeout(700);
+  const drillCallsBefore = allApiBodies.filter(b => b.type === 'drill').length;
+  await page.getByTestId('voice-button').click(); await page.waitForTimeout(300);
+  await page.getByTestId('voice-button').click(); await page.waitForTimeout(300);
+  const drillValue = await page.locator('textarea').last().inputValue();
+  const drillCallsAfter = allApiBodies.filter(b => b.type === 'drill').length;
+  await check('voice / drill'); await shot('15e-voice-drill');
+  assert(drillValue === 'So the budget review is what changed. What does finance need to see?' && drillCallsAfter === drillCallsBefore,
+    `V10. the drill reply box has a mic too; speech fills it and nothing is graded until Send ${JSON.stringify({ drillValue, drillCallsBefore, drillCallsAfter })}`);
+  await page.evaluate(() => localStorage.removeItem('smoke-voice'));
+  await reset();
+}
+
 // ── F8: a resumed game's next turn passes the real route's validation ──
 // Needs a production server (`next start`) at SMOKE_REAL_BASE with no API key, started with
 // SESSION_SIGNING_KEY set to the same value as SMOKE_SIGNING_KEY here. Turns 1-3 are stubbed

@@ -1,0 +1,229 @@
+/**
+ * Voice input: the browser's own speech recognition turns what the user says into text in a
+ * field they then read, edit and send themselves. Nothing here sends anything: no audio and no
+ * text reaches TableStakes from this module. The browser's speech service is its maker's
+ * (Google in Chrome, Apple in Safari); /privacy says so.
+ *
+ * Pure and client-safe. `createSpeechSession` drives one listening session against any object
+ * shaped like `SpeechRecognition`, so it is tested with a fake; `lib/useSpeechInput.ts` wraps it
+ * for React.
+ */
+
+/** One alternative of one recognition result: only the transcript is read. */
+export interface RecognitionAlternativeLike {
+  readonly transcript: string;
+}
+
+export interface RecognitionResultLike {
+  readonly isFinal: boolean;
+  readonly length: number;
+  readonly [index: number]: RecognitionAlternativeLike;
+}
+
+export interface RecognitionResultListLike {
+  readonly length: number;
+  readonly [index: number]: RecognitionResultLike;
+}
+
+export interface RecognitionResultEventLike {
+  readonly results: RecognitionResultListLike;
+}
+
+export interface RecognitionErrorEventLike {
+  readonly error: string;
+}
+
+/** The part of `SpeechRecognition` this module uses. */
+export interface RecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: RecognitionResultEventLike) => void) | null;
+  onerror: ((event: RecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+export type RecognitionCtor = new () => RecognitionLike;
+
+/** The standard constructor, else the prefixed one (Chrome, Safari), else null. */
+export function recognitionCtorOf(win: unknown): RecognitionCtor | null {
+  if (typeof win !== "object" || win === null) return null;
+  const w = win as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+  const ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  return typeof ctor === "function" ? (ctor as RecognitionCtor) : null;
+}
+
+export const DEFAULT_SPEECH_LANG = "en-US";
+
+/** The page's language for recognition: the browser's, else en-US. */
+export function speechLang(nav: unknown): string {
+  const lang = typeof nav === "object" && nav !== null ? (nav as { language?: unknown }).language : undefined;
+  return typeof lang === "string" && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang) ? lang : DEFAULT_SPEECH_LANG;
+}
+
+/** Every result's first alternative, trimmed, in order, joined by single spaces. */
+export function transcriptOf(results: RecognitionResultListLike): string {
+  const parts: string[] = [];
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i];
+    const text = result && result.length > 0 ? String(result[0]?.transcript ?? "").trim() : "";
+    if (text) parts.push(text);
+  }
+  return parts.join(" ");
+}
+
+/** The field's text before listening, then what was said, with one space between when needed. */
+export function joinSpeech(base: string, spoken: string): string {
+  const said = spoken.trim();
+  if (!said) return base;
+  if (!base || /\s$/.test(base)) return base + said;
+  return `${base} ${said}`;
+}
+
+/** Recognition error codes that mean the user (or the browser) said no to the microphone. */
+const BLOCKED = new Set(["not-allowed", "service-not-allowed"]);
+
+/**
+ * One honest line per error code; null for "aborted" (our own cancel, not a failure).
+ * Unknown codes get the generic line.
+ */
+export function speechErrorMessage(code: string): string | null {
+  if (code === "aborted") return null;
+  if (BLOCKED.has(code)) return "The microphone is blocked. Allow it for this site, or type instead.";
+  if (code === "no-speech") return "No speech heard. Try again, or type instead.";
+  if (code === "audio-capture") return "No microphone found. Type instead.";
+  if (code === "network") return "Your browser's speech service did not answer. Type instead.";
+  if (code === "language-not-supported") return "Your browser cannot transcribe this language. Type instead.";
+  return "Voice input stopped. Type instead.";
+}
+
+export type SpeechStatus = "idle" | "listening" | "error";
+
+export interface SpeechState {
+  status: SpeechStatus;
+  /** The one-line message when status is "error", else null. */
+  error: string | null;
+}
+
+export const IDLE: SpeechState = { status: "idle", error: null };
+
+/** How long to wait for the browser's end event after Stop before finishing anyway. */
+export const STOP_GRACE_MS = 2_000;
+
+export interface SpeechSession {
+  /** Stop listening and keep what was heard (the browser may still deliver the last words). */
+  stop(): void;
+  /** Stop now and ignore anything still coming (used before a send and on unmount). */
+  cancel(): void;
+}
+
+export interface SpeechSessionOptions {
+  Recognition: RecognitionCtor;
+  lang: string;
+  /** The field's text when listening started; what is said is appended to it. */
+  base: string;
+  /** The field's new text: the base plus everything heard so far, interim words included. */
+  onText: (text: string) => void;
+  onState: (state: SpeechState) => void;
+  /** Called once when the session ends with something heard (not on cancel). */
+  onDone?: () => void;
+}
+
+/** At most one session listens at a time across the page: starting one cancels the other. */
+let activeSession: SpeechSession | null = null;
+
+/**
+ * Start listening. Reports "listening" at once, then text as results arrive, then "idle" at the
+ * end, or "error" with a message (no speech heard counts as an error: the user pressed the mic
+ * and nothing reached the field). Never sends anything anywhere.
+ */
+export function createSpeechSession(options: SpeechSessionOptions): SpeechSession {
+  activeSession?.cancel();
+  const { Recognition, lang, base, onText, onState, onDone } = options;
+  let finished = false;
+  let heard = false;
+  let pendingError: string | null = null;
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
+  let recognition: RecognitionLike | null = null;
+
+  const detach = () => {
+    if (graceTimer) clearTimeout(graceTimer);
+    graceTimer = null;
+    if (recognition) {
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+    }
+  };
+
+  const finish = (state: SpeechState) => {
+    if (finished) return;
+    finished = true;
+    detach();
+    if (activeSession === session) activeSession = null;
+    onState(state);
+    if (heard && state.status !== "error") onDone?.();
+  };
+
+  const end = () => {
+    if (pendingError) finish({ status: "error", error: pendingError });
+    else if (!heard) finish({ status: "error", error: speechErrorMessage("no-speech") });
+    else finish(IDLE);
+  };
+
+  const session: SpeechSession = {
+    stop() {
+      if (finished || !recognition) return;
+      try {
+        recognition.stop();
+      } catch {
+        end();
+        return;
+      }
+      if (!graceTimer) graceTimer = setTimeout(end, STOP_GRACE_MS);
+    },
+    cancel() {
+      if (finished) return;
+      const r = recognition;
+      heard = false;
+      finish(IDLE);
+      try {
+        r?.abort();
+      } catch {
+        // already stopped
+      }
+    },
+  };
+  activeSession = session;
+
+  try {
+    recognition = new Recognition();
+    recognition.lang = lang;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (event) => {
+      if (finished) return;
+      const spoken = transcriptOf(event.results);
+      if (!spoken) return;
+      heard = true;
+      onText(joinSpeech(base, spoken));
+    };
+    recognition.onerror = (event) => {
+      if (finished) return;
+      const message = speechErrorMessage(String(event?.error ?? ""));
+      // A no-speech error after words were heard is not a failure: the words stay
+      if (message && !(event?.error === "no-speech" && heard)) pendingError = message;
+    };
+    recognition.onend = () => end();
+    onState({ status: "listening", error: null });
+    recognition.start();
+  } catch {
+    finish({ status: "error", error: speechErrorMessage("start-failed") });
+  }
+  return session;
+}

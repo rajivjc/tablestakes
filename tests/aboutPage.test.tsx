@@ -30,6 +30,10 @@ describe("About page (server render)", () => {
     expect(text).not.toMatch(/the client's fixed first line/);
   });
 
+  it("says a curveball is skipped on a wrap-up turn", () => {
+    expect(text).toContain("If you wrap up a client conversation on the curveball's turn, it is skipped");
+  });
+
   it("makes no claim the product cannot back", () => {
     expect(text).not.toMatch(/\b(accurate|validated|certified|readiness|compliance review)\b/i);
   });

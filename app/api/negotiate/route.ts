@@ -578,9 +578,10 @@ async function handleTurn(body: TurnRequest, ip: string) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  // The curveball lands on its sealed turn only
+  // The curveball lands on its sealed turn only, and not on a turn the user wraps up on: the
+  // client's reply to it would be the last word, with no turn left to answer it (it is skipped)
   const curveball =
-    claims.curveballTurn === turnNumber ? getServerCurveballById(claims.curveballId) : undefined;
+    claims.curveballTurn === turnNumber && !wrapUp ? getServerCurveballById(claims.curveballId) : undefined;
   const validatedCurveballInstruction = curveball?.promptInstruction;
 
   // Count the request (and the session on turn 1) only after all validation passes
@@ -730,7 +731,12 @@ async function handleDebrief(body: DebriefRequest, ip: string, receivedAt: numbe
   if (!isFinishedTurnCount(turns, mode)) {
     return NextResponse.json({ error: "Invalid conversation history" }, { status: 400 });
   }
-  const curveball = getServerCurveballById(claims.curveballId);
+  // The curveball counts only if it landed: on a turn before the last one. A game wrapped up on
+  // the curveball's turn skipped it, so the judge and the review never mention it.
+  const curveball =
+    claims.curveballTurn !== undefined && claims.curveballTurn < turns
+      ? getServerCurveballById(claims.curveballId)
+      : undefined;
   const scenario = scenarioOf(body);
 
   // The guess (Personal Random games only) is a strategy id, or null / absent when skipped.

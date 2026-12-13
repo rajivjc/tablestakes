@@ -4,6 +4,7 @@ import {
   parseDrillResponse,
   parseEvaluatorReply,
   parseResponse,
+  repeatedCompetencyEntries,
 } from "@/lib/parseResponse";
 import { USER_TURNS, graderReply } from "./helpers/debrief";
 
@@ -222,6 +223,48 @@ describe("parseDebriefResponse", () => {
     expect(parsed!.scorecard.rewrites).toHaveLength(1);
     expect(parsed!.stats).toMatchObject({ quotes: 7, verifiedQuotes: 7, downgraded: 0 });
     expect(parsed!.planAdherence).toBeUndefined();
+  });
+
+  // The live packs eval found a reply that wrote the "competencies" key once per competency.
+  // JSON.parse keeps only the last, which lost five ratings and the overall.
+  function repeatedKeyReply(order = [0, 1, 2, 3, 4, 5], between = "") {
+    const { competencies, ...rest } = reply;
+    const blocks = order.map((i) => `"competencies": ${JSON.stringify([competencies[i]])}`);
+    const tail = JSON.stringify(rest).slice(1, -1);
+    return `{\n${blocks.join(`,${between}\n`)},\n${tail}}`;
+  }
+
+  it("joins the arrays of a reply that repeats the competencies key", () => {
+    const raw = repeatedKeyReply();
+    // Plain JSON.parse keeps only the last one
+    expect((JSON.parse(raw) as { competencies: unknown[] }).competencies).toHaveLength(1);
+    const parsed = parseDebriefResponse(raw, USER_TURNS);
+    expect(parsed!.scorecard.competencies.map((c) => c.level)).toEqual([2, 3, 3, 2, 3, 3]);
+    expect(parsed!.overall).toEqual({ score: 89, observed: 6, total: 6 });
+    expect(parsed!.stats).toMatchObject({ quotes: 7, verifiedQuotes: 7 });
+    // In a code fence too, and with other keys between the repeats
+    expect(parseDebriefResponse("```json\n" + raw + "\n```", USER_TURNS)?.overall.score).toBe(89);
+    const mixed = repeatedKeyReply([0, 1, 2], ' "nextTime": "x",').replace(
+      /\n"rewrites"/,
+      `\n"competencies": ${JSON.stringify(reply.competencies.slice(3))},\n"rewrites"`
+    );
+    expect(parseDebriefResponse(mixed, USER_TURNS)?.overall).toEqual({ score: 89, observed: 6, total: 6 });
+  });
+
+  it("finds repeated competency arrays only as keys of the top-level object", () => {
+    // Once: nothing to join
+    expect(repeatedCompetencyEntries(JSON.stringify(reply))).toBeNull();
+    // Inside a string, or nested deeper, it is not a key of the reply
+    const quoted = JSON.stringify({ ...reply, nextTime: '"competencies": [1], "competencies": [2]' });
+    expect(repeatedCompetencyEntries(quoted)).toBeNull();
+    const nested = JSON.stringify({ ...reply, extra: { competencies: [1] } }).replace('"extra":{', '"extra":{"competencies":[0],');
+    expect(repeatedCompetencyEntries(nested)).toBeNull();
+    // Two top-level arrays, one unreadable: the readable one's entries
+    expect(repeatedCompetencyEntries('{"competencies": [1, 2], "competencies": [3, ]}')).toEqual([1, 2]);
+    expect(repeatedCompetencyEntries('{"competencies": [{"id": "a]"}], "competencies" : [ {"id": "b"} ]}')).toEqual([
+      { id: "a]" },
+      { id: "b" },
+    ]);
   });
 
   it("parses a reply wrapped in prose or a code fence", () => {

@@ -202,12 +202,85 @@ function planAdherenceOf(raw: unknown): PlanAdherence | undefined {
 }
 
 /**
+ * The entries of every "competencies" array that sits directly in the reply's top-level object,
+ * in order, or null when the key appears fewer than twice there. The grader sometimes writes the
+ * key once per competency (`"competencies": [{...discovery}], "competencies": [{...listening}], …`).
+ * That is valid JSON, but JSON.parse keeps only the last value, so all but one rating would be
+ * lost and the overall withheld. The scan skips strings, so a quote containing the word cannot
+ * match; an array that does not parse is skipped.
+ */
+export function repeatedCompetencyEntries(raw: string): unknown[] | null {
+  const KEY = '"competencies"';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let found = 0;
+  const entries: unknown[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      if (depth === 1 && raw.startsWith(KEY, i)) {
+        const colon = /^\s*:\s*\[/.exec(raw.slice(i + KEY.length));
+        if (colon) {
+          const open = i + KEY.length + colon[0].length - 1;
+          const close = matchingBracket(raw, open);
+          if (close !== -1) {
+            found++;
+            const arr = tryParse<unknown>(raw.slice(open, close + 1));
+            if (arr.ok && Array.isArray(arr.value)) entries.push(...arr.value);
+            i = close;
+            continue;
+          }
+        }
+      }
+      inString = true;
+    } else if (ch === "{" || ch === "[") depth++;
+    else if (ch === "}" || ch === "]") depth--;
+  }
+  return found >= 2 ? entries : null;
+}
+
+/** The end of the balanced [...] block that starts at `start`, skipping strings; -1 if it never closes. */
+function matchingBracket(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "[" || ch === "{") depth++;
+    else if (ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
  * Parse and verify the grader's reply against the user's messages (turn order). Null when the
- * reply is not JSON or has no competency list: the route's "Failed to analyze" path.
+ * reply is not JSON or has no competency list: the route's "Failed to analyze" path. A reply that
+ * repeats the "competencies" key has its arrays joined (repeatedCompetencyEntries).
  */
 export function parseDebriefResponse(raw: string, userMessages: readonly string[]): ParsedDebrief | null {
   const parsed = parseResponse<Record<string, unknown>>(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const repeated = repeatedCompetencyEntries(raw);
+  if (repeated && repeated.length > (Array.isArray(parsed.competencies) ? parsed.competencies.length : 0)) {
+    parsed.competencies = repeated;
+  }
   const verified = verifyScorecard(parsed, userMessages);
   if (!verified) return null;
   const annotations = Array.isArray(parsed.annotations)

@@ -34,7 +34,7 @@ import {
   verifyReplyMacs,
   type SessionClaims,
 } from "@/lib/server/sessionSeal";
-import { TOTAL_TURNS } from "@/lib/config";
+import { TOTAL_TURNS, WRAP_UP_FROM_TURN, isFinishedTurnCount } from "@/lib/config";
 import { SESSION_EXPIRED_CODE } from "@/lib/replay";
 import {
   MODEL_ID,
@@ -80,6 +80,9 @@ interface Message {
  * is already a later request. Every later turn sends the same `packId` or `scenario`, the
  * `sessionToken` and one `replyMacs` entry per completed turn (a pack's opening first); mode,
  * strategy or pack, difficulty and curveball then come from the token only.
+ *
+ * `wrapUp: true` (Client conversations, turns 4 and 5) makes this turn the user's last: the
+ * client is told it is the final exchange and replies once, then the page asks for the review.
  */
 interface TurnRequest {
   type: "turn";
@@ -92,9 +95,13 @@ interface TurnRequest {
   difficulty?: Difficulty;
   sessionToken?: unknown;
   replyMacs?: unknown;
+  wrapUp?: unknown;
 }
 
-/** The six-turn transcript, verified against the token and reply MACs like a later turn. */
+/**
+ * The finished transcript, verified against the token and reply MACs like a later turn: six
+ * turns, or in Client conversations four to six (the user wrapped up from turn 4).
+ */
 interface DebriefRequest {
   type: "debrief";
   scenario?: unknown;
@@ -494,6 +501,15 @@ async function handleTurn(body: TurnRequest, ip: string) {
       { status: 400 }
     );
   }
+  // wrapUp: absent or a boolean; true only from WRAP_UP_FROM_TURN (the mode is checked once the
+  // session is known)
+  if (body.wrapUp !== undefined && typeof body.wrapUp !== "boolean") {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
+  const wrapUp = body.wrapUp === true;
+  if (wrapUp && turnNumber < WRAP_UP_FROM_TURN) {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
 
   // Turn 1 starts a session, unless the client already opened it (a pack): then the
   // conversation starts with the opening and turn 1 is verified like any later turn.
@@ -557,6 +573,10 @@ async function handleTurn(body: TurnRequest, ip: string) {
     return NextResponse.json({ error: SESSION_INVALID }, { status: 400 });
   }
   const mode = sessionMode(claims);
+  // Only a Client conversation can be wrapped up (Personal games always run to the last turn)
+  if (wrapUp && mode !== "client") {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
 
   // The curveball lands on its sealed turn only
   const curveball =
@@ -600,7 +620,8 @@ async function handleTurn(body: TurnRequest, ip: string) {
         scenario.text,
         counterpart.fragment,
         turnNumber,
-        TOTAL_TURNS,
+        // A wrapped-up turn is the final exchange: the client gives a clear position now
+        wrapUp ? turnNumber : TOTAL_TURNS,
         difficulty.promptModifier,
         validatedCurveballInstruction,
         mode
@@ -683,13 +704,19 @@ async function handleDebrief(body: DebriefRequest, ip: string, receivedAt: numbe
     );
   }
 
-  // Validate the whole transcript: exactly 6 exchanges (after a pack's opening), alternating,
-  // every message checked
+  // Validate the whole transcript: 4 to 6 exchanges (after a pack's opening), alternating,
+  // every message checked. Six for Personal; a Client conversation may end from turn 4 (checked
+  // against the mode once the session is known).
   const opened = startsWithOpening(body.messages);
-  const transcriptError = validateConversation(body.messages, TOTAL_TURNS * 2 + (opened ? 1 : 0), opened);
+  const turns = Array.isArray(body.messages) ? Math.floor((body.messages.length - (opened ? 1 : 0)) / 2) : 0;
+  if (turns < WRAP_UP_FROM_TURN || turns > TOTAL_TURNS) {
+    return NextResponse.json({ error: "Invalid conversation history" }, { status: 400 });
+  }
+  const transcriptError = validateConversation(body.messages, turns * 2 + (opened ? 1 : 0), opened);
   if (transcriptError) return transcriptError;
 
-  // Every reply must carry its MAC; mode, strategy or pack, difficulty and curveball come from the token
+  // Every reply must carry its MAC (one per turn, so the MACs must match the turn count); mode,
+  // strategy or pack, difficulty and curveball come from the token
   const verified = verifySession(body, body.messages);
   if ("error" in verified) return verified.error;
   const { claims } = verified;
@@ -699,6 +726,10 @@ async function handleDebrief(body: DebriefRequest, ip: string, receivedAt: numbe
     return NextResponse.json({ error: SESSION_INVALID }, { status: 400 });
   }
   const mode = sessionMode(claims);
+  // Personal games are always six turns; Client conversations four to six
+  if (!isFinishedTurnCount(turns, mode)) {
+    return NextResponse.json({ error: "Invalid conversation history" }, { status: 400 });
+  }
   const curveball = getServerCurveballById(claims.curveballId);
   const scenario = scenarioOf(body);
 
@@ -746,7 +777,9 @@ async function handleDebrief(body: DebriefRequest, ip: string, receivedAt: numbe
   const hasPrepContent = prepPlan && (prepPlan.batna.trim() || prepPlan.walkAway.trim() || prepPlan.openingStrategy.trim());
 
   // In Client conversations the transcript, the prompt and the request all call the other side
-  // the client. The same builder makes the offline eval's request (tests/eval).
+  // the client, and a game the user wrapped up before turn 6 is graded on its own turns (the
+  // builder reads the count from the transcript and tells the judge the user wrapped up). The
+  // same builder makes the offline eval's request (tests/eval).
   const debriefResult = await client.messages.create(
     debriefRequest(
       {

@@ -203,3 +203,43 @@ describe("sanitizeReplayOrigin", () => {
     expect(sanitizeReplayOrigin([origin], "personal", false)).toBeNull();
   });
 });
+
+describe("restoreForReplay: a Client conversation the user wrapped up", () => {
+  /** The first `turns` turns of finished(): a game wrapped up on turn `turns`. */
+  const wrapped = (turns: number): FinishedGame => {
+    const g = finished();
+    return {
+      ...g,
+      messages: g.messages.slice(0, turns * 2),
+      replyMacs: g.replyMacs.slice(0, turns),
+      momentumHistory: g.momentumHistory.slice(0, turns + 1),
+      stanceReasons: g.stanceReasons.slice(0, turns),
+    };
+  };
+
+  it.each([
+    [4, 1],
+    [4, 4],
+    [5, 2],
+    [5, 5],
+  ])("a %i-turn game replays from turn %i (opened)", (turns, k) => {
+    const r = restoreForReplay(wrapped(turns), k, true);
+    expect(r).not.toBeNull();
+    expect(r!.turnNumber).toBe(k - 1);
+    expect(r!.replyMacs).toEqual(finished().replyMacs.slice(0, k - 1));
+    expect(r!.momentumHistory).toEqual(finished().momentumHistory.slice(0, k));
+  });
+
+  it("refuses a turn after the game's last, and a game of fewer than four turns", () => {
+    expect(restoreForReplay(wrapped(4), 5, true)).toBeNull();
+    expect(restoreForReplay(wrapped(5), 6, false)).toBeNull();
+    expect(restoreForReplay(wrapped(3), 2, false)).toBeNull();
+  });
+
+  it("refuses a wrapped-up game whose MACs, messages or readings disagree on the count", () => {
+    const g = wrapped(4);
+    expect(restoreForReplay({ ...g, replyMacs: finished().replyMacs.slice(0, 5) }, 2, false)).toBeNull();
+    expect(restoreForReplay({ ...g, messages: finished().messages.slice(0, 10) }, 2, false)).toBeNull();
+    expect(restoreForReplay({ ...g, momentumHistory: finished().momentumHistory }, 2, false)).toBeNull();
+  });
+});

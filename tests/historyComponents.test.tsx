@@ -259,6 +259,16 @@ describe("SessionCard summary row", () => {
     expect(renderToStaticMarkup(<SessionCard session={scored()} />)).not.toContain('data-testid="earlier-scoring-tag"');
   });
 
+  it("tags a Client conversation the user wrapped up, and nothing else", () => {
+    const turns = (n: number) => Array.from({ length: n }, (_, i) => ({ turnNumber: i + 1, userMessage: `u${i}`, aiResponse: `a${i}`, momentum: 50 }));
+    const wrapped = renderToStaticMarkup(<SessionCard session={scored({ mode: "client", turns: turns(4) })} />);
+    expect(wrapped).toContain('data-testid="wrapped-up-tag"');
+    expect(text(wrapped)).toContain("Wrapped up at turn 4");
+    for (const s of [scored({ mode: "client", turns: turns(6) }), scored({ mode: "personal", turns: turns(4) }), scored()]) {
+      expect(renderToStaticMarkup(<SessionCard session={s} />)).not.toContain('data-testid="wrapped-up-tag"');
+    }
+  });
+
   it("omits the takeaway line when there is none", () => {
     const html = renderToStaticMarkup(<SessionCard session={session({ debrief: { ...session().debrief, keyTakeaway: "" } })} />);
     expect(html).not.toContain('data-testid="session-takeaway"');

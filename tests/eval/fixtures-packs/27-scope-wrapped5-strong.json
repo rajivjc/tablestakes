@@ -1,0 +1,55 @@
+{
+  "id": "scope-wrapped5-strong",
+  "synthetic": true,
+  "packId": "scope-creep",
+  "tier": "strong",
+  "difficulty": "medium",
+  "packRank": 2,
+  "rationale": "Wrapped up after turn 5. Asks what the portal must do at launch, reflects the must-haves and the fixed date, states the cost and the risk plainly, offers two options that both keep the launch with a priced change request, and closes with dates for the send, signature and start. Skips the scoping questions the six-turn strong game asks.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Quick one: the portal should be easy to add while you're in there, right?"
+    },
+    {
+      "role": "user",
+      "content": "Glad you asked before we got further, Riley. Before I answer, what would the partners need the portal to do when the site goes live?"
+    },
+    {
+      "role": "assistant",
+      "content": "Clients need to log in and see their project documents. It's small. I assumed it was part of the build."
+    },
+    {
+      "role": "user",
+      "content": "So what matters at launch is a secure login and a place to see documents, and the date is fixed because of the industry event. Have I got that right?"
+    },
+    {
+      "role": "assistant",
+      "content": "Exactly. The launch date can't move."
+    },
+    {
+      "role": "user",
+      "content": "Then I'll be plain about it: the full portal is around three weeks of work and isn't in the signed scope, so adding it now would put the launch at risk."
+    },
+    {
+      "role": "assistant",
+      "content": "Other agencies would just do this."
+    },
+    {
+      "role": "user",
+      "content": "I'd rather protect your launch. Two options: a simple login and document view before launch for $12,000 on a change request, or the full portal as a second phase straight after the event. Both keep the date."
+    },
+    {
+      "role": "assistant",
+      "content": "Twelve thousand for the simple version I can find. The rest can wait."
+    },
+    {
+      "role": "user",
+      "content": "Good. I'll send the change request with the $12,000 and the timeline by Tuesday; if it's signed by Thursday, the team starts on Monday and the launch date holds."
+    },
+    {
+      "role": "assistant",
+      "content": "Send it Tuesday. I'll get it signed this week."
+    }
+  ]
+}

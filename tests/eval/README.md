@@ -159,9 +159,10 @@ reaches the judge differently: the scenario is the pack's briefing, the counterp
 client profile, and the transcript opens with the client's line (`Client (Opening): …`). This set
 measures that path.
 
-`fixtures-packs/*.json`: 24 **synthetic** transcripts, each `{id, synthetic, packId, tier,
-difficulty, expectedRank | pair, rationale, messages}`, where `messages` is the pack's opening line
-(role assistant), then six user turns and six client replies. Each pack has three opening lines
+`fixtures-packs/*.json`: 28 **synthetic** transcripts, each `{id, synthetic, packId, tier,
+difficulty, expectedRank | pair | packRank, rationale, messages}`, where `messages` is the pack's
+opening line (role assistant), then six user turns and six client replies (four or five of each in
+a wrapped-up game, below). Each pack has three opening lines
 (the server picks one per game); every fixture uses the pack's first line (`openingLines[0]`).
 The loader accepts any of the three, so a fixture written with another line would also load.
 
@@ -173,6 +174,14 @@ The loader accepts any of the three, so a fixture written with another line woul
   objection), positions worse (discount at signing), closing better (scope creep). As in the
   preset set, the client's next line is unchanged, so a variant can read slightly off at that
   point; it is the user's line that is measured.
+- 4 wrapped-up games (Client conversations can end from turn 4): a strong and a weak game of 4
+  turns in the renewal pack and of 5 turns in the scope-creep pack, the last client reply closing
+  the conversation. Each has `packRank` (its place among the pack's ranked games, six-turn and
+  wrapped-up together, 1 = best) instead of `expectedRank`: a shorter game shows less, so it is
+  ranked within its own pack and kept out of rho and the inversions, which stay over the six-turn
+  games. The loader refuses a wrapped-up game without `packRank` or with `expectedRank`, a
+  `packRank` on a six-turn game, two equal ranks in a pack, and a rank that puts a strong game
+  below a mediocre one (or a mediocre below a weak one). Minimal pairs stay six turns.
 - `difficulty` (easy or medium) records the tier the conversation was written for. It does not
   reach the judge: the debrief prompt carries no difficulty, so it has no effect on grading.
 - The client's replies keep to the pack's hidden limits and levers (`lib/server/packs.ts`): the
@@ -180,13 +189,16 @@ The loader accepts any of the three, so a fixture written with another line woul
   original: `tests/evalFixtures.test.ts` checks they reuse no rubric example, no preset fixture
   line and no sentence of the pack's own text.
 
-**Matching production.** The loader refuses a fixture whose first message is not one of its
+**Matching production.** The loader accepts 9, 11 or 13 messages (the opening, then 4 to 6
+turns) in this set, 12 in the presets set. It refuses a fixture whose first message is not one of its
 pack's opening lines exactly (the route answers such a debrief with a 400), a Hard fixture without
 a curveball (a Hard game always has one), and a curveball or a plan in this set: it grades plain
 pack games, as published, and those fixtures belong in `EVAL_SET=packs-context` (below). Each request is built by
 `debriefRequest(packDebriefContext(pack), messages)` from `lib/server/debrief.ts`, the same
 builder the route uses; `tests/api-negotiate.test.ts` checks that the route's request for a pack
-debrief equals it and is byte-identical to the request before the builder was shared. Then the
+debrief equals it and is byte-identical to the request before the builder was shared (and pins
+the wrapped-up requests, 4 and 5 turns, for every pack). For a wrapped-up game the builder adds one
+line to the context (the user chose to wrap up after turn n) and asks for n annotations. Then the
 same extraction, parser and quote verification as above.
 
 **Extra figures** (per run file, in a per-pack table and in the summary):
@@ -200,12 +212,18 @@ same extraction, parser and quote verification as above.
   message (the user echoed the client's words, which several fixtures do) is the user's evidence; it
   is counted apart as `alsoInUserLines`, not as a quote of the opening
 - **fixtures with no overall**: fixtures where every run observed fewer than 2 competencies
+- **wrapped-up games**: per pack with one, its ranked games in the labelled order with their mean
+  overall, and whether the means fall in that order (strictly); per wrapped-up game, its turns,
+  mean, mean competencies observed, and whether it lands on its tier's side of the pack's six-turn
+  mediocre game (strong above, weak below)
 - the prompt SHA-256 is that of one pack's judge prompt (`promptSha256Pack` names it); the prompt
   differs per pack, since it carries the pack's briefing and profile
 
-Rho is over the 18 ranked fixtures; inversions over every (weak run, strong run) pair.
+Rho is over the 18 ranked six-turn fixtures; inversions over every (weak run, strong run) pair of
+those.
 
-**Cost.** `EVAL_RUNS=10` is 240 calls: about $2.10 typical and $4.50 upper bound at $1/$5 per
+**Cost.** `EVAL_RUNS=10` is 280 calls with the wrapped-up games (240 before them): about $2.40
+typical and $5.20 upper bound at $1/$5 per
 million tokens (the harness prints the estimate for the current fixtures and prices).
 
 **Live run, 13 December 2026** (`EVAL_SET=packs EVAL_MODE=client EVAL_RUNS=10`, 240 calls, 0 call
@@ -226,7 +244,7 @@ about $2.35): `scope-strong` 89 on every run (3/3/2/2/3/3), every other fixture 
 verbatim 1,730/1,730; 0% inversions of 3,600 pairs; rho 0.892; minimal pairs 4/6; order within the
 pack 5 of 6 (`qbr` still ties at 42); no fixture without an overall. These are the figures on
 `/about`. An earlier re-run attempt stopped at 68 of 240 calls when the account's API credit ran
-out (STATUS row 65).
+out (STATUS row 65). Both runs predate the wrapped-up games: the live run on them is pending.
 
 ## Client packs with a curveball or a plan (`EVAL_SET=packs-context`)
 

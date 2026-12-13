@@ -79,6 +79,14 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/A replay is practice: it is saved under the original and does not count toward your averages, trend or patterns\./);
   });
 
+  it("says Client games can end from turn 4 and what that does to the evidence, with the wrapped-up eval still pending", () => {
+    expect(text).toMatch(/In Client conversations you can end the game from turn 4: your message on that turn is your last, the client answers once, and the review follows\./);
+    expect(text).toMatch(/fewer skills are likely to be observed, and with fewer than 2 there is no overall score/);
+    expect(text).toContain("Personal games always run six turns.");
+    expect(text).toMatch(/the judge is told you chose to end it there/);
+    expect(text).toMatch(/The live run on them is pending, so there are no figures for them yet\./);
+  });
+
   it("says what the score is not", () => {
     expect(text).toContain("Practice feedback, not a performance rating.");
     expect(text).toContain("Not for hiring, promotion or performance decisions about anyone.");

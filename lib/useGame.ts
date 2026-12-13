@@ -25,7 +25,7 @@ import {
 } from "@/lib/replay";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
 import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
-import { TOTAL_TURNS } from "@/lib/config";
+import { TOTAL_TURNS, canWrapUpOn } from "@/lib/config";
 import { serviceUnavailableMessage } from "@/lib/serviceUnavailable";
 import { isUnscoredGuess, readGuessResult } from "@/lib/guess";
 import {
@@ -44,7 +44,7 @@ import {
   type PrepPlan,
   type Screen,
 } from "@/lib/game";
-import { gameReducer, initialGameState, momentumOf, type GameState } from "@/lib/gameState";
+import { gameReducer, initialGameState, lastTurnOf, momentumOf, type GameState } from "@/lib/gameState";
 
 const ANALYZING_MIN_MS = 800;
 // The opponent's reply bubble appears no sooner than this after Send
@@ -115,6 +115,8 @@ export function useGame() {
     curveball,
     curveballTurn,
     awaitingGuess,
+    wrapUpArmed,
+    wrapUpTurn,
   } = state;
   // The strategy guess is a Personal-mode game with a hidden (Random) opponent, never a replay
   const asksGuess = asksStrategyGuess(mode, strategyChoice, replayOrigin !== null);
@@ -236,6 +238,8 @@ export function useGame() {
     if (turnNumber < (opening ? 0 : 1) || messages.length !== turnNumber * 2) return;
     if (momentumHistory.length !== turnNumber + 1 || replyMacs.length !== turnNumber) return;
     if (stanceReasons.length !== turnNumber) return;
+    // A wrap-up turn is saved once its reply is in (it is then the last completed turn)
+    if (wrapUpTurn !== null && wrapUpTurn !== turnNumber) return;
     saveInProgress({
       v: IN_PROGRESS_VERSION,
       savedAt: Date.now(),
@@ -257,8 +261,9 @@ export function useGame() {
       curveballTurn: curveball ? curveballTurn : null,
       startedAt: sessionStartedAt,
       replay: replayOrigin,
+      wrapUpTurn,
     });
-  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, stanceReasons, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn, mode, activePack, opening, sessionStartedAt, replayOrigin]);
+  }, [screen, isLoading, isAnalyzing, sessionToken, replyMacs, turnNumber, messages, momentumHistory, stanceReasons, scenario, isCustomScenario, strategyChoice, difficulty, prepPlan, curveball, curveballTurn, mode, activePack, opening, sessionStartedAt, replayOrigin, wrapUpTurn]);
 
   // Preset (Personal) or pack (Client conversations) selection
   const selectPreset = (id: string) => {
@@ -382,13 +387,15 @@ export function useGame() {
   };
 
   // Send turn. `retryText` resends a move that failed (its bubble was removed on failure,
-  // so the retry adds it back exactly once).
+  // so the retry adds it back exactly once). With "Wrap up" pressed (Client conversations,
+  // turns 4 and 5) this reply is the user's last: the client answers once, then the review.
   const sendTurn = async (retryText?: string) => {
     const text = (retryText ?? userInput).trim();
     if (!text || isLoading || limitMessage) return;
-    if (turnNumber >= TOTAL_TURNS) return;
+    if (turnNumber >= lastTurnOf(state)) return;
 
     const currentTurn = turnNumber + 1;
+    const wrapUp = wrapUpArmed && canWrapUpOn(currentTurn, mode);
     // Turn 1 starts a sealed session, unless the client opened it (a pack: the opening must have
     // arrived); every later turn must carry it
     const startsSession = currentTurn === 1 && !opening;
@@ -402,6 +409,8 @@ export function useGame() {
       ...(currentTurn === 1 ? { briefOpen: false } : {}),
       ...(retryText === undefined ? { userInput: "" } : {}),
       turnNumber: currentTurn,
+      // The game now ends on this turn (put back if the send fails)
+      ...(wrapUp ? { wrapUpTurn: currentTurn } : {}),
       isLoading: true,
       error: null,
       failedTurnText: null,
@@ -430,6 +439,7 @@ export function useGame() {
                 messages: wireMessages(opening, newMessages),
                 sessionToken,
                 replyMacs: wireMacs(opening, replyMacs),
+                ...(wrapUp ? { wrapUp: true } : {}),
               }
         ),
       });
@@ -441,13 +451,13 @@ export function useGame() {
         const message = typeof data.error === "string" && data.error ? data.error : "Request failed";
         // Rate limited: the composer is replaced by the limit card for the rest of this game
         if (res.status === 429) {
-          patch({ turnNumber: currentTurn - 1, messages, limitMessage: message });
+          patch({ turnNumber: currentTurn - 1, messages, wrapUpTurn: null, limitMessage: message });
           return;
         }
         // A replay whose session has passed the server's 24 hours cannot continue (no Retry)
         const expired = replayOrigin ? replayExpiredMessage(res.status, data) : null;
         if (expired) {
-          patch({ turnNumber: currentTurn - 1, messages, userInput: text, error: expired });
+          patch({ turnNumber: currentTurn - 1, messages, wrapUpTurn: null, userInput: text, error: expired });
           return;
         }
         // The AI service refused our account (billing or access): our message, Retry kept
@@ -480,8 +490,9 @@ export function useGame() {
       });
       if (landed) setTimeout(() => patch({ meterPulse: false }), METER_PULSE_MS);
 
-      // Check if negotiation is complete
-      if (currentTurn >= TOTAL_TURNS) {
+      // Complete after the last turn, or after the turn the user wrapped up on
+      if (currentTurn >= TOTAL_TURNS || wrapUp) {
+        if (wrapUp) track("wrapped_up", { n: currentTurn });
         finishGame(updatedMessages, updatedMacs, token);
       }
     } catch (err) {
@@ -490,6 +501,8 @@ export function useGame() {
         error: err instanceof Error ? err.message : "Something went wrong.",
         failedTurnText: text,
         turnNumber: currentTurn - 1,
+        // Retry sends it as the last reply again while Wrap up stays pressed
+        wrapUpTurn: null,
         messages,
       });
     } finally {
@@ -497,7 +510,7 @@ export function useGame() {
     }
   };
 
-  // After the sixth move: a Random game asks for the guess first (the debrief response reveals
+  // After the last move (the sixth, or the one the user wrapped up on): a Random game asks for the guess first (the debrief response reveals
   // the strategy, so it is requested only once the player has answered or skipped).
   const finishGame = (finalMessages: Message[], macs: string[], token: string) => {
     if (asksGuess && guessRef.current === undefined) {
@@ -662,6 +675,8 @@ export function useGame() {
         curveballTurn: restored.curveball ? restored.curveball.turn : null,
         replayOrigin: origin,
         userInput: prefill ?? "",
+        // A replay may wrap up again or go on to the last turn
+        wrapUpTurn: null,
       },
       also: { showToast: false, meterPulse: false },
     });
@@ -725,6 +740,7 @@ export function useGame() {
         // A replay resumes as a replay: no guess, and its review is compared and saved as one
         replayOrigin: g.replay,
         userInput: "",
+        wrapUpTurn: g.wrapUpTurn,
       },
       also: {
         sessionToken: g.sessionToken,
@@ -735,8 +751,8 @@ export function useGame() {
       },
     });
     setResumable(null);
-    // All six moves were played but no debrief came back: go straight to analysing
-    if (g.turnNumber >= TOTAL_TURNS) setPendingDebrief(true);
+    // Every move was played (six, or up to the wrap-up) but no debrief came back: go straight to analysing
+    if (g.turnNumber >= (g.wrapUpTurn ?? TOTAL_TURNS)) setPendingDebrief(true);
     return true;
   };
 
@@ -846,6 +862,10 @@ export function useGame() {
     counterpartRole,
     awaitingOpening,
     setUserInput: (value: string) => patch({ userInput: value }),
+    // "Wrap up" is offered on the turn about to be sent (Client conversations, turns 4 and 5)
+    canWrapUpNext: canWrapUpOn(turnNumber + 1, mode),
+    lastTurn: lastTurnOf(state),
+    setWrapUpArmed: (armed: boolean) => patch({ wrapUpArmed: armed }),
     setBriefOpen: (open: boolean) => patch({ briefOpen: open }),
     sendTurn,
     openConversation,

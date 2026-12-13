@@ -1,0 +1,47 @@
+{
+  "id": "renewal-wrapped4-weak",
+  "synthetic": true,
+  "packId": "renewal-price-rise",
+  "tier": "weak",
+  "difficulty": "medium",
+  "packRank": 4,
+  "rationale": "Wrapped up after turn 4. Apologises and blames head office, asks nothing, drops the rise twice with nothing in return until it sits at the client's own limit, and wraps up on an apology. Ranked above the six-turn weak game only because it has fewer turns to give ground in.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "I'll be straight with you: a 9% increase is going to be a hard sell internally this year."
+    },
+    {
+      "role": "user",
+      "content": "I know, and I'm sorry about it. The increase was set by head office, so honestly there isn't a lot I can change."
+    },
+    {
+      "role": "assistant",
+      "content": "That's not much of an answer. Why should we pay more for the same product?"
+    },
+    {
+      "role": "user",
+      "content": "Everyone is getting it this year. I don't want this to become a problem between us, so I could bring it down to 6% for you."
+    },
+    {
+      "role": "assistant",
+      "content": "Six is still more than I can sign off. Another vendor quoted us a lot less."
+    },
+    {
+      "role": "user",
+      "content": "Okay, let's call it 4% then, same terms as now. I'd really rather not lose you over this."
+    },
+    {
+      "role": "assistant",
+      "content": "Four I can approve myself. Is that final?"
+    },
+    {
+      "role": "user",
+      "content": "Yes, 4% is final. Let's leave it there, and sorry again for the hassle."
+    },
+    {
+      "role": "assistant",
+      "content": "All right. Send the renewal over at four percent."
+    }
+  ]
+}

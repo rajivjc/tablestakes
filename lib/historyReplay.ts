@@ -10,7 +10,7 @@
  * plays on in the same sealed session, never asks the strategy guess, and its review is
  * compared and saved under the original, as a replay from the live review is.
  */
-import { TOTAL_TURNS } from "./config";
+import { isFinishedTurnCount } from "./config";
 import { CURVEBALLS } from "./curveballs";
 import { DIFFICULTIES } from "./difficulty";
 import { IN_PROGRESS_VERSION, isValidInProgress, type InProgressGame, type InProgressMessage } from "./inProgress";
@@ -47,7 +47,8 @@ function openedSession(session: SessionResult): boolean {
 
 /** What History offers for replaying `session` at time `now`. */
 export function historyReplayAvailability(session: SessionResult, now = Date.now()): HistoryReplayAvailability {
-  if (!session.scorecard || session.turns.length !== TOTAL_TURNS) return { kind: "none" };
+  // A finished game: six turns, or four or five in a Client conversation the user wrapped up
+  if (!session.scorecard || !isFinishedTurnCount(session.turns.length, sessionModeOf(session))) return { kind: "none" };
   const sealed = session.sealedSession;
   if (sealed) {
     return sessionTooOldToReplay(sealed.startedAt, now)
@@ -134,6 +135,8 @@ export function historyReplayGame(session: SessionResult, fromTurn: number, now 
       beforeLevels: levelsOf(session.scorecard.competencies),
       strategyId,
     },
+    // The replay may wrap up again or go on to the last turn
+    wrapUpTurn: null,
   };
   return isValidInProgress(game, now) ? { ok: true, game } : { ok: false, message: REPLAY_UNAVAILABLE };
 }

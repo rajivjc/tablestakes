@@ -2039,7 +2039,7 @@ describe("sealed sessions", () => {
     mockAll("Let's keep talking.");
     const game = await play(3);
     saveInProgress({
-      v: 6,
+      v: 7,
       savedAt: Date.now(),
       mode: "personal",
       packId: null,
@@ -2059,6 +2059,7 @@ describe("sealed sessions", () => {
       curveballTurn: null,
       startedAt: Date.now(),
       replay: null,
+      wrapUpTurn: null,
     });
     const restored = JSON.parse(JSON.stringify(loadInProgress()));
     expect(restored).not.toBeNull();
@@ -2814,7 +2815,7 @@ describe("the client opens a pack's conversation (open)", () => {
       for (const played of [0, 2]) {
         const game = await playOpened(played);
         saveInProgress({
-          v: 6,
+          v: 7,
           savedAt: Date.now(),
           mode: "client",
           packId: PACK,
@@ -2834,6 +2835,7 @@ describe("the client opens a pack's conversation (open)", () => {
           curveballTurn: null,
           startedAt: Date.now(),
           replay: null,
+          wrapUpTurn: null,
         });
         const restored = loadInProgress();
         if (!restored) throw new Error("snapshot did not load");
@@ -2881,6 +2883,207 @@ describe("the client opens a pack's conversation (open)", () => {
   });
 });
 
+describe("wrap up from turn 4 (Client conversations)", () => {
+  const PACK = "scope-creep";
+  type Msg = { role: "user" | "assistant"; content: string };
+
+  function mockAll() {
+    mockCreate.mockImplementation(async (args: CreateArgs) => {
+      if (args.max_tokens === MOMENTUM_TOKENS) return text('{"score":60,"reason":"Client heard the trade."}');
+      if (args.max_tokens === MAX_TOKENS.debrief) return text(JSON.stringify(DEBRIEF_JSON));
+      return text(JSON.stringify({ message: "Fine, send it over." }));
+    });
+  }
+
+  /**
+   * A Client conversation through the route: a pack (opened first) or a custom scenario. Turns
+   * 1..n, the last one sent with `wrapUp` when given; each address gets its own session budget.
+   */
+  async function playClient(n: number, opts: { custom?: string; wrapUpOn?: number; ip?: string } = {}) {
+    const ip = opts.ip ?? "198.51.100.40";
+    const where = opts.custom ? { scenario: opts.custom } : { packId: PACK };
+    const messages: Msg[] = [];
+    const macs: string[] = [];
+    let token = "";
+    if (!opts.custom) {
+      const json = await (await POST(makeRequest({ type: "open", mode: "client", packId: PACK, difficulty: "medium" }, { ip }))).json();
+      token = json.sessionToken;
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    for (let t = 1; t <= n; t++) {
+      messages.push({ role: "user", content: `Ask ${t}` });
+      const body =
+        t === 1 && opts.custom
+          ? { type: "turn", mode: "client", ...where, difficulty: "medium", turnNumber: 1, messages }
+          : { type: "turn", ...where, turnNumber: t, messages, sessionToken: token, replyMacs: macs, ...(opts.wrapUpOn === t ? { wrapUp: true } : {}) };
+      const res = await POST(makeRequest(body, { ip }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      if (t === 1 && opts.custom) token = json.sessionToken;
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    return { where, messages, macs, token, ip };
+  }
+
+  const debrief = (g: Awaited<ReturnType<typeof playClient>>, over: Record<string, unknown> = {}) =>
+    POST(
+      makeRequest(
+        { type: "debrief", ...g.where, isCustomScenario: !!(g.where as { scenario?: string }).scenario, messages: g.messages, sessionToken: g.token, replyMacs: g.macs, ...over },
+        { ip: g.ip }
+      )
+    );
+
+  /** The last turn's negotiator prompt. */
+  const lastNegotiatorSystem = () => callArgs().filter((a) => a.max_tokens !== MOMENTUM_TOKENS).at(-1)!.system;
+
+  it.each([4, 5])("a wrap-up on turn %i tells the client it is the final exchange (that turn of that many)", async (n) => {
+    mockAll();
+    const g = await playClient(n, { wrapUpOn: n, ip: "198.51.100.41" });
+    const system = lastNegotiatorSystem();
+    expect(system).toContain(`This is turn ${n} of ${n}. This is the final exchange.`);
+    expect(g.messages).toHaveLength(1 + n * 2);
+  });
+
+  it("without wrapUp, turn 4 is still turn 4 of 6", async () => {
+    mockAll();
+    await playClient(4);
+    expect(lastNegotiatorSystem()).toContain("This is turn 4 of 6.");
+    expect(lastNegotiatorSystem()).not.toContain("This is the final exchange.");
+  });
+
+  it.each([
+    ["on turn 3", { turn: 3, wrapUp: true }],
+    ["not a boolean", { turn: 4, wrapUp: "yes" }],
+    ["as 1", { turn: 4, wrapUp: 1 }],
+  ])("refuses wrapUp %s before any model call", async (_label, c) => {
+    mockAll();
+    const g = await playClient(c.turn - 1);
+    mockCreate.mockClear();
+    const messages = [...g.messages, { role: "user", content: "Last one." }];
+    const res = await POST(makeRequest({ type: "turn", ...g.where, turnNumber: c.turn, messages, sessionToken: g.token, replyMacs: g.macs, wrapUp: c.wrapUp }, { ip: g.ip }));
+    expect(res.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses wrapUp in a Personal game, and accepts wrapUp: false as a normal turn", async () => {
+    mockTurnReplies('{"message":"No."}', '{"score":50}');
+    const personal = await POST(makeRequest(turnBody({ turnNumber: 4, wrapUp: true })));
+    expect(personal.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+    const normal = await POST(makeRequest(turnBody({ turnNumber: 4, wrapUp: false })));
+    expect(normal.status).toBe(200);
+    expect(negotiatorArgs().system).toContain("This is turn 4 of 6.");
+  });
+
+  it.each([4, 5, 6])("accepts a %i-turn pack debrief; the judge is told how many turns and who ended it", async (n) => {
+    mockAll();
+    const g = await playClient(n, { wrapUpOn: n < 6 ? n : undefined, ip: `198.51.100.${50 + n}` });
+    mockCreate.mockClear();
+    const res = await debrief(g);
+    expect(res.status).toBe(200);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    const body = callArgs()[0];
+    // The same request the packs eval builds for that transcript
+    expect(body).toEqual(debriefRequest(packDebriefContext(getServerPackById(PACK)!), g.messages));
+    const words = { 4: "Four", 5: "Five", 6: "Six" }[n];
+    expect(body.system).toContain(`${words} turns cannot show everything`);
+    const template = Array.from({ length: n }, (_, i) => `"Turn ${i + 1}: ..."`).join(", ");
+    expect(body.system).toContain(`"annotations": [${template}]`);
+    if (n < 6) {
+      expect(body.system).toContain(`The user chose to wrap up after turn ${n}, so the conversation has ${n} turns. The client did not end it.`);
+    } else {
+      expect(body.system).not.toContain("wrap up");
+    }
+    const json = await res.json();
+    // Annotations are kept for the turns played only; quotes of later turns cannot verify
+    expect(json.annotations.length).toBeLessThanOrEqual(n);
+    for (const c of json.scorecard.competencies) for (const e of c.evidence) expect(e.turn).toBeLessThanOrEqual(n);
+  });
+
+  it("accepts a 4-turn debrief of a custom client scenario", async () => {
+    mockAll();
+    const g = await playClient(4, { custom: "You're the account lead. The client wants the launch moved up a month.", wrapUpOn: 4, ip: "198.51.100.60" });
+    mockCreate.mockClear();
+    const res = await debrief(g);
+    expect(res.status).toBe(200);
+    expect(callArgs()[0].system).toContain("The user chose to wrap up after turn 4");
+  });
+
+  it.each([
+    ["3 turns", 3],
+    ["7 turns", 7],
+  ])("refuses a client debrief of %s before any model call", async (_label, n) => {
+    mockAll();
+    const g = await playClient(Math.min(n, 6), { ip: "198.51.100.61" });
+    let messages = g.messages;
+    let macs = g.macs;
+    if (n < 4) {
+      messages = g.messages.slice(0, 1 + n * 2);
+      macs = g.macs.slice(0, 1 + n);
+    } else {
+      messages = [...g.messages, { role: "user", content: "Ask 7" }, { role: "assistant", content: "Reply 7" }];
+      macs = [...g.macs, g.macs[g.macs.length - 1]];
+    }
+    mockCreate.mockClear();
+    const res = await debrief({ ...g, messages, macs });
+    expect(res.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a 4- or 5-turn Personal debrief before any model call (Personal games are six turns)", async () => {
+    mockAll();
+    for (const n of [4, 5]) {
+      const messages = debriefMessages().slice(0, n * 2);
+      const res = await POST(makeRequest(debriefBody({ messages })));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Invalid conversation history" });
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a debrief whose MACs do not match its turn count", async () => {
+    mockAll();
+    const g = await playClient(5, { ip: "198.51.100.62" });
+    const four = g.messages.slice(0, 1 + 4 * 2);
+    mockCreate.mockClear();
+    // Four turns sent with five turns' MACs, and with three
+    expect((await debrief({ ...g, messages: four, macs: g.macs })).status).toBe(400);
+    expect((await debrief({ ...g, messages: four, macs: g.macs.slice(0, 4) })).status).toBe(400);
+    // Five turns' MACs in the wrong order
+    const swapped = [g.macs[0], g.macs[1], g.macs[2], g.macs[3], g.macs[5], g.macs[4]];
+    expect((await debrief({ ...g, macs: swapped })).status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+    // The matching four turns verify
+    expect((await debrief({ ...g, messages: four, macs: g.macs.slice(0, 5) })).status).toBe(200);
+  });
+
+  it("a replay from a turn of a wrapped-up game may go on to turn 6, or wrap up again", async () => {
+    mockAll();
+    const g = await playClient(4, { wrapUpOn: 4, ip: "198.51.100.63" });
+    expect((await debrief(g)).status).toBe(200);
+    for (const wrapAgain of [false, true]) {
+      // Replay from turn 3: keep the opening and turns 1-2
+      const messages = g.messages.slice(0, 1 + 2 * 2);
+      const macs = g.macs.slice(0, 1 + 2);
+      const last = wrapAgain ? 5 : 6;
+      for (let t = 3; t <= last; t++) {
+        messages.push({ role: "user", content: `Replay ${t}` });
+        const res = await POST(
+          makeRequest({ type: "turn", ...g.where, turnNumber: t, messages, sessionToken: g.token, replyMacs: macs, ...(wrapAgain && t === last ? { wrapUp: true } : {}) }, { ip: g.ip })
+        );
+        expect(res.status).toBe(200);
+        const json = await res.json();
+        messages.push({ role: "assistant", content: json.message });
+        macs.push(json.replyMac);
+      }
+      const res = await debrief({ ...g, messages, macs });
+      expect(res.status).toBe(200);
+    }
+  });
+});
+
 /**
  * The requests the offline evals reuse (tests/eval): the body the SDK receives for a pack debrief,
  * a Personal debrief with a prep plan and a curveball, every client drill and a Personal drill.
@@ -2908,16 +3111,18 @@ describe("requests shared with the evals (byte-identical)", () => {
    * `session` seals more claims (a Hard game's curveball and its turn); `prepPlan` goes with the
    * debrief request, as the page sends a "Plan first" plan.
    */
-  async function packDebrief(packId: string, session: Partial<SessionClaims> = {}, prepPlan?: Record<string, string>) {
+  async function packDebrief(packId: string, session: Partial<SessionClaims> = {}, prepPlan?: Record<string, string>, turns = 6) {
     mockAll();
     const claims: SessionClaims = { ...newSessionClaims({ mode: "client", packId }, "medium", "")!, openingIndex: 0, ...session };
     const opening = getServerPackById(packId)!.openingLines[0];
     const opened = { sessionToken: sealSession(claims)!, message: opening, replyMac: openingMac(claims.sid, opening)! };
     const messages: Msg[] = [{ role: "assistant", content: opened.message }];
     const macs: string[] = [opened.replyMac];
-    for (let t = 1; t <= 6; t++) {
+    for (let t = 1; t <= turns; t++) {
       messages.push({ role: "user", content: `Ask ${t}` });
-      const r = await (await POST(makeRequest({ type: "turn", packId, turnNumber: t, messages, sessionToken: opened.sessionToken, replyMacs: macs }))).json();
+      // A game shorter than six turns is wrapped up on its last turn, as the page sends it
+      const wrapUp = turns < 6 && t === turns ? { wrapUp: true } : {};
+      const r = await (await POST(makeRequest({ type: "turn", packId, turnNumber: t, messages, sessionToken: opened.sessionToken, replyMacs: macs, ...wrapUp }))).json();
       messages.push({ role: "assistant", content: r.message });
       macs.push(r.replyMac);
     }
@@ -2957,6 +3162,22 @@ describe("requests shared with the evals (byte-identical)", () => {
       bodies.push(body);
     }
     expect(await sha(bodies)).toBe(PACK_DEBRIEF_SHA);
+  });
+
+  it("a wrapped-up pack debrief, 4 and 5 turns, for every pack (what EVAL_SET=packs sends for its 4- and 5-turn fixtures)", async () => {
+    const bodies = [];
+    for (const turns of [4, 5]) {
+      for (const pack of CLIENT_PACKS) {
+        const { body, messages } = await packDebrief(pack.id, {}, undefined, turns);
+        expect(messages).toHaveLength(1 + turns * 2);
+        expect(body.system).toContain(`The user chose to wrap up after turn ${turns}`);
+        // What the packs eval sends for a wrapped-up fixture of this pack
+        expect(body).toEqual(debriefRequest(packDebriefContext(getServerPackById(pack.id)!), messages));
+        bodies.push(body);
+      }
+    }
+    expect(bodies).toHaveLength(12);
+    expect(await sha(bodies)).toBe(PACK_WRAPPED_DEBRIEF_SHA);
   });
 
   it("a Hard pack debrief with its curveball, for every curveball (what EVAL_SET=packs-context sends)", async () => {
@@ -3031,6 +3252,7 @@ describe("requests shared with the evals (byte-identical)", () => {
 });
 
 const PACK_DEBRIEF_SHA = "b450529c6028f7c202cc33e6c83a3ebc19ab14a0df5ede53942a2cead5181f02";
+const PACK_WRAPPED_DEBRIEF_SHA = "612d080e2d9855df2722ae5c9c71d7d7e0137b9c3438a24a75494f1d43507ff2";
 const PACK_HARD_DEBRIEF_SHA = "ff36e9c77479243efaebc30db4b7aac8fd8a7c0dd9d1dbccdce0e77787723833";
 const PACK_PLAN_DEBRIEF_SHA = "5ee7fccf2a1a13339f74a998c31e26d5d8108ef03739b13aaeb558e0e7691649";
 const PERSONAL_DEBRIEF_SHA = "b81253fc69b0cd5f21a645219638e9c9a1aebda3a6517dfa5ac028e74e594610";

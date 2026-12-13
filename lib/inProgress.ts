@@ -18,6 +18,10 @@
  * where it came from, for its comparison, and the strategy already revealed). v2 to v5 read with
  * no start time and no replay.
  *
+ * v7: the turn the user wrapped up on (`wrapUpTurn`, Client conversations only): that turn's
+ * reply was the client's last, so a reload after it goes straight to the review. v2 to v6 read
+ * as not wrapped up (null).
+ *
  * The snapshot holds the sealed session (the opaque token and one reply MAC per
  * completed turn) exactly as the server issued it. It never holds a Random game's
  * strategy or an unplayed curveball: the browser does not know them.
@@ -25,7 +29,7 @@
 import { STRATEGIES } from "./strategies";
 import { DIFFICULTIES, type Difficulty } from "./difficulty";
 import { CURVEBALLS } from "./curveballs";
-import { TOTAL_TURNS } from "./config";
+import { TOTAL_TURNS, canWrapUpOn } from "./config";
 import { isMode, type Mode } from "./modes";
 import { getPackById } from "./packs";
 import { cleanStanceReason } from "./momentum";
@@ -53,10 +57,10 @@ export const TOKEN_PATTERN = /^s1\.[A-Za-z0-9_-]{40,1000}$/;
 export const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 /** The snapshot version written now. */
-export const IN_PROGRESS_VERSION = 6;
+export const IN_PROGRESS_VERSION = 7;
 
 export interface InProgressGame {
-  v: 6;
+  v: 7;
   /** When the snapshot was written (ms since the epoch). */
   savedAt: number;
   mode: Mode;
@@ -82,7 +86,7 @@ export interface InProgressGame {
    * none), cleaned with cleanStanceReason. One per completed turn.
    */
   stanceReasons: (string | null)[];
-  /** Completed turns, 1..6 (0..6 in an opened game). */
+  /** Completed turns, 1..6 (0..6 in an opened game; at most `wrapUpTurn` when wrapped up). */
   turnNumber: number;
   /** The sealed session token from turn 1, or from the opening (opaque to the browser). */
   sessionToken: string;
@@ -98,12 +102,17 @@ export interface InProgressGame {
   startedAt: number | null;
   /** A replay in progress: where it came from (lib/replay.ts). Null for a game. */
   replay: ReplayOrigin | null;
+  /**
+   * Client conversations: the turn the user wrapped up on (4 or 5), saved once its reply is in,
+   * so it equals `turnNumber`; the game then only waits for its review. Null otherwise.
+   */
+  wrapUpTurn: number | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Validate a snapshot. Only v6 is a valid InProgressGame; loadInProgress also upgrades v2 to v5. */
+/** Validate a snapshot. Only v7 is a valid InProgressGame; loadInProgress also upgrades v2 to v6. */
 export function isValidInProgress(v: unknown, now = Date.now()): v is InProgressGame {
   if (!isObj(v) || v.v !== IN_PROGRESS_VERSION) return false;
   if (!isMode(v.mode)) return false;
@@ -118,8 +127,9 @@ export function isValidInProgress(v: unknown, now = Date.now()): v is InProgress
 
 /**
  * Older snapshots, upgraded so a reload can still resume them: v2 (before modes) is a Personal
- * game with no pack, v2 and v3 (before stance reasons were kept) have no reasons, and v2 to v4
- * (before the client opened a pack's conversation) are not opened. A v4 client-pack game is left
+ * game with no pack, v2 and v3 (before stance reasons were kept) have no reasons, v2 to v4
+ * (before the client opened a pack's conversation) are not opened, v2 to v5 have no start time
+ * and no replay, and v2 to v6 are not wrapped up. A v4 client-pack game is left
  * as it is, which fails validation and is discarded: its session has no opening, so the server
  * would refuse its next turn. A snapshot's reasons are cleaned again; a reasons list that does
  * not match the turns reads as no reasons rather than discarding the game.
@@ -141,7 +151,11 @@ export function upgradeInProgress(v: unknown): unknown {
   }
   if (game.v === 5) {
     if ("startedAt" in game || "replay" in game) return v;
-    game = { ...game, v: IN_PROGRESS_VERSION, startedAt: null, replay: null };
+    game = { ...game, v: 6, startedAt: null, replay: null };
+  }
+  if (game.v === 6) {
+    if ("wrapUpTurn" in game) return v;
+    game = { ...game, v: IN_PROGRESS_VERSION, wrapUpTurn: null };
   }
   if (game.v !== IN_PROGRESS_VERSION) return game;
   const turns = typeof game.turnNumber === "number" && Number.isInteger(game.turnNumber) && game.turnNumber > 0 ? game.turnNumber : 0;
@@ -214,6 +228,11 @@ function isValidBody(v: Record<string, unknown>, now: number): boolean {
     const replay = sanitizeReplayOrigin(v.replay, v.mode, v.opened);
     if (!replay || t < replay.fromTurn - 1) return false;
     if (isObj(v.replay) && v.replay.strategyId === undefined) return false;
+  }
+  // A wrapped-up game is saved once the wrap-up turn's reply is in: a Client conversation at
+  // that turn (4 or 5)
+  if (v.wrapUpTurn !== null) {
+    if (!isMode(v.mode) || typeof v.wrapUpTurn !== "number" || !canWrapUpOn(v.wrapUpTurn, v.mode) || v.wrapUpTurn !== t) return false;
   }
   return true;
 }

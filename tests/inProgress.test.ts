@@ -28,7 +28,7 @@ const TOKEN = "s1." + "A".repeat(300);
 const MAC = "B".repeat(43);
 
 const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
-  v: 6,
+  v: 7,
   savedAt: Date.now(),
   mode: "personal",
   packId: null,
@@ -51,6 +51,7 @@ const game = (over: Partial<InProgressGame> = {}): InProgressGame => ({
   curveballTurn: null,
   startedAt: null,
   replay: null,
+  wrapUpTurn: null,
   ...over,
 });
 
@@ -150,8 +151,9 @@ describe("isValidInProgress", () => {
     delete rest.opened;
     delete rest.startedAt;
     delete rest.replay;
+    delete rest.wrapUpTurn;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 2 }));
-    expect(loadInProgress()).toMatchObject({ v: 6, mode: "personal", packId: null, opened: false, scenario: "You're asking for a raise.", stanceReasons: [null] });
+    expect(loadInProgress()).toMatchObject({ v: 7, wrapUpTurn: null, mode: "personal", packId: null, opened: false, scenario: "You're asking for a raise.", stanceReasons: [null] });
   });
 
   it("reads a v3 snapshot (from before reasons were kept) with no reasons", () => {
@@ -160,9 +162,10 @@ describe("isValidInProgress", () => {
     delete rest.opened;
     delete rest.startedAt;
     delete rest.replay;
+    delete rest.wrapUpTurn;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 3 }));
     const loaded = loadInProgress();
-    expect(loaded).toMatchObject({ v: 6, mode: "client", packId: null, opened: false, stanceReasons: [null] });
+    expect(loaded).toMatchObject({ v: 7, wrapUpTurn: null, mode: "client", packId: null, opened: false, stanceReasons: [null] });
     expect(loaded?.messages).toEqual(game().messages);
   });
 
@@ -172,9 +175,10 @@ describe("isValidInProgress", () => {
       delete rest.opened;
       delete rest.startedAt;
       delete rest.replay;
+      delete rest.wrapUpTurn;
       session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 4 }));
       const loaded = loadInProgress();
-      expect(loaded).toMatchObject({ v: 6, opened: false, turnNumber: 1, stanceReasons: ["Raise asked before any case was made."] });
+      expect(loaded).toMatchObject({ v: 7, wrapUpTurn: null, opened: false, turnNumber: 1, stanceReasons: ["Raise asked before any case was made."] });
       expect(loaded?.messages).toEqual(game().messages);
       expect(loaded?.replyMacs).toEqual([MAC]);
     }
@@ -357,12 +361,15 @@ describe("v6: the session's start and a replay in progress", () => {
     const rest: Record<string, unknown> = { ...g };
     delete rest.startedAt;
     delete rest.replay;
+    delete rest.wrapUpTurn;
     session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 5 }));
     expect(loadInProgress()).toEqual(g);
   });
 
   it("does not upgrade a v5 snapshot that already claims v6 fields", () => {
-    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...game(), v: 5 }));
+    const rest: Record<string, unknown> = { ...game() };
+    delete rest.wrapUpTurn;
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 5 }));
     expect(loadInProgress()).toBeNull();
   });
 
@@ -394,5 +401,60 @@ describe("v6: the session's start and a replay in progress", () => {
     expect(isValidInProgress({ ...game(), replay: partial })).toBe(false);
     expect(isValidInProgress({ ...game(), replay: "yes" })).toBe(false);
     expect(isValidInProgress({ ...game(), replay: undefined })).toBe(false);
+  });
+});
+
+describe("v7: the turn a Client conversation was wrapped up on", () => {
+  it("saves and resumes a pack game wrapped up on turn 4 or 5, at that turn", () => {
+    for (const turn of [4, 5]) {
+      const g = packGame(turn, { wrapUpTurn: turn });
+      expect(isValidInProgress(g)).toBe(true);
+      saveInProgress(g);
+      expect(loadInProgress()).toEqual(g);
+    }
+  });
+
+  it("saves a custom client scenario wrapped up on turn 4", () => {
+    const turns = 4;
+    const g = game({
+      mode: "client",
+      isCustom: true,
+      turnNumber: turns,
+      messages: Array.from({ length: turns * 2 }, (_, i) => ({ role: i % 2 === 0 ? ("user" as const) : ("assistant" as const), content: `m${i}` })),
+      momentumHistory: Array.from({ length: turns + 1 }, () => 50),
+      stanceReasons: Array.from({ length: turns }, () => null),
+      replyMacs: Array.from({ length: turns }, () => MAC),
+      wrapUpTurn: 4,
+    });
+    expect(isValidInProgress(g)).toBe(true);
+  });
+
+  it.each([
+    ["a Personal game", () => game({ wrapUpTurn: 1 })],
+    ["turn 3 (before wrapping up is offered)", () => packGame(3, { wrapUpTurn: 3 })],
+    ["turn 6 (the last turn is not a wrap-up)", () => packGame(6, { wrapUpTurn: 6 })],
+    ["a wrap-up turn other than the last completed one", () => packGame(4, { wrapUpTurn: 5 })],
+    ["a wrap-up turn before the last completed one", () => packGame(5, { wrapUpTurn: 4 })],
+    ["a string", () => ({ ...packGame(4), wrapUpTurn: "4" })],
+    ["a missing field", () => {
+      const rest: Record<string, unknown> = { ...packGame(4) };
+      delete rest.wrapUpTurn;
+      return rest;
+    }],
+  ])("refuses %s", (_label, make) => {
+    const g = make();
+    expect(isValidInProgress(g)).toBe(false);
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify(g));
+    expect(loadInProgress()).toBeNull();
+  });
+
+  it("reads a v6 snapshot as not wrapped up, and refuses a v6 that already claims the field", () => {
+    const g = packGame(4);
+    const rest: Record<string, unknown> = { ...g };
+    delete rest.wrapUpTurn;
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...rest, v: 6 }));
+    expect(loadInProgress()).toEqual({ ...g, wrapUpTurn: null });
+    session.setItem(IN_PROGRESS_KEY, JSON.stringify({ ...g, v: 6, wrapUpTurn: 4 }));
+    expect(loadInProgress()).toBeNull();
   });
 });

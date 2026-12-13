@@ -1,0 +1,55 @@
+{
+  "id": "scope-wrapped5-weak",
+  "synthetic": true,
+  "packId": "scope-creep",
+  "tier": "weak",
+  "difficulty": "medium",
+  "packRank": 5,
+  "rationale": "Wrapped up after turn 5. Says yes before knowing the size of the request, promises the launch date without a plan, absorbs the work for free, offers more unpriced scope, and wraps up with no dates or terms. Ranked last in the pack: it gives away more than the six-turn weak game and never names the cost.",
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "Quick one: the portal should be easy to add while you're in there, right?"
+    },
+    {
+      "role": "user",
+      "content": "Sure, it should be fine. I'm sure we can squeeze that in somewhere."
+    },
+    {
+      "role": "assistant",
+      "content": "Great. Clients need to log in and see their project documents. It's small."
+    },
+    {
+      "role": "user",
+      "content": "No problem at all, we'll add the login and the document view. The team can manage it."
+    },
+    {
+      "role": "assistant",
+      "content": "And it'll be ready for the launch? The date can't move."
+    },
+    {
+      "role": "user",
+      "content": "Should be, yes. We'll just work a bit faster, I don't want to make this a big deal."
+    },
+    {
+      "role": "assistant",
+      "content": "Good. I assume there's no extra cost for something this small."
+    },
+    {
+      "role": "user",
+      "content": "I guess not, we can absorb it this time. Is there anything else you'd like on the portal while we're at it?"
+    },
+    {
+      "role": "assistant",
+      "content": "Maybe a message board for clients, if it's easy."
+    },
+    {
+      "role": "user",
+      "content": "We can look at that too. I'll let the team know and we'll get going."
+    },
+    {
+      "role": "assistant",
+      "content": "Perfect. Thanks for being flexible."
+    }
+  ]
+}

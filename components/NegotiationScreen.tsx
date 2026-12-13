@@ -40,6 +40,7 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
       prepPlan,
       curveball,
       curveballTurn,
+      wrapUpArmed,
     },
     isClient,
     activePack,
@@ -48,6 +49,9 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
     awaitingOpening,
     setUserInput,
     setBriefOpen,
+    canWrapUpNext,
+    lastTurn,
+    setWrapUpArmed,
     sendTurn,
     openConversation,
     requestDebrief,
@@ -72,6 +76,8 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
   };
 
   const completedTurns = Math.max(0, momentumHistory.length - 1);
+  // "Wrap up" pressed on a turn that offers it: this reply ends the conversation
+  const wrapUp = canWrapUpNext && wrapUpArmed;
   const lastDelta = lastDeltaOf(momentumHistory);
   // Whether the brief shows the plan's two lines (alternative, walk-away). Deliberately not
   // lib/game.ts planHasContent, which also counts the opening strategy for the debrief and save.
@@ -84,10 +90,10 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
 
   // Focus input after AI responds
   useEffect(() => {
-    if (!isLoading && turnNumber < TOTAL_TURNS) {
+    if (!isLoading && turnNumber < lastTurn) {
       inputRef.current?.focus();
     }
-  }, [isLoading, turnNumber]);
+  }, [isLoading, turnNumber, lastTurn]);
 
   // Bring the debrief failure card into view
   useEffect(() => {
@@ -232,7 +238,7 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
       )}
 
       {/* Input area */}
-      {turnNumber < TOTAL_TURNS && !isAnalyzing && !limitMessage && (
+      {turnNumber < lastTurn && !isAnalyzing && !limitMessage && (
         <div className="border-t border-subtle/30 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           {error && (
             <div className="flex items-center gap-3 mb-2">
@@ -277,14 +283,36 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
               disabled={!userInput.trim() || isLoading || awaitingOpening}
               className="btn-primary px-4 py-3 rounded-xl text-sm shrink-0 disabled:bg-none disabled:bg-subtle disabled:text-gray-300 disabled:!opacity-100"
             >
-              {turnNumber === TOTAL_TURNS - 1 ? (isClient ? "Final reply" : "Final move") : "Send"}
+              {turnNumber === TOTAL_TURNS - 1 || wrapUp ? (isClient ? "Final reply" : "Final move") : "Send"}
             </button>
           </div>
-          <div className="mt-2 space-y-1">
-            <p data-testid="reply-length-hint" className="text-[11px] text-muted">
-              Two or three sentences is enough.
-            </p>
-            <VoiceStatus speech={speech} />
+          <div className="mt-2 flex items-start gap-3">
+            <div className="flex-1 min-w-0 space-y-1">
+              <p data-testid="reply-length-hint" className="text-[11px] text-muted">
+                Two or three sentences is enough.
+              </p>
+              {wrapUp && (
+                <p data-testid="wrap-up-note" aria-live="polite" className="text-[11px] text-gray-300">
+                  This is your last reply. The client answers once, then the review.
+                </p>
+              )}
+              <VoiceStatus speech={speech} />
+            </div>
+            {/* Client conversations, turns 4 and 5: end with this reply instead of going to 6 */}
+            {canWrapUpNext && (
+              <button
+                type="button"
+                data-testid="wrap-up-toggle"
+                aria-pressed={wrapUp}
+                onClick={() => setWrapUpArmed(!wrapUp)}
+                disabled={isLoading}
+                className={`shrink-0 min-h-[44px] px-3 rounded-lg text-xs font-mono uppercase tracking-wide border transition-colors disabled:opacity-50 ${
+                  wrapUp ? "border-accent/60 text-accent bg-accent/10" : "border-subtle text-gray-300 hover:border-muted"
+                }`}
+              >
+                Wrap up
+              </button>
+            )}
           </div>
         </div>
       )}

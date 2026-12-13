@@ -72,6 +72,14 @@ describe("POST /api/events", () => {
     });
   });
 
+  it("stores wrapped_up with its turn only", async () => {
+    expect((await route.POST(req({ e: "wrapped_up", p: { n: 5 } }))).status).toBe(204);
+    expect(JSON.parse(String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
+      p_event: "wrapped_up",
+      p_props: '{"n":5}',
+    });
+  });
+
   it("stores api_error with kind open (a failed client pack opening)", async () => {
     expect((await route.POST(req({ e: "api_error", p: { kind: "open" } }))).status).toBe(204);
     expect(JSON.parse(String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
@@ -95,6 +103,9 @@ describe("POST /api/events", () => {
     ["a kind on rate_limited", { e: "rate_limited", p: { kind: "open" } }],
     ["a replay from turn 7", { e: "replay_started", p: { mode: "client", from_turn: 7 } }],
     ["a replay carrying text", { e: "replay_completed", p: { mode: "client", from_turn: 2, line: "I need 170K" } }],
+    ["a wrap-up on turn 6", { e: "wrapped_up", p: { n: 6 } }],
+    ["a wrap-up on turn 3", { e: "wrapped_up", p: { n: 3 } }],
+    ["a wrap-up carrying the mode", { e: "wrapped_up", p: { n: 4, mode: "client" } }],
     ["voice_used carrying what was said", { e: "voice_used", p: { text: "I need 170K" } }],
     ["extra top-level key", { e: "history_opened", p: {}, id: "abc" }],
     ["missing props", { e: "history_opened" }],

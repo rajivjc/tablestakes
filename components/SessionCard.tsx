@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { isReplay, sessionModeOf, type SessionResult } from "@/lib/storage";
+import { isReplay, sessionModeOf, sessionTurnCount, wrappedUpAfter, type SessionResult } from "@/lib/storage";
 import { cleanStanceReason, formatDelta } from "@/lib/momentum";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import ScorecardView from "@/components/Scorecard";
@@ -125,6 +125,12 @@ export default function SessionCard({ session, onReplay }: SessionCardProps) {
                 Earlier scoring
               </span>
             )}
+            {wrappedUpAfter(session) !== null && (
+              // A Client conversation the user ended before turn 6
+              <span data-testid="wrapped-up-tag" className="text-[10px] font-mono px-1.5 py-0.5 rounded text-muted border border-subtle">
+                Wrapped up at turn {wrappedUpAfter(session)}
+              </span>
+            )}
             {session.curveballLabel && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-400/15 text-red-400">
                 {session.curveballLabel}
@@ -161,7 +167,7 @@ export default function SessionCard({ session, onReplay }: SessionCardProps) {
           {session.turns.length > 0 && (
             <div className="space-y-2">
               <p className="text-xs font-mono text-muted tracking-wider uppercase">Delivery</p>
-              <ToneCard profile={toneForSession(session.turns)} turns={TOTAL_TURNS} />
+              <ToneCard profile={toneForSession(session.turns)} turns={sessionTurnCount(session)} />
             </div>
           )}
         </div>

@@ -47,7 +47,9 @@ const firstSentence = (text) => { const m = String(text).match(/^.*?[.?!](?=\s|$
 const STUB_OVERALL = 67;
 function stubDebrief(messages) {
   const users = messages.filter(m => m.role === 'user').map(m => m.content);
-  const q = (t) => firstSentence(users[Math.min(t, users.length) - 1] || '');
+  // A wrapped-up client game has 4 or 5 turns: a later turn's evidence falls on its last turn
+  const at = (t) => Math.min(t, users.length);
+  const q = (t) => firstSentence(users[at(t) - 1] || '');
   // A replayed turn 4 that answers the objection (PR10 smoke) lifts objections from weak to competent
   const answered = /^Replay turn 4:/.test(users[3] || '') ? 2 : 1;
   return {
@@ -57,13 +59,13 @@ function stubDebrief(messages) {
       { id: 'value', level: 2, evidence: [{ turn: 1, quote: q(1) }], why: 'Tied the number to market data.' },
       { id: 'objections', level: answered, evidence: [{ turn: 4, quote: q(4) }], why: 'Repeated the number instead of answering the freeze.' },
       { id: 'positions', level: 3, evidence: [{ turn: 1, quote: q(1) }, { turn: 2, quote: q(2) }], why: 'Specific anchor, held, backed by an alternative.' },
-      { id: 'closing', level: 2, evidence: [{ turn: 6, quote: q(6) }], why: 'Restated the ask but set no next step.' },
+      { id: 'closing', level: 2, evidence: [{ turn: at(6), quote: q(6) }], why: 'Restated the ask but set no next step.' },
     ],
     rewrites: [{ turn: 4, original: q(4), better: 'I hear the freeze. If base is fixed this cycle, then 170K from January, in writing today, works for me.', competency: 'objections' }],
     nextTime: 'Answer the objection before restating your number.',
-    languageFlags: [{ turn: 5, quote: q(5), issue: 'Pressure claim: be ready to show the offer if asked.' }] },
+    languageFlags: [{ turn: at(5), quote: q(5), issue: 'Pressure claim: be ready to show the offer if asked.' }] },
     overallScore: STUB_OVERALL, observed: 4,
-    annotations: Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: You anchored clearly but conceded a little early.`),
+    annotations: Array.from({ length: users.length }, (_, i) => `Turn ${i + 1}: You anchored clearly but conceded a little early.`),
   };
 }
 const prepAdherence = { planAdherence: { score: 68, assessment: 'You mostly stuck to the plan but drifted past your walk-away point on turn 5.', stuckTo: ['Opened at 170K as planned', 'Cited the competing offer'], deviations: ['Accepted 148K, below your stated 150K floor'] } };
@@ -200,8 +202,13 @@ await page.route('**/api/negotiate', async route => {
         return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: SESSION_INVALID }) });
       }
     }
+    // Wrap up (PR19): a boolean, from turn 4, Client conversations only, as the real route checks
+    if ('wrapUp' in b && (typeof b.wrapUp !== 'boolean' || (b.wrapUp && (b.turnNumber < 4 || sess.mode !== 'client')))) {
+      apiCalls.push(`turn ${b.turnNumber} -> 400 (wrapUp)`);
+      return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Invalid request' }) });
+    }
     lastSession = sess;
-    apiCalls.push(`turn ${b.turnNumber} diff=${sess.difficulty} strat=${sess.packId ? 'pack:' + sess.packId : sess.strategyId}${sess.mode === 'client' ? ' client' : ''}${sess.hidden ? ' (sealed)' : ''} hist=${b.messages.length} macs=${(b.replyMacs || []).length}${forced ? ' -> ' + forced : ''}`);
+    apiCalls.push(`turn ${b.turnNumber}${b.wrapUp ? ' WRAP' : ''} diff=${sess.difficulty} strat=${sess.packId ? 'pack:' + sess.packId : sess.strategyId}${sess.mode === 'client' ? ' client' : ''}${sess.hidden ? ' (sealed)' : ''} hist=${b.messages.length} macs=${(b.replyMacs || []).length}${forced ? ' -> ' + forced : ''}`);
     if (forced === 429) return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ error: LIMIT_TEXT }) });
     if (forced === 'outage') return outage(route);
     if (forced) return route.fulfill({ status: forced, contentType: 'application/json', body: JSON.stringify({ error: 'Something went wrong.' }) });
@@ -219,8 +226,11 @@ await page.route('**/api/negotiate', async route => {
   if (b.type === 'debrief') {
     const forced = debriefStatuses.shift();
     const sess = stubSessions.get(b.sessionToken);
-    const macsOk = sess && macsMatch(sess, b.messages, b.replyMacs, 6) && b.messages.length === 12 + (sess.opened ? 1 : 0);
-    apiCalls.push(`debrief prepPlan=${b.prepPlan ? 'YES' : '-'} guess=${'guess' in b ? b.guess : '-'} delay=${debriefDelay}${macsOk ? '' : ' -> 400 (session)'}${forced ? ' -> ' + forced : ''}`);
+    // A finished game: 6 turns, or 4 to 6 in Client conversations (wrapped up from turn 4)
+    const debriefTurns = Array.isArray(b.messages) && sess ? Math.floor((b.messages.length - (sess.opened ? 1 : 0)) / 2) : 0;
+    const turnsOk = sess && (sess.mode === 'client' ? debriefTurns >= 4 && debriefTurns <= 6 : debriefTurns === 6);
+    const macsOk = turnsOk && macsMatch(sess, b.messages, b.replyMacs, debriefTurns) && b.messages.length === debriefTurns * 2 + (sess.opened ? 1 : 0);
+    apiCalls.push(`debrief turns=${debriefTurns} prepPlan=${b.prepPlan ? 'YES' : '-'} guess=${'guess' in b ? b.guess : '-'} delay=${debriefDelay}${macsOk ? '' : ' -> 400 (session)'}${forced ? ' -> ' + forced : ''}`);
     if (!macsOk) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: SESSION_INVALID }) });
     await new Promise(r => setTimeout(r, debriefDelay));
     // 'expired': the real route's answer for a session past its 24 hours
@@ -394,9 +404,12 @@ const watchReveal = () => page.evaluate(() => new Promise(resolve => {
   setTimeout(done, 15000);
 }));
 
+const wrapTogglesSeen = {};
 async function play6(tag, opts = {}) {
   let watcher = null;
   for (let t = 1; t <= 6; t++) {
+    // PR19: before turns 4 and 5 a Client conversation offers Wrap up; play6 plays Personal games
+    if (t === 4 || t === 5) wrapTogglesSeen[tag] = (wrapTogglesSeen[tag] ?? 0) + await page.getByTestId('wrap-up-toggle').count();
     const ta = page.locator('textarea');
     await ta.last().fill(`Turn ${t}: I need 170K base. Market data for this scope puts it between 165 and 185, and I have a competing offer at 160.`);
     await page.keyboard.press('Enter');
@@ -722,6 +735,7 @@ debriefDelay = 3000;
 {
   const w = await play6('03-medium', { watch: true, overlayShot: true, wait: 1000 });
   rec('  reveal watcher: ' + JSON.stringify(w));
+  assert(wrapTogglesSeen['03-medium'] === 0, `WU0. a Personal game shows no Wrap up control before turns 4 and 5 ${JSON.stringify(wrapTogglesSeen)}`);
   const ov = w.overlay;
   assert(ov && ov.x <= 0 && ov.y <= 0 && ov.w >= ov.vw && ov.h >= ov.vh && ov.status && ov.lineHidden === 'true' && w.lines.length >= 2,
     `R1. analysing overlay covers the viewport, announces only the main line, rotating line changed ${JSON.stringify({ ov, lines: w.lines })}`);
@@ -1657,9 +1671,9 @@ rec('── 9. Client conversation ──');
     await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
     const o1 = await opening();
     const opensAfter = allApiBodies.filter(b => b.type === 'open').length - opensBefore;
-    assert(snap0 && snap0.v === 6 && snap0.opened === true && snap0.turnNumber === 0 && snap0.messages.length === 1 && snap0.messages[0].role === 'assistant' && snap0.replyMacs.length === 1
+    assert(snap0 && snap0.v === 7 && snap0.opened === true && snap0.turnNumber === 0 && snap0.messages.length === 1 && snap0.messages[0].role === 'assistant' && snap0.replyMacs.length === 1
         && /Resume your conversation \(Move 1 of 6\)/.test(banner) && o1.bubbles.length === 1 && o1.line === o0.line && o1.label === 'Neutral' && o1.reasons === 0 && opensAfter === 1,
-      `CL2c. a reload right after the opening resumes it from the snapshot (v6, opened, 0 turns), with no second open request ${JSON.stringify({ snap0: snap0 && { v: snap0.v, opened: snap0.opened, t: snap0.turnNumber, m: snap0.messages.length, macs: snap0.replyMacs.length }, banner: banner.slice(0, 60), o1, opensAfter })}`);
+      `CL2c. a reload right after the opening resumes it from the snapshot (v7, opened, 0 turns), with no second open request ${JSON.stringify({ snap0: snap0 && { v: snap0.v, opened: snap0.opened, t: snap0.turnNumber, m: snap0.messages.length, macs: snap0.replyMacs.length }, banner: banner.slice(0, 60), o1, opensAfter })}`);
   }
   const stances = [], reasons = [];
   let watcher = null, sendLabel = null, leave = null, snapshot = null, axes = null, bubbleLabel = null, meterColours = null, resumed = null;
@@ -1713,10 +1727,10 @@ rec('── 9. Client conversation ──');
     `CL4. the evaluator's reason (≤12 words) shows under the meter after each turn ${JSON.stringify(reasons)}`);
   assert(/^Leave this conversation\? It won't be saved\./.test(leave) && sendLabel === 'Final reply' && bubbleLabel >= 1,
     `CL5. client wording: header "New session" confirm, "Final reply", the client's name on bubbles ${JSON.stringify({ leave, sendLabel, bubbleLabel })}`);
-  assert(snapshot && snapshot.v === 6 && snapshot.mode === 'client' && snapshot.packId === 'renewal-price-rise' && snapshot.strategyChoice === 'random' && snapshot.isCustom === false
+  assert(snapshot && snapshot.v === 7 && snapshot.mode === 'client' && snapshot.packId === 'renewal-price-rise' && snapshot.strategyChoice === 'random' && snapshot.isCustom === false
       && snapshot.opened === true && snapshot.messages.length === 5 && snapshot.messages[0].content === PACK_OPENINGS['renewal-price-rise'] && snapshot.replyMacs.length === 3
       && JSON.stringify(snapshot.stanceReasons) === JSON.stringify([stanceReason(1), stanceReason(2)]),
-    `CL6. the in-progress snapshot (v6) keeps the mode, pack, the opening (first message and MAC) and each turn's stance reason ${JSON.stringify(snapshot && { v: snapshot.v, mode: snapshot.mode, packId: snapshot.packId, opened: snapshot.opened, m: snapshot.messages.length, macs: snapshot.replyMacs.length, strategyChoice: snapshot.strategyChoice, reasons: snapshot.stanceReasons })}`);
+    `CL6. the in-progress snapshot (v7) keeps the mode, pack, the opening (first message and MAC) and each turn's stance reason ${JSON.stringify(snapshot && { v: snapshot.v, mode: snapshot.mode, packId: snapshot.packId, opened: snapshot.opened, m: snapshot.messages.length, macs: snapshot.replyMacs.length, strategyChoice: snapshot.strategyChoice, reasons: snapshot.stanceReasons })}`);
   assert(resumed && resumed.beforeResume === 0 && resumed.reason === stanceReason(3) && resumed.label === 'Neutral',
     `CL6b. after a reload mid-game, the resumed meter shows the last turn's stance reason again ${JSON.stringify(resumed)}`);
   await page.waitForTimeout(3400);
@@ -1816,6 +1830,62 @@ rec('── 9. Client conversation ──');
   }
 }
 
+// ── PR19: wrap up from turn 4 (Client conversations) ──
+rec('── 9b. Wrap up from turn 4 ──');
+{
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.getByRole('button', { name: 'Medium', exact: true }).click(); await page.waitForTimeout(100);
+  await setPlanFirst(false);
+  await page.getByRole('button', { name: /Renewal with a price rise/ }).click(); await page.waitForTimeout(150);
+  turnIdx = 0; turnBodies = []; momentumByTurn = { 1: 30, 2: 44, 3: 52, 4: 61 }; debriefDelay = 600;
+  const eventsBefore = eventBodies.length;
+  const debriefsBefore = allApiBodies.filter(b => b.type === 'debrief').length;
+  await page.getByRole('button', { name: 'Start conversation', exact: true }).click(); await page.waitForTimeout(700);
+  const togglesBefore = [];
+  for (let t = 1; t <= 3; t++) {
+    togglesBefore.push(await page.getByTestId('wrap-up-toggle').count());
+    await page.locator('textarea').last().fill(`Wrap turn ${t}: what would a defensible renewal look like for your board?`);
+    await page.keyboard.press('Enter'); await page.waitForTimeout(850);
+  }
+  // Before turn 4: the control shows, off by default, a 44px target; arming it marks the reply as the last
+  const toggle = page.getByTestId('wrap-up-toggle');
+  const off = { shown: await toggle.isVisible(), pressed: await toggle.getAttribute('aria-pressed'), note: await page.getByTestId('wrap-up-note').count(),
+    label: (await page.getByTestId('send-button').textContent()).trim(), box: await toggle.boundingBox() };
+  await toggle.click(); await page.waitForTimeout(200);
+  const on = { pressed: await toggle.getAttribute('aria-pressed'), note: ((await page.getByTestId('wrap-up-note').textContent().catch(() => '')) || '').trim(),
+    label: (await page.getByTestId('send-button').textContent()).trim() };
+  assert(togglesBefore.every(n => n === 0) && off.shown && off.pressed === 'false' && off.note === 0 && off.label !== 'Final reply' && off.box && off.box.height >= 44 && off.box.width >= 44
+      && on.pressed === 'true' && on.note === 'This is your last reply. The client answers once, then the review.' && on.label === 'Final reply',
+    `WU1. a client pack offers Wrap up from turn 4 only (none before turns 1-3); armed, Send reads "Final reply" and a note says the client answers once ${JSON.stringify({ togglesBefore, off, on })}`);
+  await check('wrap up / armed at turn 4'); await shot('13f-wrap-up-armed');
+  const snapArmed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tablestakes-inprogress') || 'null'));
+  await page.locator('textarea').last().fill('Wrap turn 4: then let us agree the two-year lock today and I will send the paperwork by Friday.');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(850 + 600 + 1800);
+  const turn4 = turnBodies.at(-1);
+  const debriefBody = allApiBodies.filter(b => b.type === 'debrief').slice(debriefsBefore);
+  const rows = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="turn-row-"]')].map(r => r.dataset.testid));
+  const line = ((await page.getByTestId('wrapped-up-line').textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+  const sess = await latestSession();
+  const snapAfter = await page.evaluate(() => sessionStorage.getItem('tablestakes-inprogress'));
+  const wrapEvents = eventBodies.slice(eventsBefore).filter(e => e.e === 'wrapped_up');
+  assert(snapArmed && snapArmed.v === 7 && snapArmed.wrapUpTurn === null && turn4 && turn4.turnNumber === 4 && turn4.wrapUp === true && turnBodies.length === 4
+      && debriefBody.length === 1 && debriefBody[0].messages.length === 9 && debriefBody[0].replyMacs.length === 5,
+    `WU2. the armed turn 4 is sent with wrapUp, and the review is requested right after the client's reply: 4 turns, 9 messages, 5 MACs ${JSON.stringify({ snap: snapArmed && { v: snapArmed.v, w: snapArmed.wrapUpTurn }, turn4: turn4 && { n: turn4.turnNumber, w: turn4.wrapUp }, turns: turnBodies.length, debrief: debriefBody.map(b => ({ m: b.messages.length, macs: b.replyMacs.length })) })}`);
+  assert(JSON.stringify(rows) === JSON.stringify(['turn-row-1', 'turn-row-2', 'turn-row-3', 'turn-row-4']) && line === 'You wrapped up after turn 4. Fewer turns can show fewer skills.'
+      && sess && sess.mode === 'client' && sess.turns.length === 4 && sess.momentum.length === 4 && snapAfter === null
+      && wrapEvents.length === 1 && JSON.stringify(wrapEvents[0].p) === '{"n":4}',
+    `WU3. the wrapped-up game reaches the review with 4 turn rows and says so; it is saved with 4 turns, the in-progress game is cleared, and one wrapped_up event (n 4) is sent ${JSON.stringify({ rows, line, saved: sess && { mode: sess.mode, turns: sess.turns.length, momentum: sess.momentum.length }, snapAfter, wrapEvents })}`);
+  await check('wrap up / review after 4 turns'); await shot('13g-wrap-up-review');
+  // History tags the game
+  await page.getByRole('button', { name: 'History' }).first().click(); await page.waitForTimeout(400);
+  const tag = ((await page.getByTestId('wrapped-up-tag').first().textContent().catch(() => '')) || '').trim();
+  assert(tag === 'Wrapped up at turn 4', `WU4. History tags the game "Wrapped up at turn 4" ("${tag}")`);
+  await check('wrap up / history'); await shot('13h-wrap-up-history');
+  momentumByTurn = {}; debriefDelay = 1500;
+  await reset();
+}
+
 // ── PR10: replay from the turning point ──
 rec('── 14. Replay from a turn ──');
 {
@@ -1860,10 +1930,10 @@ rec('── 14. Replay from a turn ──');
   const startedEvent = eventBodies.slice(ev0).find(e => e.e === 'replay_started');
   assert(restored.users.length === 3 && restored.them === 3 && /Replay from turn 4/.test(restored.banner) && restored.strategy === `They are playing ${STRATEGY_LABELS[actual]}.`
       && restored.input === '' && allApiBodies.length === bodiesBefore
-      && restored.snap && restored.snap.v === 6 && restored.snap.turnNumber === 3 && restored.snap.replay && restored.snap.replay.fromTurn === 4 && restored.snap.replay.of === original.id
+      && restored.snap && restored.snap.v === 7 && restored.snap.turnNumber === 3 && restored.snap.replay && restored.snap.replay.fromTurn === 4 && restored.snap.replay.of === original.id
       && restored.snap.replay.strategyId === actual && restored.snap.replyMacs.length === 3 && restored.snap.sessionToken === originalToken
       && startedEvent && JSON.stringify(startedEvent.p) === JSON.stringify({ mode: 'personal', from_turn: 4 }),
-    `RP2. "Replay from here" on turn 4 restores turns 1-3 (no request), shows the revealed strategy from the start, and saves a v6 snapshot naming the original ${JSON.stringify({ ...restored, snap: restored.snap && { v: restored.snap.v, t: restored.snap.turnNumber, replay: restored.snap.replay && { ...restored.snap.replay, beforeLevels: undefined }, macs: restored.snap.replyMacs.length } , startedEvent })}`);
+    `RP2. "Replay from here" on turn 4 restores turns 1-3 (no request), shows the revealed strategy from the start, and saves a v7 snapshot naming the original ${JSON.stringify({ ...restored, snap: restored.snap && { v: restored.snap.v, t: restored.snap.turnNumber, replay: restored.snap.replay && { ...restored.snap.replay, beforeLevels: undefined }, macs: restored.snap.replyMacs.length } , startedEvent })}`);
   await check('replay / restored at turn 4'); await shot('14b-replay-restored');
 
   // Play turns 4-6 again; turn 4 answers the objection
@@ -2024,7 +2094,7 @@ rec('── 14. Replay from a turn ──');
     const startedEvent = eventBodies.slice(ev0).find(e => e.e === 'replay_started');
     assert(restored.users.length === 4 && restored.them === 4 && /Replay from turn 5/.test(restored.banner) && restored.strategy === `They are playing ${STRATEGY_LABELS[actual]}.`
         && restored.input === '' && allApiBodies.length === bodiesBefore
-        && restored.snap && restored.snap.v === 6 && restored.snap.turnNumber === 4 && restored.snap.replay && restored.snap.replay.fromTurn === 5
+        && restored.snap && restored.snap.v === 7 && restored.snap.turnNumber === 4 && restored.snap.replay && restored.snap.replay.fromTurn === 5
         && restored.snap.replay.of === original.id && restored.snap.sessionToken === originalToken && restored.snap.replyMacs.length === 4
         && restored.snap.strategyChoice === 'random' && restored.snap.scenario === SALARY_BRIEFING
         && startedEvent && JSON.stringify(startedEvent.p) === JSON.stringify({ mode: 'personal', from_turn: 5 }),
@@ -2085,9 +2155,19 @@ rec('── 14. Replay from a turn ──');
     await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(700);
     await page.getByTestId('history-mode').getByRole('button', { name: 'Client conversations' }).click(); await page.waitForTimeout(300);
     const packSaved = await page.evaluate(() => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]')
-      .find(s => s.mode === 'client' && s.packId === 'renewal-price-rise' && typeof s.replayFromTurn !== 'number' && s.sealedSession));
+      .find(s => s.mode === 'client' && s.packId === 'renewal-price-rise' && typeof s.replayFromTurn !== 'number' && s.sealedSession && s.turns.length === 6));
+    // PR19: the game wrapped up at turn 4 (section 9b) offers its four turns only
+    {
+      const wrappedCard = page.locator('.session-card-enter', { hasText: 'Renewal with a price rise' })
+        .filter({ hasNot: page.getByTestId('replay-tag') }).filter({ has: page.getByTestId('wrapped-up-tag') }).first();
+      await wrappedCard.locator('button').first().click(); await page.waitForTimeout(400);
+      const wrappedRows = await wrappedCard.evaluate((el) => [...el.querySelectorAll('[data-testid^="replay-from-"]')].map(b => b.getAttribute('data-testid')));
+      await wrappedCard.locator('button').first().click(); await page.waitForTimeout(300);
+      assert(JSON.stringify(wrappedRows) === JSON.stringify([1, 2, 3, 4].map(n => `replay-from-${n}`)),
+        `RH5w. a pack game wrapped up at turn 4 offers "Replay from here" on its four turns only ${JSON.stringify(wrappedRows)}`);
+    }
     const packCard = page.locator('.session-card-enter', { hasText: 'Renewal with a price rise' })
-      .filter({ hasNot: page.getByTestId('replay-tag') }).first();
+      .filter({ hasNot: page.getByTestId('replay-tag') }).filter({ hasNot: page.getByTestId('wrapped-up-tag') }).first();
     await packCard.locator('button').first().click(); await page.waitForTimeout(400);
     const packRows = await packCard.evaluate((el) => [...el.querySelectorAll('[data-testid^="replay-from-"]')].map(b => b.getAttribute('data-testid')));
     assert(packSaved && packSaved.sealedSession.replyMacs.length === 7 && !('scenario' in packSaved.sealedSession)
@@ -2437,6 +2517,11 @@ for (const width of [375, 1280]) {
   pa.on('console', m => { if (m.type() === 'error') consoleErrors.push(`[about ${width}] ` + m.text()); });
   pa.on('pageerror', e => consoleErrors.push(`[about ${width}] pageerror: ` + e.message));
   await pa.goto(BASE + '/about#judge-testing', { waitUntil: 'networkidle' }); await pa.waitForTimeout(300);
+  // The jump to the anchor scrolls smoothly: wait until the section stops moving (up to 3 s)
+  await pa.waitForFunction(() => {
+    const top = Math.round(document.getElementById('judge-testing')?.getBoundingClientRect().top ?? -1);
+    const still = window.__abLastTop === top; window.__abLastTop = top; return still;
+  }, null, { polling: 150, timeout: 3000 }).catch(() => {});
   const a = await pa.evaluate(() => {
     const sec = (id) => { const el = document.getElementById(id); return el ? { top: Math.round(el.getBoundingClientRect().top), text: el.textContent.replace(/\s+/g, ' ') } : null; };
     return { assess: sec('assessment'), judge: sec('judge-testing'), sw: document.documentElement.scrollWidth, vw: innerWidth };

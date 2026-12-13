@@ -6,6 +6,7 @@ import type { Opening } from "@/lib/opening";
 import type { ReplayOrigin } from "@/lib/replay";
 import type { GuessResult } from "@/lib/guess";
 import type { DebriefData, DebriefFailure, Message, PrepPlan, Screen } from "@/lib/game";
+import { TOTAL_TURNS } from "@/lib/config";
 
 /** The momentum (or client stance) reading before the first turn. */
 export const START_MOMENTUM = 50;
@@ -61,6 +62,17 @@ export interface GameState {
   opening: Opening | null;
   openFailed: boolean;
 
+  /**
+   * Client conversations: "Wrap up" is pressed, so the next reply sent is the user's last
+   * (turns 4 and 5; lib/config.ts canWrapUpOn). Kept after a failed send, so Retry ends the game too.
+   */
+  wrapUpArmed: boolean;
+  /**
+   * The turn the game ends on because the user wrapped up (4 or 5), set when that reply is sent
+   * and cleared if it fails; null while the game runs to the last turn. The review follows its reply.
+   */
+  wrapUpTurn: number | null;
+
   prepPlan: PrepPlan | null;
   /** Curveball (Hard only), once it has landed. */
   curveball: Curveball | null;
@@ -97,6 +109,8 @@ export const initialGameState: GameState = {
   replayError: null,
   opening: null,
   openFailed: false,
+  wrapUpArmed: false,
+  wrapUpTurn: null,
   prepPlan: null,
   curveball: null,
   curveballTurn: null,
@@ -120,6 +134,8 @@ export interface RestoredConversation {
   curveballTurn: number | null;
   replayOrigin: ReplayOrigin | null;
   userInput: string;
+  /** A resumed game the user had wrapped up (its review only is left); null in a replay. */
+  wrapUpTurn: number | null;
 }
 
 /**
@@ -173,6 +189,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         debrief: null,
         opening: null,
         openFailed: false,
+        wrapUpArmed: false,
+        wrapUpTurn: null,
         screen: "negotiation",
         messages: [],
         turnNumber: 0,
@@ -206,6 +224,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         replayError: null,
         opening: null,
         openFailed: false,
+        wrapUpArmed: false,
+        wrapUpTurn: null,
         // An opening still on its way is dropped when it arrives
         ...(action.stopLoading ? { isLoading: false } : {}),
         prepPlan: null,
@@ -222,6 +242,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         ...state,
         ...NO_GUESS,
         ...action.conversation,
+        wrapUpArmed: false,
         debrief: null,
         error: null,
         debriefFailed: null,
@@ -246,6 +267,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       };
   }
 }
+
+/** The game's last turn: the one the user wrapped up on, else the sixth. */
+export const lastTurnOf = (state: Pick<GameState, "wrapUpTurn">): number => state.wrapUpTurn ?? TOTAL_TURNS;
 
 /** The meter's reading: the last of the history. */
 export const momentumOf = (state: Pick<GameState, "momentumHistory">): number =>

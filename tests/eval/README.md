@@ -215,8 +215,12 @@ the other five read as 0. Latency p50 10.9s, p95 12.7s. Published on `/about`; f
 `competencies` key six times, one entry each, and `JSON.parse` keeps only the last.
 `parseDebriefResponse` now joins them (`repeatedCompetencyEntries`); the saved reply re-parses to
 discovery 3, listening 3, value 2, objections 2, positions 3, closing 3, overall 89, 10 of 10
-quotes verified. A live re-run of the set after the fix stopped at 68 of 240 calls (API credit);
-the fixtures it reached scored exactly as before.
+quotes verified. **Re-run after the fix, 13 December 2026** (240 calls, 0 errors, 0 parse failures,
+about $2.35): `scope-strong` 89 on every run (3/3/2/2/3/3), every other fixture exactly as before;
+verbatim 1,730/1,730; 0% inversions of 3,600 pairs; rho 0.892; minimal pairs 4/6; order within the
+pack 5 of 6 (`qbr` still ties at 42); no fixture without an overall. These are the figures on
+`/about`. An earlier re-run attempt stopped at 68 of 240 calls when the account's API credit ran
+out (STATUS row 65).
 
 # Client drill grader eval
 

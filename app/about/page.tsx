@@ -201,7 +201,7 @@ const JUDGE_PACKS = {
   runsEach: 10,
   stats: [
     { value: "100%", label: "Same level on repeat runs" },
-    { value: "1,670 / 1,670", label: "Quotes passed the word check" },
+    { value: "1,730 / 1,730", label: "Quotes passed the word check" },
     { value: "0", label: "Weak scored above strong" },
     { value: "4 / 6", label: "Single-line changes moved" },
   ],
@@ -530,15 +530,17 @@ export default function AboutPage() {
                   skill, each opening with the pack&apos;s own first line from the client, as a pack
                   game does. The judge gave the same level on every repeat run, every quote passed the
                   word check, it never quoted the client&apos;s opening as the player&apos;s words, and
-                  its ranking agreed with the author&apos;s order at a rank correlation of 0.90.
+                  its ranking agreed with the author&apos;s order at a rank correlation of 0.89. The
+                  figures are from a second run the same day, after the fix described below.
                 </p>
                 <p>
-                  <span className="text-gray-200">What it found.</span> On the strong scope-creep
-                  conversation only closing came through, on every run, so that conversation got no
-                  overall score. The fault was in the app, not the judge: the judge had rated all six
-                  skills but repeated a heading in its reply, and the app kept only the last part. The
-                  app now reads such a reply in full; read again, the same reply scores 89 with all
-                  six skills rated. In the quarterly-review pack the mediocre and weak conversations tied
+                  <span className="text-gray-200">What it found.</span> In the first run, on the
+                  strong scope-creep conversation only closing came through, on every run, so that
+                  conversation got no overall score. The fault was in the app, not the judge: the judge
+                  had rated all six skills but repeated a heading in its reply, and the app kept only
+                  the last part. The app now reads such a reply in full, and in the second run that
+                  conversation scored 89 on every run with all six skills rated; every other
+                  conversation scored exactly as in the first. In the quarterly-review pack the mediocre and weak conversations tied
                   at 42. As with the presets, a weaker value line did not lower value, and here a
                   better discovery line did not raise discovery either. The same caveat applies:
                   synthetic conversations, ranked by the author.

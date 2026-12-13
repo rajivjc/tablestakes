@@ -83,8 +83,9 @@ describe("About page (server render)", () => {
     expect(text).toContain("1,450 / 1,450");
     // The client packs run, with what it found
     expect(text).toContain("Client packs · live run, 13 December 2026 · n = 240 judge calls (24 conversations × 10 runs) · client wording · temperature 0");
-    expect(text).toContain("1,670 / 1,670");
-    expect(text).toMatch(/On the strong scope-creep conversation only closing came through, on every run/);
+    expect(text).toContain("1,730 / 1,730");
+    expect(text).toMatch(/In the first run, on the strong scope-creep conversation only closing came through/);
+    expect(text).toMatch(/in the second run that conversation scored 89 on every run/);
     expect(text).toMatch(/The fault was in the app, not the judge/);
     expect(text).toContain("1,470 / 1,470");
     expect(text).toMatch(/4 \/ 8/);

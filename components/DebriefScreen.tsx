@@ -1,34 +1,36 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { SCENARIOS } from "@/lib/scenarios";
 import { STRATEGIES } from "@/lib/strategies";
 import { DIFFICULTIES } from "@/lib/difficulty";
 import { buildCardUrl } from "@/lib/shareCard";
-import { firstReplayTurn } from "@/lib/replay";
+import { firstReplayTurn, sessionTooOldToReplay, suggestedReplayTurn } from "@/lib/replay";
 import { track } from "@/lib/analytics";
 import { isUnscoredGuess } from "@/lib/guess";
 import { turnDetailsOf } from "@/lib/game";
 import type { GameController } from "@/lib/useGame";
 import ReplayComparison from "@/components/ReplayComparison";
 import { prefersReducedMotion } from "@/components/ScoreDial";
-import { CompetencyStrip, NextTime, Rewrites, ClientFlags, OverallScore } from "@/components/Scorecard";
+import { CompetencyStrip, Rewrites, ClientFlags, PRACTICE_FEEDBACK_LINE } from "@/components/Scorecard";
+import ReviewHeadline, { type SuggestedReplayProps } from "@/components/ReviewHeadline";
 import TurnTimeline, { turnRowId } from "@/components/TurnTimeline";
 import PassOffer from "@/components/PassOffer";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import GuessResultLine from "@/components/GuessResultLine";
 
 /**
- * The review: scorecard, next time, rewrites, flags and the overall in the left column (from lg),
- * then share and actions under it; who they were, turn by turn, delivery and the plan on the
- * right. A replay's review opens with its comparison. Mounted fresh for each review, so the
- * expanded turn rows and the share state start empty every time.
+ * The review, headline first: the overall, what to change next time, one rewrite and the
+ * suggested replay, then the competency strip, the other rewrites and the flags, in the left
+ * column (from lg), with share and actions under it; who they were, turn by turn, delivery and
+ * the plan on the right; the AI line and "Practice feedback, not a performance rating." at the
+ * bottom. A replay's review opens with its comparison (and suggests no replay). Mounted fresh
+ * for each review, so the expanded turn rows and the share state start empty every time.
  */
 export default function DebriefScreen({ game }: { game: GameController }) {
   const {
     setup: { scenario, strategyChoice, difficulty, isCustomScenario, mode },
-    state: { debrief, messages, momentumHistory, stanceReasons, curveball, curveballTurn, sessionToken, opening, replayOrigin, replayError, strategyGuess, showToast, wrapUpTurn },
+    state: { debrief, messages, momentumHistory, stanceReasons, curveball, curveballTurn, sessionToken, sessionStartedAt, opening, replayOrigin, replayError, strategyGuess, showToast, wrapUpTurn },
     isClient,
     startReplay,
     startOver,
@@ -55,6 +57,23 @@ export default function DebriefScreen({ game }: { game: GameController }) {
     () => turnDetailsOf(messages, momentumHistory, stanceReasons, curveball, curveballTurn),
     [messages, momentumHistory, stanceReasons, curveball, curveballTurn]
   );
+
+  // The turn where the client's stance or momentum dropped most, if it can be replayed (not the
+  // curveball's turn); never on a replay's own review (its comparison leads), without the sealed
+  // session, or once the session is too old to replay
+  const suggestedTurn =
+    sessionToken && !replayOrigin && !sessionTooOldToReplay(sessionStartedAt)
+      ? suggestedReplayTurn(
+          turnDetails.map((d) => d.delta),
+          !!opening,
+          curveball && curveballTurn ? curveballTurn : null
+        )
+      : null;
+  const suggestedDelta = suggestedTurn === null ? null : turnDetails[suggestedTurn - 1]?.delta;
+  const suggested: SuggestedReplayProps | null =
+    suggestedTurn !== null && typeof suggestedDelta === "number"
+      ? { turn: suggestedTurn, delta: suggestedDelta, mode, onReplay: (turn) => startReplay(turn) }
+      : null;
 
   const toggleTurn = (turn: number) =>
     setExpandedTurns((open) => (open.includes(turn) ? open.filter((t) => t !== turn) : [...open, turn]));
@@ -147,25 +166,10 @@ export default function DebriefScreen({ game }: { game: GameController }) {
 
   return (
     <div className="screen-enter px-4 py-6 space-y-8 pb-24">
-      <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <p data-testid="debrief-ai-line" className="text-[11px] font-mono text-muted">
-          AI assessment. Not professional advice.
-        </p>
-        <Link
-          href="/about#assessment"
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="debrief-how-assessed"
-          className="-my-3 min-h-[44px] inline-flex items-center text-[11px] font-mono text-muted hover:text-accent transition-colors underline decoration-subtle underline-offset-4"
-        >
-          How this is assessed
-          {/* A new tab: the live review (share, Week Pass) is not restorable once left */}
-          <span className="sr-only"> (opens in a new tab)</span>
-        </Link>
-      </div>
-      {/* Desktop (lg): two columns. Left: the scorecard, next time, rewrites, flags and the
-          overall, then share and actions under it. Right: who they were, turn by turn,
-          delivery and the plan. Phones stack all of it in that order. */}
+      {/* Desktop (lg): two columns. Left: the headline (overall, next time, one rewrite, the
+          suggested replay), the scorecard, the other rewrites and the flags, then share and
+          actions under it. Right: who they were, turn by turn, delivery and the plan. Phones
+          stack all of it in that order. */}
       <div
         data-testid="debrief-columns"
         className="space-y-8 lg:space-y-0 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-12 lg:items-start"
@@ -182,7 +186,16 @@ export default function DebriefScreen({ game }: { game: GameController }) {
             />
           )}
 
-          {/* 1. Competencies: level, why, and the player's own words as evidence */}
+          {/* 1. Headline: overall, next time, one rewrite, the suggested replay */}
+          <ReviewHeadline
+            debrief={debrief}
+            difficultyLabel={DIFFICULTIES.find((d) => d.id === difficulty)?.label}
+            onJumpToTurn={jumpToTurn}
+            onTryLine={sessionToken ? (turn, line) => startReplay(turn, line) : undefined}
+            suggested={suggested}
+          />
+
+          {/* 2. Competencies: level, why, and the player's own words as evidence */}
           <section className="space-y-3" aria-labelledby="scorecard-heading">
             <h2 id="scorecard-heading" className="text-xs font-mono text-muted tracking-wider uppercase">
               Scorecard
@@ -190,46 +203,21 @@ export default function DebriefScreen({ game }: { game: GameController }) {
             <CompetencyStrip scorecard={debrief.scorecard} onJumpToTurn={jumpToTurn} />
           </section>
 
-          {/* 2. What to change next time */}
-          <NextTime text={debrief.scorecard.nextTime} />
-
-          {/* 3. Rewrites: You said / Stronger */}
+          {/* 3. The other rewrites: You said / Stronger */}
           <Rewrites
-            rewrites={debrief.scorecard.rewrites}
+            rewrites={debrief.scorecard.rewrites.slice(1)}
+            heading="More rewrites"
+            testId="more-rewrites"
             onJumpToTurn={jumpToTurn}
             onTryLine={sessionToken ? (turn, line) => startReplay(turn, line) : undefined}
           />
 
           {/* 4. Client-conversation language flags (practice aid, unscored) */}
           <ClientFlags flags={debrief.scorecard.languageFlags} onJumpToTurn={jumpToTurn} />
-
-          {/* 5. Overall score, secondary; the plan score beside it in prep-mode games */}
-          <div className="relative">
-            <OverallScore
-              score={debrief.overallScore}
-              observed={debrief.observed}
-              difficultyLabel={DIFFICULTIES.find((d) => d.id === difficulty)?.label}
-            />
-            {debrief.planAdherence && (
-              <span
-                data-testid="plan-chip"
-                className={`absolute top-0 right-0 text-[11px] font-mono px-2 py-1 rounded border ${
-                  debrief.planAdherence.score >= 70
-                    ? "border-emerald-400/30 text-emerald-400"
-                    : debrief.planAdherence.score >= 40
-                      ? "border-amber-400/30 text-amber-400"
-                      : "border-red-400/30 text-red-400"
-                }`}
-              >
-                Plan {debrief.planAdherence.score}
-              </span>
-            )}
-          </div>
-
         </div>
 
         <div data-testid="debrief-detail-column" className="space-y-8 lg:col-start-2 lg:row-start-1 lg:row-span-2">
-          {/* 6. The rest: who they were, turn by turn, delivery, plan */}
+          {/* 5. The rest: who they were, turn by turn, delivery, plan */}
           <div data-testid="strategy-reveal" className="text-center space-y-1">
             {isClient && debrief.clientProfile ? (
               <>
@@ -438,6 +426,16 @@ export default function DebriefScreen({ game }: { game: GameController }) {
           {!isClient && <PassOffer />}
         </div>
       </div>
+
+      {/* What this is, at the bottom of the review */}
+      <footer data-testid="debrief-footnote" className="pt-2 border-t border-subtle/60 space-y-1 text-center">
+        <p data-testid="debrief-ai-line" className="text-[11px] font-mono text-muted">
+          AI assessment. Not professional advice.
+        </p>
+        <p data-testid="debrief-practice-line" className="text-[11px] font-mono text-muted">
+          {PRACTICE_FEEDBACK_LINE}
+        </p>
+      </footer>
     </div>
   );
 }

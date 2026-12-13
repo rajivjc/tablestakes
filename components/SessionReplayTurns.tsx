@@ -37,15 +37,17 @@ interface SessionReplayTurnsProps {
   from: number;
   /** Starts the replay: the game restored before the chosen turn, as a replay in progress. */
   onReplay: (game: InProgressGame) => void;
+  /** Turns open on first render (default none). */
+  initialExpanded?: number[];
 }
 
 /**
  * History's turn rows for a finished game whose session can still be replayed: "Replay from
- * here" on each turn from `from` on. A turn that cannot be replayed any more (the session
+ * here" under each opened turn from `from` on, as on the live review. A turn that cannot be replayed any more (the session
  * passed its 24 hours while History was open) says so instead of starting.
  */
-export default function SessionReplayTurns({ session, from, onReplay }: SessionReplayTurnsProps) {
-  const [expanded, setExpanded] = useState<number[]>([]);
+export default function SessionReplayTurns({ session, from, onReplay, initialExpanded = [] }: SessionReplayTurnsProps) {
+  const [expanded, setExpanded] = useState<number[]>(initialExpanded);
   const [error, setError] = useState<string | null>(null);
   const { annotations, details } = storedTurnRows(session);
   const toggle = (turn: number) =>

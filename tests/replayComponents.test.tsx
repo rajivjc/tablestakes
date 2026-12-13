@@ -18,11 +18,28 @@ const count = (html: string, needle: string) => html.split(needle).length - 1;
 const ANNOTATIONS = Array.from({ length: 6 }, (_, i) => `Turn ${i + 1}: note ${i + 1}`);
 const DETAILS: TurnDetail[] = Array.from({ length: 6 }, (_, i) => ({ user: `you ${i + 1}`, them: `them ${i + 1}`, delta: 1 }));
 const noop = () => {};
+const ALL = [1, 2, 3, 4, 5, 6];
 
 describe("TurnTimeline: Replay from here", () => {
+  it("only an expanded row shows its replay action, under the turn's detail", () => {
+    const closed = renderToStaticMarkup(
+      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS} replay={{ from: 2, onReplay: noop, onStartOver: noop }} />
+    );
+    expect(closed).not.toContain("Replay from here");
+    expect(closed).not.toContain("Start over");
+    const open = renderToStaticMarkup(
+      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS} expanded={[1, 4]} replay={{ from: 2, onReplay: noop, onStartOver: noop }} />
+    );
+    expect(count(open, "Replay from here")).toBe(1);
+    expect(open).toContain('data-testid="replay-from-4"');
+    expect(count(open, ">Start over<")).toBe(1);
+    expect(open.indexOf('data-testid="turn-detail-4"')).toBeLessThan(open.indexOf('data-testid="replay-from-4"'));
+    expect(open.indexOf('data-testid="turn-detail-1"')).toBeLessThan(open.indexOf('data-testid="start-over-1"'));
+  });
+
   it("a game the user opened: Start over on turn 1, Replay from here on turns 2-6", () => {
     const html = renderToStaticMarkup(
-      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS} replay={{ from: 2, onReplay: noop, onStartOver: noop }} />
+      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS} expanded={ALL} replay={{ from: 2, onReplay: noop, onStartOver: noop }} />
     );
     expect(html).toContain('data-testid="start-over-1"');
     expect(html).not.toContain('data-testid="replay-from-1"');
@@ -35,16 +52,16 @@ describe("TurnTimeline: Replay from here", () => {
 
   it("a client pack (opened by the client): every turn, turn 1 included, can be replayed", () => {
     const html = renderToStaticMarkup(
-      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS} mode="client" replay={{ from: 1, onReplay: noop, onStartOver: noop }} />
+      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS} mode="client" expanded={ALL} replay={{ from: 1, onReplay: noop, onStartOver: noop }} />
     );
     expect(count(html, "Replay from here")).toBe(6);
     expect(html).not.toContain("Start over");
   });
 
   it("no replay actions outside the live review, or on rows without the turn's detail", () => {
-    expect(renderToStaticMarkup(<TurnTimeline annotations={ANNOTATIONS} details={DETAILS} />)).not.toContain("Replay from here");
+    expect(renderToStaticMarkup(<TurnTimeline annotations={ANNOTATIONS} details={DETAILS} expanded={ALL} />)).not.toContain("Replay from here");
     const partial = renderToStaticMarkup(
-      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS.slice(0, 3)} replay={{ from: 2, onReplay: noop }} />
+      <TurnTimeline annotations={ANNOTATIONS} details={DETAILS.slice(0, 3)} expanded={ALL} replay={{ from: 2, onReplay: noop }} />
     );
     expect(count(partial, "Replay from here")).toBe(2);
     // Without onStartOver, turn 1 offers nothing

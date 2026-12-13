@@ -80,6 +80,42 @@ export function replayExpiredMessage(status: number, body: unknown): string | nu
   return (body as Record<string, unknown>).code === SESSION_EXPIRED_CODE ? REPLAY_TOO_OLD : null;
 }
 
+/**
+ * The turn the review suggests replaying: the replayable turn (from `firstReplayTurn(opened)`)
+ * where the reading dropped most, the client's stance in Client conversations or momentum in
+ * Personal. `deltas[i]` is turn i + 1's change (m[n] − m[n−1]); an unknown change (null) is
+ * skipped. The turn a Hard game's curveball landed on is skipped too: its drop is mostly the
+ * curveball's, and a replay from it lands the same curveball again. Ties go to the earliest turn.
+ * Null when no other replayable turn dropped.
+ */
+export function suggestedReplayTurn(
+  deltas: readonly (number | null | undefined)[],
+  opened: boolean,
+  curveballTurn: number | null = null
+): number | null {
+  let bestTurn: number | null = null;
+  let bestDelta = 0;
+  for (let i = 0; i < deltas.length; i++) {
+    const turn = i + 1;
+    const delta = deltas[i];
+    if (typeof delta !== "number" || !Number.isFinite(delta) || delta >= 0) continue;
+    if (!canReplayFrom(turn, opened) || turn === curveballTurn) continue;
+    // Strictly lower only, so a tie keeps the earlier turn
+    if (bestTurn === null || delta < bestDelta) {
+      bestTurn = turn;
+      bestDelta = delta;
+    }
+  }
+  return bestTurn;
+}
+
+/** The suggested replay's button text, e.g. "Replay turn 4, where the client cooled". */
+export function suggestedReplayLabel(turn: number, mode: Mode): string {
+  return mode === "client"
+    ? `Replay turn ${turn}, where the client cooled`
+    : `Replay turn ${turn}, where you lost ground`;
+}
+
 export interface ReplayMessage {
   role: "user" | "assistant";
   content: string;

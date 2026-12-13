@@ -1885,6 +1885,57 @@ rec('── 9b. Wrap up from turn 4 ──');
   momentumByTurn = {}; debriefDelay = 1500;
   await reset();
 }
+{
+  // A failed wrap-up send: the toggle stays pressed and Retry sends the turn as the last reply
+  // again. Then the review fails and a reload offers the wrapped-up game, which resumes straight
+  // into the analysis and reaches the 4-row review.
+  expectStubFailures = true; turnIdx = 0; turnBodies = []; turnStatuses = { 4: [500] }; debriefStatuses = [500]; debriefDelay = 300;
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.getByRole('button', { name: /Renewal with a price rise/ }).click(); await page.waitForTimeout(150);
+  const debriefsBefore = allApiBodies.filter(b => b.type === 'debrief').length;
+  await page.getByRole('button', { name: 'Start conversation', exact: true }).click(); await page.waitForTimeout(700);
+  for (let t = 1; t <= 3; t++) {
+    await page.locator('textarea').last().fill(`Retry wrap turn ${t}: what would a defensible renewal look like for your board?`);
+    await page.keyboard.press('Enter'); await page.waitForTimeout(850);
+  }
+  // The live region is mounted, empty, with the toggle; pressing it fills the region
+  const live = { mounted: await page.getByTestId('wrap-up-live').count(), text: ((await page.getByTestId('wrap-up-live').textContent().catch(() => null)) ?? '').trim(),
+    polite: await page.getByTestId('wrap-up-live').getAttribute('aria-live').catch(() => null) };
+  await page.getByTestId('wrap-up-toggle').click(); await page.waitForTimeout(150);
+  const filled = ((await page.getByTestId('wrap-up-live').textContent().catch(() => '')) || '').trim();
+  assert(live.mounted === 1 && live.text === '' && live.polite === 'polite' && filled === 'This is your last reply. The client answers once, then the review.',
+    `WU5. the wrap-up note's live region is mounted (empty) with the toggle and filled when it is pressed ${JSON.stringify({ live, filled })}`);
+  const finalText = 'Retry wrap turn 4: then let us agree the two-year lock today.';
+  await page.locator('textarea').last().fill(finalText);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+  const failedBody = allApiBodies.filter(b => b.type === 'turn' && b.turnNumber === 4).at(-1);
+  const afterFail = { alert: await page.getByRole('alert').filter({ hasText: 'Something went wrong.' }).isVisible().catch(() => false),
+    pressed: await page.getByTestId('wrap-up-toggle').getAttribute('aria-pressed').catch(() => null),
+    debriefs: allApiBodies.filter(b => b.type === 'debrief').length - debriefsBefore,
+    snap: await page.evaluate(() => { const s = JSON.parse(sessionStorage.getItem('tablestakes-inprogress') || 'null'); return s && { t: s.turnNumber, w: s.wrapUpTurn }; }) };
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.waitForTimeout(850 + 300 + 1800);
+  const retried = turnBodies.at(-1);
+  const failCard = await page.getByTestId('debrief-failure').isVisible().catch(() => false);
+  const debriefsSent = allApiBodies.filter(b => b.type === 'debrief').slice(debriefsBefore);
+  assert(failedBody && failedBody.wrapUp === true && afterFail.alert && afterFail.pressed === 'true' && afterFail.debriefs === 0 && afterFail.snap && afterFail.snap.t === 3 && afterFail.snap.w === null
+      && retried && retried.turnNumber === 4 && retried.wrapUp === true && retried.messages.at(-1).content === finalText && turnBodies.length === 4
+      && debriefsSent.length === 1 && debriefsSent[0].messages.length === 9 && debriefsSent[0].replyMacs.length === 5 && failCard,
+    `WU6. a failed wrap-up turn keeps Wrap up pressed and asks for no review; Retry sends it with wrapUp again and the review follows (here failing) ${JSON.stringify({ failed: failedBody && failedBody.wrapUp, afterFail, retried: retried && { n: retried.turnNumber, w: retried.wrapUp }, turns: turnBodies.length, debriefs: debriefsSent.map(b => b.messages.length), failCard })}`);
+  // Reload: the banner says the game is wrapped up and waits for its review; Resume reaches it
+  await page.reload({ waitUntil: 'networkidle' });
+  const banner = ((await page.getByTestId('resume-banner').textContent().catch(() => '')) || '').replace(/\s+/g, ' ');
+  await check('wrap up / resume banner'); await shot('13i-wrap-up-resume-banner');
+  await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click();
+  await page.waitForTimeout(300 + 1800);
+  const rows = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="turn-row-"]')].map(r => r.dataset.testid));
+  const resumedDebrief = allApiBodies.filter(b => b.type === 'debrief').slice(debriefsBefore).at(-1);
+  assert(/Resume your conversation \(wrapped up after turn 4; review pending\)/.test(banner) && !/Move \d of 6/.test(banner)
+      && resumedDebrief && resumedDebrief.messages.length === 9 && JSON.stringify(rows) === JSON.stringify(['turn-row-1', 'turn-row-2', 'turn-row-3', 'turn-row-4']),
+    `WU7. a reload after a wrapped-up game's failed review shows "wrapped up after turn 4; review pending", and Resume reaches the 4-row review ${JSON.stringify({ banner, rows })}`);
+  expectStubFailures = false; turnStatuses = {}; debriefStatuses = []; debriefDelay = 1500;
+  await reset();
+}
 
 // ── PR10: replay from the turning point ──
 rec('── 14. Replay from a turn ──');

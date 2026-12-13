@@ -69,8 +69,11 @@ export default function SetupScreen({ game }: { game: GameController }) {
           className="bg-surface-raised border border-accent/30 rounded-lg p-4 space-y-3 lg:col-span-2"
         >
           <p className="text-sm text-gray-200">
-            {resumable.mode === "client" ? "Resume your conversation" : "Resume your game"} (Move{" "}
-            {Math.min(resumable.turnNumber + 1, TOTAL_TURNS)} of {TOTAL_TURNS})
+            {resumable.mode === "client" ? "Resume your conversation" : "Resume your game"}{" "}
+            {/* A game wrapped up on its last turn goes straight to the review on resume */}
+            {resumable.wrapUpTurn !== null
+              ? `(wrapped up after turn ${resumable.wrapUpTurn}; review pending)`
+              : `(Move ${Math.min(resumable.turnNumber + 1, TOTAL_TURNS)} of ${TOTAL_TURNS})`}
           </p>
           <div className="flex gap-2">
             <button

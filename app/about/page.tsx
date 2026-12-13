@@ -118,7 +118,7 @@ const ROLES: Item[] = [
   {
     term: "The judge",
     detail:
-      "One call after the sixth exchange, at temperature 0. It reads the whole transcript and rates your side only, against the written rubric below. It is not told the difficulty, and it gives no overall number. A client conversation you wrapped up early is reviewed after its last exchange, and the judge is told you chose to end it there.",
+      "One call after the last exchange (the sixth, or earlier in a client conversation you wrapped up), at temperature 0. It reads the whole transcript and rates your side only, against the written rubric below. It is not told the difficulty, and it gives no overall number. When you wrapped up, the judge is told you chose to end the conversation there.",
   },
 ];
 

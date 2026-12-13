@@ -48,7 +48,7 @@ describe("About page (server render)", () => {
   it("names the three roles: client, stance observer, judge", () => {
     expect(text).toContain("The client Plays the other side in character");
     expect(text).toMatch(/The stance observer .*not part of the score/);
-    expect(text).toMatch(/The judge One call after the sixth exchange, at temperature 0/);
+    expect(text).toMatch(/The judge One call after the last exchange \(the sixth, or earlier in a client conversation you wrapped up\), at temperature 0/);
     expect(text).toContain("It is not told the difficulty, and it gives no overall number.");
     expect(text).toContain("Difficulty plays no part in the reading; it changes only how the other side behaves.");
     expect(text).not.toContain("same reading at any setting");
@@ -83,7 +83,7 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/In Client conversations you can end the game from turn 4: your message on that turn is your last, the client answers once, and the review follows\./);
     expect(text).toMatch(/fewer skills are likely to be observed, and with fewer than 2 there is no overall score/);
     expect(text).toContain("Personal games always run six turns.");
-    expect(text).toMatch(/the judge is told you chose to end it there/);
+    expect(text).toMatch(/When you wrapped up, the judge is told you chose to end the conversation there\./);
     expect(text).toMatch(/The live run on them is pending, so there are no figures for them yet\./);
   });
 

@@ -291,10 +291,16 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
               <p data-testid="reply-length-hint" className="text-[11px] text-muted">
                 Two or three sentences is enough.
               </p>
-              {wrapUp && (
-                <p data-testid="wrap-up-note" aria-live="polite" className="text-[11px] text-gray-300">
-                  This is your last reply. The client answers once, then the review.
-                </p>
+              {/* The live region is mounted with the toggle and filled when it is pressed, so
+                  screen readers (VoiceOver included) announce the note */}
+              {canWrapUpNext && (
+                <div data-testid="wrap-up-live" aria-live="polite">
+                  {wrapUp && (
+                    <p data-testid="wrap-up-note" className="text-[11px] text-gray-300">
+                      This is your last reply. The client answers once, then the review.
+                    </p>
+                  )}
+                </div>
               )}
               <VoiceStatus speech={speech} />
             </div>

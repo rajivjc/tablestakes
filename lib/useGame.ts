@@ -24,7 +24,7 @@ import {
   sessionTooOldToReplay,
 } from "@/lib/replay";
 import { recommendDrill, type DrillRecommendation } from "@/lib/patterns";
-import { track, trackLandingView, trackApiFailure, scoreBucket } from "@/lib/analytics";
+import { track, trackLandingView, trackApiFailure, scoreBucket, historyBand } from "@/lib/analytics";
 import { TOTAL_TURNS, canWrapUpOn } from "@/lib/config";
 import { serviceUnavailableMessage } from "@/lib/serviceUnavailable";
 import { isUnscoredGuess, readGuessResult } from "@/lib/guess";
@@ -283,10 +283,17 @@ export function useGame() {
   // The scenario field's clear button
   const clearScenario = () => updateSetup({ scenario: "", selectedPreset: null, isCustomScenario: false });
 
+  // The start event, with this browser's saved games as a band (read now, so a game finished
+  // a moment ago counts; replays and drills are not counted; no storage reads as none). The read
+  // re-sanitises the saved history (at most 50 sessions, scorecards re-verified) on the click and
+  // may write it back if a replay seal has expired; cheap at that size, and only on a start.
+  const trackStart = (startMode: "prep" | "skip" | "drill") =>
+    track("start", { mode: startMode, history: historyBand(gameSessions(getSessions()).length) });
+
   // Primary CTA: plan first routes to prep, otherwise straight into the negotiation
   const startFromSetup = () => {
     if (!scenario.trim()) return;
-    track("start", { mode: planFirst ? "prep" : "skip" });
+    trackStart(planFirst ? "prep" : "skip");
     if (planFirst) {
       patch({ screen: "prep" });
     } else {
@@ -690,7 +697,7 @@ export function useGame() {
     if (!scenario.trim()) return;
     // The plan is kept (and graded again), so a planned game starts over as a planned one
     const startMode = prepPlan ? "prep" : "skip";
-    track("start", { mode: startMode });
+    trackStart(startMode);
     patch({ showToast: false });
     startNegotiation();
     patch({ userInput: prefill ?? "" });
@@ -787,7 +794,7 @@ export function useGame() {
 
   // Drill navigation
   const startDrillPicker = () => {
-    track("start", { mode: "drill" });
+    trackStart("drill");
     patch({ screen: "drill-picker" });
   };
 
@@ -855,6 +862,7 @@ export function useGame() {
     activeDrillScenarioId,
     startDrillPicker,
     startDrill,
+    trackStart,
     replayFromHistory,
     // The game
     state,

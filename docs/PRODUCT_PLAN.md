@@ -45,7 +45,7 @@ One item per PR, in this order. None adds model calls per game.
 | B4 | Review: headline first | Built (session log row 77) |
 | B5 | Setup: positioning line and desktop spacing | Built (session log row 79); the Personal part is on hold (Personal unchanged: on phones setup reads exactly as before in both modes; from `lg` Personal shares the new desktop grid) |
 | B6 | Feedback link, fairness question, who made this | Built (session log row 81) |
-| B7 | Returning-user signal | Approved |
+| B7 | Returning-user signal | Built (session log row 82); how to read it is in `docs/STATUS.md` §2 |
 
 - **B1. Custom domain.** Move the address into one constant, keep the old address allowed during the move, redirect it. On hold: do not change the site address anywhere.
 - **B2. Voice input.** A push-to-talk mic beside the reply box fills the text box with what was said; the user reads, edits and sends (never auto-send: the judge quotes the user's words verbatim). Browser speech recognition, feature-detected, with a keyboard-mic hint elsewhere; the Permissions-Policy allows the microphone for the site itself; /privacy says the browser's maker does the transcription and TableStakes never receives audio. On the conversation reply, the drill reply and the prep plan fields, plus the line "Two or three sentences is enough." on the conversation screen. Short replies rarely earn Strong, which needs two or three moves together, so talking matters.

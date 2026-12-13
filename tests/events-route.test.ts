@@ -64,6 +64,16 @@ describe("POST /api/events", () => {
     ]);
   });
 
+  it("stores start with its mode and history band only", async () => {
+    expect((await route.POST(req({ e: "start", p: { mode: "skip", history: "5+" } }))).status).toBe(204);
+    expect((await route.POST(req({ e: "start", p: { history: "none", mode: "drill" } }))).status).toBe(204);
+    const bodies = storeFetch.mock.calls.map((c) => JSON.parse(String((c as [string, RequestInit])[1].body)));
+    expect(bodies).toEqual([
+      { p_event: "start", p_props: '{"history":"5+","mode":"skip"}' },
+      { p_event: "start", p_props: '{"history":"none","mode":"drill"}' },
+    ]);
+  });
+
   it("stores voice_used with no props", async () => {
     expect((await route.POST(req({ e: "voice_used", p: {} }))).status).toBe(204);
     expect(JSON.parse(String((storeFetch.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
@@ -118,6 +128,10 @@ describe("POST /api/events", () => {
     ["a fairness answer outside the three", { e: "feedback_fair", p: { answer: "unfair", mode: "client" } }],
     ["a fairness answer without the mode", { e: "feedback_fair", p: { answer: "yes" } }],
     ["a fairness answer carrying a comment", { e: "feedback_fair", p: { answer: "no", mode: "client", comment: "too harsh" } }],
+    ["a start without its history band", { e: "start", p: { mode: "skip" } }],
+    ["a start with a raw game count", { e: "start", p: { mode: "skip", history: 7 } }],
+    ["a start with an unknown band", { e: "start", p: { mode: "prep", history: "10+" } }],
+    ["a start carrying a session id", { e: "start", p: { mode: "prep", history: "1-4", id: "sess-1" } }],
     ["extra top-level key", { e: "history_opened", p: {}, id: "abc" }],
     ["missing props", { e: "history_opened" }],
     ["array body", [1, 2]],

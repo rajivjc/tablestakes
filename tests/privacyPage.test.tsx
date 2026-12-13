@@ -31,6 +31,15 @@ describe("Privacy page (server render)", () => {
     expect(text).toMatch(/export/);
   });
 
+  it("says a finished game's session token and reply signatures are kept up to 24 hours for replays, then removed", () => {
+    expect(html).toContain('data-testid="privacy-replay-keys"');
+    expect(text).toContain(
+      "Each finished game also keeps its session token and reply signatures in this browser for up to 24 hours, so you can replay one of its turns from History."
+    );
+    expect(text).toContain("an export never includes them");
+    expect(text).toContain("once the 24 hours have passed they are removed the next time the app reads your history");
+  });
+
   it("says what you type goes to Anthropic unredacted, and links its policy", () => {
     expect(text).toMatch(/sent to our server and then to Anthropic's API/);
     expect(text).toMatch(/does not remove names, numbers or contact details/);

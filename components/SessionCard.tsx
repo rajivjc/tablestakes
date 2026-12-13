@@ -6,9 +6,19 @@ import { cleanStanceReason, formatDelta } from "@/lib/momentum";
 import ToneCard, { toneForSession } from "@/components/ToneCard";
 import ScorecardView from "@/components/Scorecard";
 import { TOTAL_TURNS } from "@/lib/config";
+import { historyReplayAvailability } from "@/lib/historyReplay";
+import { REPLAY_TOO_OLD } from "@/lib/replay";
+import type { InProgressGame } from "@/lib/inProgress";
+import SessionReplayTurns from "@/components/SessionReplayTurns";
 
 interface SessionCardProps {
   session: SessionResult;
+  /**
+   * Replay from a turn of this session (History). When given, an open scorecard session whose
+   * sealed session is still under 24 hours old shows its turn rows with "Replay from here"; one
+   * past the 24 hours says it is too old to replay.
+   */
+  onReplay?: (game: InProgressGame) => void;
 }
 
 function formatRelativeDate(iso: string): string {
@@ -44,7 +54,7 @@ const flagBadgeColor: Record<string, string> = {
   emotional: "bg-red-400/15 text-red-400",
 };
 
-export default function SessionCard({ session }: SessionCardProps) {
+export default function SessionCard({ session, onReplay }: SessionCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -139,7 +149,7 @@ export default function SessionCard({ session }: SessionCardProps) {
             score={session.score}
             difficultyLabel={difficultyName(session.difficulty)}
           />
-          <TurnNotes annotations={session.debrief.annotations} turns={session.turns} client={sessionModeOf(session) === "client"} />
+          <SessionTurns session={session} onReplay={onReplay} />
           {session.planAdherence && (
             <div className="space-y-2 pt-2 border-t border-subtle">
               <p className="text-xs font-mono text-muted tracking-wider uppercase">
@@ -256,6 +266,30 @@ export default function SessionCard({ session }: SessionCardProps) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * An open scorecard session's turns. With `onReplay` (History) and a sealed session under 24
+ * hours old: the turn rows with "Replay from here". Otherwise the stored notes, and, once the
+ * session is past its 24 hours, the line saying it is too old to replay. `now` is read when the
+ * card is opened.
+ */
+export function SessionTurns({ session, onReplay, now = Date.now() }: { session: SessionResult; onReplay?: (game: InProgressGame) => void; now?: number }) {
+  const replay = onReplay ? historyReplayAvailability(session, now) : null;
+  return (
+    <>
+      {replay?.kind === "available" && onReplay ? (
+        <SessionReplayTurns session={session} from={replay.from} onReplay={onReplay} />
+      ) : (
+        <TurnNotes annotations={session.debrief.annotations} turns={session.turns} client={sessionModeOf(session) === "client"} />
+      )}
+      {replay?.kind === "expired" && (
+        <p data-testid="history-replay-too-old" className="text-xs text-muted">
+          {REPLAY_TOO_OLD}
+        </p>
+      )}
+    </>
   );
 }
 

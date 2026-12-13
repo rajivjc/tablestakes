@@ -13,13 +13,17 @@ import { getPackById } from "@/lib/packs";
 import { isDrillType, isPersonalDrillType, type DrillType } from "@/lib/drillScenarios";
 import { cleanStanceReason } from "@/lib/momentum";
 import { TOTAL_TURNS } from "@/lib/config";
+import { MAC_PATTERN, TOKEN_PATTERN } from "@/lib/inProgress";
+import { REPLAY_SESSION_MAX_AGE_MS } from "@/lib/replay";
 
 /**
  * Session record versions. 1 (or absent): the legacy debrief, a model-given 0–100 score plus
  * prose. 2: the evidence scorecard, with the score computed from its levels (null when too
  * little was observed). 3: a scorecard session that may be a replay (`replayOf`,
  * `replayFromTurn`). All render; new games are saved as 3. Replay fields are read on version 3
- * only, so every older session reads as a game, not a replay.
+ * only, so every older session reads as a game, not a replay. A version 3 session may also carry
+ * its sealed session (`sealedSession`, optional: sessions saved without it read unchanged), kept
+ * for 24 hours so the game can be replayed from History, never exported or imported.
  */
 export const SESSION_SCHEMA_VERSION = 3;
 
@@ -51,6 +55,24 @@ export interface TurnRecord {
 export interface StrategyGuess {
   guessedId: string;
   correct: boolean;
+}
+
+/**
+ * A finished game's sealed session, saved with it so a turn can be replayed from History while
+ * the server still accepts the session (24 hours from its start). Never exported, never
+ * imported, and removed on the first read after the 24 hours.
+ */
+export interface StoredSealedSession {
+  /** The opaque session token, exactly as the server issued it. */
+  token: string;
+  /** One reply MAC per turn, as sent to the server: a client pack's opening MAC first. */
+  replyMacs: string[];
+  /** When the browser received the token (ms since the epoch). */
+  startedAt: number;
+  /** Personal: "random" or the chosen strategy id (a replay never asks the guess). Client: "random". */
+  strategyChoice: string;
+  /** The scenario text as sent to the server; absent on a client pack's session (sent by id). */
+  scenario?: string;
 }
 
 /** A guess the server answered without a score, as saved with the session. */
@@ -120,6 +142,12 @@ export interface SessionResult {
    * same original). Absent when the original was not saved.
    */
   replayOf?: string;
+  /**
+   * Schema 3 only: the sealed session behind this finished game, for replaying from History.
+   * Present for up to 24 hours from the session's start; absent on older sessions, imported
+   * sessions and once expired (lib/historyReplay.ts reads it).
+   */
+  sealedSession?: StoredSealedSession;
   /**
    * 0–100. Legacy sessions: the grader's number. Scorecard sessions: computed from the levels
    * (lib/rubric.ts overallFromLevels), or null when fewer than 2 competencies were observed.
@@ -286,8 +314,25 @@ export function getSessions(): SessionResult[] {
     if (!Array.isArray(parsed)) return [];
     // Same validation as import: invalid entries are dropped, malformed nested fields repaired,
     // so hand-edited or outdated storage cannot crash the history views. Valid entries are
-    // returned unchanged (sanitizeSession rebuilds an equal object).
-    return parsed.map(sanitizeSession).filter((s): s is SessionResult => s !== null);
+    // returned unchanged (sanitizeSession rebuilds an equal object). Unlike import, a session's
+    // sealed session is kept while it is under 24 hours old.
+    const now = Date.now();
+    const sessions: SessionResult[] = [];
+    let removedSeal = false;
+    for (const raw of parsed) {
+      const session = sanitizeSession(raw, { keepSealedSession: true, now });
+      if (isObj(raw) && raw.sealedSession !== undefined && !session?.sealedSession) removedSeal = true;
+      if (session) sessions.push(session);
+    }
+    // An expired (or malformed) sealed session is removed from storage, not only from this read
+    if (removedSeal) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+      } catch {
+        // Read-only or full storage: it is still never used, and removed at the next write
+      }
+    }
+    return sessions;
   } catch {
     return [];
   }
@@ -397,6 +442,21 @@ const MAX_OPENING_LENGTH = 500;
 
 type Obj = Record<string, unknown>;
 
+/** The longest scenario text the route accepts (lib/security.ts validateInput). */
+const MAX_SEALED_SCENARIO_LENGTH = 2000;
+/** A start time this far in the future (a clock moved back) is not trusted. */
+const SEALED_CLOCK_SKEW_MS = 60_000;
+
+export interface SanitizeSessionOptions {
+  /**
+   * Keep a valid sealed session under 24 hours old (reading this browser's own history). Off by
+   * default, so an import never brings one in.
+   */
+  keepSealedSession?: boolean;
+  /** The time to judge the 24 hours against (ms since the epoch). */
+  now?: number;
+}
+
 function isObj(value: unknown): value is Obj {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -428,7 +488,7 @@ function objArray(value: unknown): Obj[] {
  * A scorecard that fails the check falls back to the legacy shape if the session has a valid
  * legacy score, and is dropped otherwise.
  */
-export function sanitizeSession(raw: unknown): SessionResult | null {
+export function sanitizeSession(raw: unknown, options: SanitizeSessionOptions = {}): SessionResult | null {
   if (!isObj(raw)) return null;
   const { id, timestamp, score, turns } = raw;
   if (typeof id !== "string" || !id) return null;
@@ -546,7 +606,50 @@ export function sanitizeSession(raw: unknown): SessionResult | null {
   // An unscored guess: Personal only, and never alongside a scored one
   const unscored = result.mode === "client" || guess ? null : sanitizeUnscoredGuess(raw.unscoredGuess);
   if (unscored) result.unscoredGuess = unscored;
+  if (options.keepSealedSession && result.schemaVersion === 3) {
+    const sealed = sanitizeSealedSession(raw.sealedSession, result, options.now ?? Date.now());
+    if (sealed) result.sealedSession = sealed;
+  }
   return result;
+}
+
+/**
+ * A saved sealed session, or null: kept only on a complete six-turn scorecard session, with a
+ * token and one MAC per turn (a client pack's opening MAC first, so a pack session needs its
+ * opening), a start time not in the future and under the server's 24 hours, a known strategy
+ * choice ("random" in Client mode), and the scenario text unless the session is a pack's.
+ */
+export function sanitizeSealedSession(raw: unknown, session: SessionResult, now: number): StoredSealedSession | null {
+  if (!isObj(raw) || !session.scorecard) return null;
+  const { token, replyMacs, startedAt, strategyChoice, scenario } = raw;
+  if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) return null;
+  if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return null;
+  if (startedAt > now + SEALED_CLOCK_SKEW_MS || now - startedAt > REPLAY_SESSION_MAX_AGE_MS) return null;
+  if (session.turns.length !== TOTAL_TURNS) return null;
+  if (!session.turns.every((t, i) => t.turnNumber === i + 1 && t.userMessage.trim() && t.aiResponse.trim())) return null;
+  const pack = session.mode === "client" && !!session.packId;
+  if (pack && !session.opening) return null;
+  const expectedMacs = TOTAL_TURNS + (pack ? 1 : 0);
+  if (!Array.isArray(replyMacs) || replyMacs.length !== expectedMacs) return null;
+  if (!replyMacs.every((m) => typeof m === "string" && MAC_PATTERN.test(m))) return null;
+  if (typeof strategyChoice !== "string") return null;
+  if (session.mode === "client" ? strategyChoice !== "random" : strategyChoice !== "random" && !STRATEGIES.some((s) => s.id === strategyChoice)) {
+    return null;
+  }
+  let text: string | undefined;
+  if (!pack) {
+    if (typeof scenario !== "string" || !scenario.trim() || scenario.length > MAX_SEALED_SCENARIO_LENGTH) return null;
+    text = scenario;
+  }
+  return { token, replyMacs: [...(replyMacs as string[])], startedAt, strategyChoice, ...(text !== undefined ? { scenario: text } : {}) };
+}
+
+/** A session without its sealed session (what an export writes). */
+export function withoutSealedSession(session: SessionResult): SessionResult {
+  if (!session.sealedSession) return session;
+  const rest = { ...session };
+  delete rest.sealedSession;
+  return rest;
 }
 
 /** The longest local id kept in `replayOf` (ids are UUIDs). */
@@ -630,7 +733,8 @@ export function buildHistoryExport(now: Date = new Date()): HistoryExport {
   return {
     version: HISTORY_EXPORT_VERSION,
     exportedAt: now.toISOString(),
-    sessions: getSessions(),
+    // The sealed session stays in this browser: an export never carries it
+    sessions: getSessions().map(withoutSealedSession),
     drills: getDrillResults(),
   };
 }
@@ -711,7 +815,8 @@ export function importHistory(text: string): ImportResult {
   }
   if (!isStorageAvailable()) return { ok: false, error: IMPORT_SAVE_FAILED_MESSAGE };
 
-  const sessions = mergeById(getSessions(), data.sessions, sanitizeSession, sessionTime, (s) => capSessions(s));
+  // An imported session never brings a sealed session (sanitizeSession's default drops it)
+  const sessions = mergeById(getSessions(), data.sessions, (raw) => sanitizeSession(raw), sessionTime, (s) => capSessions(s));
   const drills = mergeById(getDrillResults(), data.drills, sanitizeDrill, drillTime, (d) => d.slice(0, MAX_DRILLS));
 
   // Write both or neither

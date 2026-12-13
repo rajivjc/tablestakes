@@ -1,0 +1,209 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  buildHistoryExport,
+  getSessions,
+  importHistory,
+  sanitizeSealedSession,
+  sanitizeSession,
+  saveSession,
+  withoutSealedSession,
+  type SessionResult,
+} from "@/lib/storage";
+import { REPLAY_SESSION_MAX_AGE_MS } from "@/lib/replay";
+import { HOUR, NOW, TOKEN, macAt, packGame, personalGame, sealed } from "./helpers/sealedSession";
+
+const SESSION_KEY = "tablestakes_sessions";
+
+class MemoryStorage {
+  store = new Map<string, string>();
+  writes = 0;
+  getItem(key: string) {
+    return this.store.has(key) ? (this.store.get(key) as string) : null;
+  }
+  setItem(key: string, value: string) {
+    if (key === SESSION_KEY) this.writes++;
+    this.store.set(key, String(value));
+  }
+  removeItem(key: string) {
+    this.store.delete(key);
+  }
+}
+
+let storage: MemoryStorage;
+
+beforeEach(() => {
+  storage = new MemoryStorage();
+  vi.stubGlobal("localStorage", storage);
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const stored = (): Record<string, unknown>[] => JSON.parse(storage.getItem(SESSION_KEY) || "[]");
+
+describe("a finished game's sealed session (replay from History)", () => {
+  it("is saved with the game and read back unchanged while under 24 hours old", () => {
+    const game = personalGame();
+    saveSession(game);
+    expect(getSessions()).toEqual([game]);
+    const pack = packGame();
+    saveSession(pack);
+    expect(getSessions()[0]).toEqual(pack);
+  });
+
+  it("is removed on read once its start is over 24 hours old, from storage too", () => {
+    const fresh = personalGame("fresh");
+    const old = personalGame("old", { sealedSession: sealed({}, NOW - REPLAY_SESSION_MAX_AGE_MS - 1) });
+    storage.setItem(SESSION_KEY, JSON.stringify([fresh, old]));
+    storage.writes = 0;
+    const read = getSessions();
+    expect(read.map((s) => s.id)).toEqual(["fresh", "old"]);
+    expect(read[0].sealedSession).toEqual(fresh.sealedSession);
+    expect(read[1]).not.toHaveProperty("sealedSession");
+    expect(read[1]).toEqual(withoutSealedSession(old));
+    // Written back without it; the fresh one is kept
+    expect(storage.writes).toBe(1);
+    expect(stored()[1]).not.toHaveProperty("sealedSession");
+    expect(stored()[0].sealedSession).toEqual(fresh.sealedSession);
+    // Nothing left to remove: the next read writes nothing
+    getSessions();
+    expect(storage.writes).toBe(1);
+  });
+
+  it("expires as time passes: kept at 24 hours, removed just after", () => {
+    saveSession(personalGame("t", { sealedSession: sealed({}, NOW) }));
+    vi.setSystemTime(NOW + REPLAY_SESSION_MAX_AGE_MS);
+    expect(getSessions()[0].sealedSession).toBeDefined();
+    vi.setSystemTime(NOW + REPLAY_SESSION_MAX_AGE_MS + 1);
+    expect(getSessions()[0]).not.toHaveProperty("sealedSession");
+    expect(stored()[0]).not.toHaveProperty("sealedSession");
+  });
+
+  it("a read that removes nothing never writes", () => {
+    storage.setItem(SESSION_KEY, JSON.stringify([personalGame("a"), personalGame("b", { sealedSession: undefined })]));
+    storage.writes = 0;
+    getSessions();
+    expect(storage.writes).toBe(0);
+  });
+
+  it("is dropped by default (an import) and kept only when asked (this browser's own history)", () => {
+    const game = personalGame();
+    expect(sanitizeSession(game)).toEqual(withoutSealedSession(game));
+    expect(sanitizeSession(game, { keepSealedSession: true, now: NOW })).toEqual(game);
+  });
+
+  it.each<[string, (s: SessionResult) => unknown]>([
+    ["a malformed token", (s) => ({ ...s.sealedSession, token: "not-a-token" })],
+    ["a MAC of the wrong shape", (s) => ({ ...s.sealedSession, replyMacs: [...s.sealedSession!.replyMacs.slice(0, 5), "short"] })],
+    ["five MACs for six turns", (s) => ({ ...s.sealedSession, replyMacs: s.sealedSession!.replyMacs.slice(0, 5) })],
+    ["a start in the future", (s) => ({ ...s.sealedSession, startedAt: NOW + 5 * 60_000 })],
+    ["a start that is not a number", (s) => ({ ...s.sealedSession, startedAt: "yesterday" })],
+    ["an unknown strategy choice", (s) => ({ ...s.sealedSession, strategyChoice: "mystery" })],
+    ["no scenario text", (s) => ({ ...s.sealedSession, scenario: undefined })],
+    ["a blank scenario", (s) => ({ ...s.sealedSession, scenario: "   " })],
+    ["a scenario over 2000 characters", (s) => ({ ...s.sealedSession, scenario: "x".repeat(2001) })],
+    ["not an object", () => "token"],
+  ])("is dropped for %s; the session is kept", (_label, make) => {
+    const game = personalGame();
+    const out = sanitizeSession({ ...game, sealedSession: make(game) }, { keepSealedSession: true, now: NOW });
+    expect(out).toEqual(withoutSealedSession(game));
+  });
+
+  it("needs a complete six-turn scorecard session of schema 3", () => {
+    const keep = { keepSealedSession: true, now: NOW };
+    const short = personalGame("short");
+    short.turns = short.turns.slice(0, 5);
+    expect(sanitizeSession(short, keep)).not.toHaveProperty("sealedSession");
+    const blankTurn = personalGame("blank");
+    blankTurn.turns = blankTurn.turns.map((t, i) => (i === 2 ? { ...t, aiResponse: " " } : t));
+    expect(sanitizeSession(blankTurn, keep)).not.toHaveProperty("sealedSession");
+    const v2 = sanitizeSession({ ...personalGame("v2"), schemaVersion: 2 }, keep);
+    expect(v2?.schemaVersion).toBe(2);
+    expect(v2).not.toHaveProperty("sealedSession");
+  });
+
+  it("a client pack's session needs its opening and the opening's MAC first (seven MACs)", () => {
+    const keep = { keepSealedSession: true, now: NOW };
+    const pack = packGame();
+    expect(sanitizeSession(pack, keep)).toEqual(pack);
+    const noOpening = { ...pack, opening: undefined };
+    expect(sanitizeSession(noOpening, keep)).not.toHaveProperty("sealedSession");
+    const sixMacs = { ...pack, sealedSession: { ...pack.sealedSession, replyMacs: [0, 1, 2, 3, 4, 5].map(macAt) } };
+    expect(sanitizeSession(sixMacs, keep)).not.toHaveProperty("sealedSession");
+    // Client mode never hides a chosen strategy: the choice must read "random"
+    const chosen = { ...pack, sealedSession: { ...pack.sealedSession, strategyChoice: "hardball" } };
+    expect(sanitizeSession(chosen, keep)).not.toHaveProperty("sealedSession");
+    // A pack is sent by id: no scenario text is kept
+    const withText = { ...pack, sealedSession: { ...pack.sealedSession, scenario: "Some text" } };
+    expect(sanitizeSealedSession(withText.sealedSession, pack, NOW)).not.toHaveProperty("scenario");
+  });
+
+  it("a replay keeps its own sealed session (the original's token, the replay's MACs)", () => {
+    const replay = personalGame("r", { replayFromTurn: 4, replayOf: "game-1", sealedSession: sealed({ replyMacs: [0, 1, 2, 6, 5, 4].map(macAt) }) });
+    saveSession(replay);
+    expect(getSessions()[0]).toEqual(replay);
+  });
+
+  it("older sessions read unchanged, with no sealed session: schema 2, legacy, and schema 3 without one", () => {
+    const v3 = personalGame("v3", { sealedSession: undefined });
+    const v2 = { ...personalGame("v2", { sealedSession: undefined }), schemaVersion: 2 as const };
+    const legacy: SessionResult = {
+      ...personalGame("legacy", { sealedSession: undefined }),
+      schemaVersion: undefined,
+      scorecard: undefined,
+      score: 61,
+    };
+    delete legacy.schemaVersion;
+    delete legacy.scorecard;
+    storage.setItem(SESSION_KEY, JSON.stringify([v3, v2, legacy]));
+    storage.writes = 0;
+    expect(getSessions()).toEqual([v3, v2, legacy]);
+    expect(storage.writes).toBe(0);
+  });
+});
+
+describe("export and import never carry a sealed session", () => {
+  it("export strips it; the stored session keeps it", () => {
+    const game = personalGame();
+    saveSession(game);
+    const exported = buildHistoryExport(new Date(NOW));
+    expect(exported.sessions).toEqual([withoutSealedSession(game)]);
+    expect(JSON.stringify(exported)).not.toContain(TOKEN);
+    expect(getSessions()[0].sealedSession).toEqual(game.sealedSession);
+  });
+
+  it("import ignores one in the file (the session is imported without it)", () => {
+    const file = { version: 1, exportedAt: new Date(NOW).toISOString(), sessions: [personalGame("in-file")], drills: [] };
+    const result = importHistory(JSON.stringify(file));
+    expect(result).toEqual({ ok: true, sessions: 1, drills: 0, skipped: 0 });
+    expect(getSessions()[0]).toEqual(withoutSealedSession(personalGame("in-file")));
+    expect(JSON.stringify(stored())).not.toContain(TOKEN);
+  });
+
+  it("import keeps this browser's own sealed sessions, and an existing id wins over the file's", () => {
+    const mine = personalGame("mine");
+    saveSession(mine);
+    const file = {
+      version: 1,
+      exportedAt: new Date(NOW).toISOString(),
+      sessions: [withoutSealedSession(personalGame("mine")), personalGame("other", { timestamp: new Date(NOW - 3 * HOUR).toISOString() })],
+      drills: [],
+    };
+    const result = importHistory(JSON.stringify(file));
+    expect(result).toEqual({ ok: true, sessions: 1, drills: 0, skipped: 1 });
+    const read = getSessions();
+    expect(read.find((s) => s.id === "mine")?.sealedSession).toEqual(mine.sealedSession);
+    expect(read.find((s) => s.id === "other")).not.toHaveProperty("sealedSession");
+  });
+
+  it("export then import round-trips the session itself", () => {
+    saveSession(personalGame("rt"));
+    const text = JSON.stringify(buildHistoryExport(new Date(NOW)));
+    storage.store.clear();
+    expect(importHistory(text)).toEqual({ ok: true, sessions: 1, drills: 0, skipped: 0 });
+    expect(getSessions()).toEqual([withoutSealedSession(personalGame("rt"))]);
+  });
+});

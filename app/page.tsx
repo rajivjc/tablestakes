@@ -642,7 +642,7 @@ export default function Home() {
 
   // Save session to localStorage
   const saveCurrentSession = useCallback(
-    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[], reasons: (string | null)[]) => {
+    (debriefData: DebriefData, finalMessages: Message[], momHistory: number[], reasons: (string | null)[], seal: { token: string; macs: string[] }) => {
       if (!storageAvailable) return;
       // Who played the other side: the strategy (Personal), or the client profile, filed under
       // the pack id (or the strategy id for a custom client scenario)
@@ -724,6 +724,19 @@ export default function Home() {
         ...(replayOrigin
           ? { replayFromTurn: replayOrigin.fromTurn, ...(replayOrigin.of ? { replayOf: replayOrigin.of } : {}) }
           : {}),
+        // The sealed session, so History can replay a turn while it is under 24 hours old (a
+        // pack is sent by id; any other scenario as its text)
+        ...(sessionStartedAt !== null
+          ? {
+              sealedSession: {
+                token: seal.token,
+                replyMacs: wireMacs(opening, seal.macs),
+                startedAt: sessionStartedAt,
+                strategyChoice: mode === "client" ? "random" : strategyChoice,
+                ...(activePack ? {} : { scenario }),
+              },
+            }
+          : {}),
         schemaVersion: SESSION_SCHEMA_VERSION,
         score: debriefData.overallScore,
         momentum: momentumValues,
@@ -744,7 +757,7 @@ export default function Home() {
       if (!replayOrigin) setSessionCount((prev) => prev + 1);
       setShowToast(true);
     },
-    [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan, mode, opening, replayOrigin]
+    [storageAvailable, scenario, isCustomScenario, difficulty, prepPlan, mode, opening, replayOrigin, sessionStartedAt, strategyChoice, activePack]
   );
 
   // Send turn. `retryText` resends a move that failed (its bubble was removed on failure,
@@ -922,7 +935,7 @@ export default function Home() {
       const data = readDebrief(await res.json(), finalMessages, mode, activePack?.id ?? null);
       if (!data) throw new Error("Analysis failed");
       await holdOverlay();
-      showDebrief(data, finalMessages);
+      showDebrief(data, finalMessages, { token, macs });
     } catch {
       track("debrief_failed", {});
       await holdOverlay();
@@ -933,7 +946,7 @@ export default function Home() {
   };
 
   // Reveal the debrief and save the session (exactly once per game)
-  const showDebrief = (data: DebriefData, finalMessages: Message[]) => {
+  const showDebrief = (data: DebriefData, finalMessages: Message[], seal: { token: string; macs: string[] }) => {
     const guess = readGuessResult(data.guess);
     setStrategyGuess(guess);
     // Only a scored guess is an outcome; an unscored one records nothing
@@ -960,7 +973,7 @@ export default function Home() {
     setResumable(null);
     if (!sessionSavedRef.current) {
       sessionSavedRef.current = true;
-      saveCurrentSession(data, finalMessages, momentumHistoryRef.current, stanceReasonsRef.current);
+      saveCurrentSession(data, finalMessages, momentumHistoryRef.current, stanceReasonsRef.current, seal);
     }
   };
 
@@ -1116,9 +1129,8 @@ export default function Home() {
     window.scrollTo({ top: 0 });
   };
 
-  // Resume a game from before a reload
-  const resumeGame = () => {
-    const g = resumable;
+  // Resume a game from before a reload, or a replay started from History (the same snapshot)
+  const resumeGame = (g: InProgressGame | null = resumable) => {
     if (!g) return;
     // An opened game's snapshot holds the conversation as sent: the opening first
     const split = splitOpening(g.opened, g.messages, g.replyMacs);
@@ -1171,6 +1183,17 @@ export default function Home() {
     setScreen("negotiation");
     // All six moves were played but no debrief came back: go straight to analysing
     if (g.turnNumber >= TOTAL_TURNS) setPendingDebrief(true);
+  };
+
+  // Replay from a turn of a game opened from History: its saved session, restored before that
+  // turn (lib/historyReplay.ts), resumes as a replay in progress
+  const replayFromHistory = (game: InProgressGame) => {
+    if (!game.replay) return;
+    setExpandedTurns([]);
+    setShowToast(false);
+    resumeGame(game);
+    window.scrollTo({ top: 0 });
+    track("replay_started", { mode: game.mode, from_turn: game.replay.fromTurn });
   };
 
   const discardResume = () => {
@@ -1448,7 +1471,7 @@ export default function Home() {
                 </p>
                 <div className="flex gap-2">
                   <button
-                    onClick={resumeGame}
+                    onClick={() => resumeGame()}
                     className="btn-primary flex-1 min-h-[44px] rounded-lg text-sm"
                   >
                     Resume
@@ -2405,6 +2428,7 @@ export default function Home() {
             onNewSession={resetGame}
             onOpenDrills={startDrillPicker}
             mode={mode}
+            onReplay={replayFromHistory}
           />
         )}
       </div>

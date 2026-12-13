@@ -426,10 +426,10 @@ export default function AboutPage() {
             <ItemList items={EVIDENCE} />
 
             <p data-testid="about-replay" className="text-sm text-gray-400 leading-relaxed">
-              After the review you can replay from any of your turns and play on from there, in the
-              same sealed session (a first turn you wrote yourself starts a new one). A replay is
-              practice: it is saved under the original and does not count toward your averages,
-              trend or patterns.
+              After the review, or later from History while the session is under 24 hours old, you
+              can replay from any of your turns and play on from there, in the same sealed session (a
+              first turn you wrote yourself starts a new one). A replay is practice: it is saved under
+              the original and does not count toward your averages, trend or patterns.
             </p>
 
             <h3 className="pt-2 text-xs font-mono text-gray-300 tracking-wider uppercase">What the score is not</h3>

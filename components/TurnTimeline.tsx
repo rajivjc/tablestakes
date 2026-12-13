@@ -16,7 +16,7 @@ export interface TurnDetail {
   curveball?: boolean;
 }
 
-/** Replay from a turn (the live review only). */
+/** Replay from a turn (the live review, and a game opened from History). */
 export interface TurnReplayActions {
   /** The first turn that can be replayed (lib/replay.ts firstReplayTurn). */
   from: number;
@@ -39,13 +39,18 @@ interface TurnTimelineProps {
   mode?: Mode;
   /** "Replay from here" on each row with detail ("Start over" before `from`). */
   replay?: TurnReplayActions;
+  /**
+   * Prefix for the rows' element ids, so several timelines on one screen (History's open
+   * sessions) keep their ids unique. Default none: the live review's ids (turnRowId).
+   */
+  idPrefix?: string;
 }
 
-export function turnRowId(turn: number): string {
-  return `turn-row-${turn}`;
+export function turnRowId(turn: number, idPrefix = ""): string {
+  return `${idPrefix}turn-row-${turn}`;
 }
 
-export default function TurnTimeline({ annotations, details = [], expanded = [], onToggle, mode = "personal", replay }: TurnTimelineProps) {
+export default function TurnTimeline({ annotations, details = [], expanded = [], onToggle, mode = "personal", replay, idPrefix = "" }: TurnTimelineProps) {
   const client = mode === "client";
   return (
     <div className="relative pl-6">
@@ -60,7 +65,7 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
           const detail = details[i];
           const reason = detail ? cleanStanceReason(detail.reason) : null;
           const isOpen = expanded.includes(turn);
-          const panelId = `turn-detail-${turn}`;
+          const panelId = `${idPrefix}turn-detail-${turn}`;
 
           const marker = (
             <div
@@ -76,7 +81,7 @@ export default function TurnTimeline({ annotations, details = [], expanded = [],
           );
 
           return (
-            <div key={i} id={turnRowId(turn)} data-testid={`turn-row-${turn}`} className="relative scroll-mt-24">
+            <div key={i} id={turnRowId(turn, idPrefix)} data-testid={`turn-row-${turn}`} className="relative scroll-mt-24">
               {marker}
               {detail ? (
                 <button

@@ -1985,6 +1985,98 @@ rec('── 14. Replay from a turn ──');
   await page.locator('[data-testid="replay-group"]').scrollIntoViewIfNeeded();
   await check('replay / history nesting'); await shot('14f-history-replay');
   await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
+
+  // PR15: replay from History. The original game was saved with its sealed session (the token,
+  // one MAC per turn, when it started); History's session detail offers Replay from here
+  {
+    const savedOriginal = await page.evaluate((id) => JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').find(s => s.id === id), original.id);
+    const seal = savedOriginal && savedOriginal.sealedSession;
+    assert(seal && seal.token === originalToken && Array.isArray(seal.replyMacs) && seal.replyMacs.length === 6 && typeof seal.startedAt === 'number'
+        && Date.now() - seal.startedAt < 60 * 60 * 1000 && seal.strategyChoice === 'random' && seal.scenario === SALARY_BRIEFING,
+      `RH0. a finished game is saved with its sealed session (token, 6 MACs, start, the Random choice, the scenario text) ${JSON.stringify(seal && { macs: seal.replyMacs.length, choice: seal.strategyChoice, tokenOk: seal.token === originalToken })}`);
+    await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(700);
+    await page.getByTestId('history-mode').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(300);
+    const card = page.locator('[data-testid="replay-group"]').locator('xpath=preceding-sibling::div[1]');
+    await card.locator('button').first().click(); await page.waitForTimeout(400);
+    const rows = await card.evaluate((el) => ({
+      turns: !!el.querySelector('[data-testid="session-replay-turns"]'),
+      notes: !!el.querySelector('[data-testid="session-turn-notes"]'),
+      replay: [...el.querySelectorAll('[data-testid^="replay-from-"]')].map(b => b.getAttribute('data-testid')),
+      startOver: el.querySelectorAll('[data-testid^="start-over-"]').length,
+      tooOld: !!el.querySelector('[data-testid="history-replay-too-old"]'),
+    }));
+    assert(rows.turns && !rows.notes && JSON.stringify(rows.replay) === JSON.stringify(['replay-from-2', 'replay-from-3', 'replay-from-4', 'replay-from-5', 'replay-from-6'])
+        && rows.startOver === 0 && !rows.tooOld,
+      `RH1. History's session detail shows the turn rows with "Replay from here" on turns 2-6 (turn 1 would be a new session) ${JSON.stringify(rows)}`);
+    await card.scrollIntoViewIfNeeded();
+    await check('replay from history / session detail'); await shot('14g-history-replay-rows');
+
+    const bodiesBefore = allApiBodies.length, ev0 = eventBodies.length;
+    await card.getByTestId('replay-from-5').click(); await page.waitForTimeout(600);
+    const restored = await page.evaluate(() => ({
+      users: [...document.querySelectorAll('[data-testid="bubble-user"]')].map(b => b.textContent.replace(/\s+/g, ' ').trim()),
+      them: document.querySelectorAll('[data-testid="bubble-assistant"]').length,
+      banner: (document.querySelector('[data-testid="replay-banner"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
+      strategy: (document.querySelector('[data-testid="replay-strategy"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
+      input: document.querySelector('textarea')?.value ?? null,
+      snap: JSON.parse(sessionStorage.getItem('tablestakes-inprogress') || 'null'),
+    }));
+    const startedEvent = eventBodies.slice(ev0).find(e => e.e === 'replay_started');
+    assert(restored.users.length === 4 && restored.them === 4 && /Replay from turn 5/.test(restored.banner) && restored.strategy === `They are playing ${STRATEGY_LABELS[actual]}.`
+        && restored.input === '' && allApiBodies.length === bodiesBefore
+        && restored.snap && restored.snap.v === 6 && restored.snap.turnNumber === 4 && restored.snap.replay && restored.snap.replay.fromTurn === 5
+        && restored.snap.replay.of === original.id && restored.snap.sessionToken === originalToken && restored.snap.replyMacs.length === 4
+        && restored.snap.strategyChoice === 'random' && restored.snap.scenario === SALARY_BRIEFING
+        && startedEvent && JSON.stringify(startedEvent.p) === JSON.stringify({ mode: 'personal', from_turn: 5 }),
+      `RH2. "Replay from here" on turn 5 from History restores turns 1-4 (no request), shows the revealed strategy, and resumes as a replay naming the original ${JSON.stringify({ users: restored.users.length, banner: restored.banner.slice(0, 40), strategy: restored.strategy, snap: restored.snap && { t: restored.snap.turnNumber, of: restored.snap.replay && restored.snap.replay.of, macs: restored.snap.replyMacs.length }, startedEvent })}`);
+    await check('replay from history / restored at turn 5'); await shot('14h-history-replay-restored');
+
+    turnBodies = [];
+    let watcher = null;
+    for (let t = 5; t <= 6; t++) {
+      await page.locator('textarea').last().fill(`History replay turn ${t}: base fixed this cycle, 170K from January works for me.`);
+      await page.keyboard.press('Enter');
+      if (t === 6) watcher = watchReveal();
+      await page.waitForTimeout(850);
+    }
+    const rv = await watcher;
+    await page.getByTestId('replay-comparison').waitFor({ timeout: 8000 }); await page.waitForTimeout(400);
+    const sent = allApiBodies.slice(bodiesBefore);
+    const turns = sent.filter(b => b.type === 'turn');
+    const debriefs = sent.filter(b => b.type === 'debrief');
+    const before = (await page.getByTestId('replay-before-line').textContent().catch(() => '')) || '';
+    const saved = await latestSession();
+    assert(turns.map(b => b.turnNumber).join(',') === '5,6' && turns.every(b => b.sessionToken === originalToken && b.replyMacs.length === b.turnNumber - 1)
+        && rv && !rv.question && debriefs.length === 1 && !('guess' in debriefs[0])
+        && before === savedOriginal.turns[4].userMessage
+        && saved.replayOf === original.id && saved.replayFromTurn === 5 && saved.sealedSession && saved.sealedSession.token === originalToken,
+      `RH3. the History replay plays turns 5-6 in the same sealed session, never asks or sends the guess, and is saved under the original ${JSON.stringify({ turns: turns.map(b => [b.turnNumber, b.replyMacs.length]), question: rv && rv.question, debriefKeys: debriefs.map(b => Object.keys(b).sort().join('|')), replayOf: saved.replayOf, from: saved.replayFromTurn })}`);
+    await check('replay from history / review'); await shot('14i-history-replay-review');
+    await reset();
+
+    // A session past its 24 hours: the sealed session is removed on read and History says so
+    await page.evaluate((id) => {
+      const all = JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]');
+      const s = all.find(x => x.id === id);
+      s.sealedSession.startedAt = Date.now() - 25 * 60 * 60 * 1000;
+      s.timestamp = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+      localStorage.setItem('tablestakes_sessions', JSON.stringify(all));
+    }, original.id);
+    await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(700);
+    await page.getByTestId('history-mode').getByRole('button', { name: 'Personal' }).click(); await page.waitForTimeout(300);
+    const oldCard = page.locator('[data-testid="replay-group"]').locator('xpath=preceding-sibling::div[1]');
+    await oldCard.locator('button').first().click(); await page.waitForTimeout(400);
+    const expired = await oldCard.evaluate((el, id) => ({
+      replay: el.querySelectorAll('[data-testid^="replay-from-"]').length,
+      tooOld: (el.querySelector('[data-testid="history-replay-too-old"]')?.textContent || '').trim(),
+      notes: !!el.querySelector('[data-testid="session-turn-notes"]'),
+      stored: 'sealedSession' in (JSON.parse(localStorage.getItem('tablestakes_sessions') || '[]').find(x => x.id === id) || {}),
+    }), original.id);
+    assert(expired.replay === 0 && expired.tooOld === 'This session is too old to replay. Start a new one.' && expired.notes && !expired.stored,
+      `RH4. a session past its 24 hours shows "This session is too old to replay. Start a new one." instead of the buttons, and its token and MACs are removed from storage ${JSON.stringify(expired)}`);
+    await check('replay from history / too old'); await shot('14j-history-replay-too-old');
+    await page.getByRole('button', { name: 'Back to setup' }).click(); await page.waitForTimeout(400);
+  }
 }
 
 // ── F8: a resumed game's next turn passes the real route's validation ──

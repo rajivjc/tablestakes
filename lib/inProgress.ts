@@ -47,8 +47,10 @@ export interface InProgressPrepPlan {
 /** Matches the server's session lifetime: an older snapshot could not be continued. */
 export const IN_PROGRESS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-const TOKEN_PATTERN = /^s1\.[A-Za-z0-9_-]{40,1000}$/;
-const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/** The shape of a sealed session token (opaque to the browser). Also checked on saved sessions. */
+export const TOKEN_PATTERN = /^s1\.[A-Za-z0-9_-]{40,1000}$/;
+/** The shape of one reply MAC. */
+export const MAC_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 /** The snapshot version written now. */
 export const IN_PROGRESS_VERSION = 6;

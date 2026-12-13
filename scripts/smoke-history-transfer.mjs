@@ -246,6 +246,42 @@ expectTrue('History still on screen', await page.getByRole('heading', { name: 'H
 expectTrue('no page errors from malformed data', consoleErrors.length === errorsBefore, consoleErrors.slice(errorsBefore).join(' | '));
 await check('malformed card expanded'); await shot('07-malformed');
 
+// ── 8. A finished game's sealed session (replay from History) never leaves the browser ──
+rec('── 8. Sealed sessions: kept 24 hours, never exported or imported ──');
+{
+  const TOKEN = 's1.' + 'T'.repeat(80);
+  const macs = Array.from({ length: 6 }, (_, i) => String.fromCharCode(66 + i).repeat(43));
+  const scorecard = { rubricVersion: 2, competencies: ['discovery', 'listening', 'value', 'objections', 'positions', 'closing'].map((id) => ({ id, level: 0, evidence: [], why: 'Not observed.' })),
+    rewrites: [], nextTime: 'Ask one question before your number.', languageFlags: [] };
+  const sealedGame = (id, startedAt) => makeSession(id, new Date(Date.now() - 60 * 60 * 1000).toISOString(), 0, `Sealed ${id}`, {
+    schemaVersion: 3, mode: 'personal', score: null, scorecard,
+    sealedSession: { token: TOKEN, replyMacs: macs, startedAt, strategyChoice: 'random', scenario: 'A seeded scenario.' },
+  });
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SESSIONS_KEY, JSON.stringify([sealedGame('fresh', Date.now() - 60 * 60 * 1000), sealedGame('stale', Date.now() - 25 * 60 * 60 * 1000)])]);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(600);
+  const kept = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '[]').map((x) => [x.id, 'sealedSession' in x]), SESSIONS_KEY);
+  expectTrue('a sealed session under 24 hours is kept; one over 24 hours is removed from storage on read',
+    JSON.stringify(kept) === JSON.stringify([['fresh', true], ['stale', false]]), JSON.stringify(kept));
+  const dl = page.waitForEvent('download', { timeout: 10000 });
+  await exportBtn.click();
+  const file = await dl;
+  const sealedPath = path.join(OUT, 'sealed-' + file.suggestedFilename());
+  await file.saveAs(sealedPath);
+  const text = fs.readFileSync(sealedPath, 'utf8');
+  const parsed = JSON.parse(text);
+  expectTrue('the export carries no session token or reply MACs', parsed.sessions.length === 2 && !text.includes(TOKEN) && !text.includes('sealedSession') && !text.includes(macs[0]),
+    `sessions=${parsed.sessions.length}`);
+  // An import ignores a sealed session in the file
+  await page.evaluate((k) => localStorage.removeItem(k), SESSIONS_KEY);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /History/ }).first().click(); await page.waitForTimeout(500);
+  const msg8 = await importFile('sealed.json', JSON.stringify(exportFile([sealedGame('in-file', Date.now() - 60 * 1000)])));
+  const imported = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '[]'), SESSIONS_KEY);
+  expectTrue('an import ignores a sealed session in the file (the session itself is imported)',
+    msg8.startsWith('Imported 1 session,') && imported.length === 1 && !('sealedSession' in imported[0]) && !JSON.stringify(imported).includes(TOKEN), msg8);
+}
+
 await browser.close();
 rec('');
 expectTrue('no API calls made', apiCalls.length === 0, apiCalls.join(', '));

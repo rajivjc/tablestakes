@@ -81,6 +81,10 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/Personal wording/);
     expect(text).toMatch(/Client wording/);
     expect(text).toContain("1,450 / 1,450");
+    // The client packs run, with what it found
+    expect(text).toContain("Client packs · live run, 13 December 2026 · n = 240 judge calls (24 conversations × 10 runs) · client wording · temperature 0");
+    expect(text).toContain("1,670 / 1,670");
+    expect(text).toMatch(/On the strong scope-creep conversation the judge rated only closing, on every run/);
     expect(text).toContain("1,470 / 1,470");
     expect(text).toMatch(/4 \/ 8/);
     expect(text).toMatch(/3 \/ 8/);
@@ -105,7 +109,7 @@ describe("About page (server render)", () => {
     expect(text).toMatch(/graded against the one rubric competency it practises/);
     expect(text).toMatch(/Personal keeps the original 16/);
     // No live run of the drill grader yet: no numbers, and said plainly
-    expect(text).toMatch(/The client drill grader has had no run of its own yet: it is in validation\./);
+    expect(text).toMatch(/The client drill grader has no published run yet: it is in validation\./);
   });
 
   it("uses no emoji", () => {

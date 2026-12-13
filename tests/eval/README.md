@@ -202,6 +202,17 @@ Rho is over the 18 ranked fixtures; inversions over every (weak run, strong run)
 **Cost.** `EVAL_RUNS=10` is 240 calls: about $2.10 typical and $4.50 upper bound at $1/$5 per
 million tokens (the harness prints the estimate for the current fixtures and prices).
 
+**Live run, 13 December 2026** (`EVAL_SET=packs EVAL_MODE=client EVAL_RUNS=10`, 240 calls, 0 call
+errors, 0 parse failures; about $2.36 at the token counts measured: 946k input, 282k output).
+Agreement 100% and overall SD 0 on every fixture; verbatim 1,670/1,670, rewrites kept 510/510; 0%
+inversions; rho 0.902; minimal pairs 4/6 (listening, objections, positions and closing moved;
+`pair-qbr-mediocre-discovery-better` left discovery at 2 and `pair-renewal-strong-value-worse` left
+value at 2); order within the pack 4 of 5 packs with a mean for every tier
+(`qbr-mediocre` and `qbr-weak` tie at 42); quotes of the opening 0 returned, 0 kept;
+1 fixture with no overall: `scope-strong`, where every run observed closing only (level 3) and
+rated the other five 0. Latency p50 10.9s, p95 12.7s. Published on `/about`; follow-ups in
+`docs/STATUS.md` §5 #80 and #81.
+
 # Client drill grader eval
 
 Measures the client drill grader: how much its score for the same reply varies between runs, and

@@ -3082,6 +3082,74 @@ describe("wrap up from turn 4 (Client conversations)", () => {
       expect(res.status).toBe(200);
     }
   });
+
+  /**
+   * A Hard pack game with its curveball sealed on `cbTurn`, played to `turns` (wrapped up on the
+   * last turn when under six), then the debrief. Returns each turn's response, the negotiator
+   * prompt per turn, and the debrief request and response.
+   */
+  async function hardPackGame(cbTurn: number, turns: number) {
+    mockAll();
+    const curveball = CURVEBALLS[0];
+    const claims: SessionClaims = {
+      ...newSessionClaims({ mode: "client", packId: PACK }, "hard", "")!,
+      openingIndex: 0,
+      curveballId: curveball.id,
+      curveballTurn: cbTurn,
+    };
+    const opening = getServerPackById(PACK)!.openingLines[0];
+    const token = sealSession(claims)!;
+    const messages: Msg[] = [{ role: "assistant", content: opening }];
+    const macs: string[] = [openingMac(claims.sid, opening)!];
+    const replies: Record<string, unknown>[] = [];
+    const systems: string[] = [];
+    for (let t = 1; t <= turns; t++) {
+      messages.push({ role: "user", content: `Ask ${t}` });
+      mockCreate.mockClear();
+      const wrapUp = turns < 6 && t === turns ? { wrapUp: true } : {};
+      const res = await POST(makeRequest({ type: "turn", packId: PACK, turnNumber: t, messages, sessionToken: token, replyMacs: macs, ...wrapUp }, { ip: `198.51.100.${70 + cbTurn * 10 + turns}` }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      replies.push(json);
+      systems.push(lastNegotiatorSystem());
+      messages.push({ role: "assistant", content: json.message });
+      macs.push(json.replyMac);
+    }
+    mockCreate.mockClear();
+    const res = await POST(
+      makeRequest(
+        { type: "debrief", packId: PACK, isCustomScenario: false, messages, sessionToken: token, replyMacs: macs },
+        { ip: `198.51.100.${70 + cbTurn * 10 + turns}` }
+      )
+    );
+    expect(res.status).toBe(200);
+    return { curveball, replies, systems, debriefSystem: callArgs()[0].system as string, debrief: await res.json() };
+  }
+
+  it("skips the curveball when the user wraps up on its turn: not in the reply, the review or the judge's prompt", async () => {
+    const g = await hardPackGame(4, 4);
+    expect(g.systems[3]).not.toContain("<curveball>");
+    expect(g.systems[3]).not.toContain(g.curveball.promptInstruction);
+    for (const r of g.replies) expect(r).not.toHaveProperty("curveball");
+    expect(g.debriefSystem).not.toContain("An unexpected development (");
+    expect(g.debrief).not.toHaveProperty("curveball");
+  });
+
+  it("keeps a curveball that landed before the wrap-up turn", async () => {
+    for (const [cbTurn, turns] of [[3, 4], [4, 5]]) {
+      const g = await hardPackGame(cbTurn, turns);
+      expect(g.systems[cbTurn - 1]).toContain("<curveball>");
+      expect(g.replies[cbTurn - 1].curveball).toBe(g.curveball.id);
+      expect(g.debriefSystem).toContain(`An unexpected development ("${g.curveball.label}") was introduced`);
+      expect(g.debrief.curveball).toEqual({ id: g.curveball.id, turn: cbTurn });
+    }
+  });
+
+  it("a six-turn Hard game keeps its curveball as before", async () => {
+    const g = await hardPackGame(4, 6);
+    expect(g.systems[3]).toContain("<curveball>");
+    expect(g.debrief.curveball).toEqual({ id: g.curveball.id, turn: 4 });
+  });
 });
 
 /**

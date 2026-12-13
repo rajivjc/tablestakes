@@ -64,7 +64,7 @@ const PROMPT_DESIGN: Item[] = [
   {
     term: "The curveball",
     detail:
-      "On Hard, one of six events (budget cut, competing offer, deadline moved up, scope change, stakeholder objection, market shift) lands on turn 3 or 4. The opponent is told to weave it in without announcing it. The debrief is told which one it was, as context for its notes.",
+      "On Hard, one of six events (budget cut, competing offer, deadline moved up, scope change, stakeholder objection, market shift) lands on turn 3 or 4. The opponent is told to weave it in without announcing it. The debrief is told which one it was, as context for its notes. If you wrap up a client conversation on the curveball's turn, it is skipped, so the game never ends on a development you had no turn to answer.",
   },
   {
     term: "Role assignment is explicit",

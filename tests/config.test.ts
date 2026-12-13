@@ -152,7 +152,8 @@ describe("import detection", () => {
 
 describe("request payloads", () => {
   it("the client no longer sends fields the server ignores", () => {
-    const page = fs.readFileSync(path.join(ROOT, "app/page.tsx"), "utf8");
+    // The request bodies are built in lib/useGame.ts (moved out of the page)
+    const page = ["app/page.tsx", "lib/useGame.ts"].map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
     expect(page).not.toMatch(/totalTurns\s*:/);
     expect(page).not.toMatch(/strategyLabel\s*:\s*activeStrategy/);
     expect(page).not.toMatch(/strategyDescription/);

@@ -9,6 +9,8 @@ import { TypingIndicator } from "@/components/ChatBubble";
 import ChatTranscript from "@/components/ChatTranscript";
 import { ReplayBanner } from "@/components/ReplayComparison";
 import DebriefFailureCard from "@/components/DebriefFailureCard";
+import { VoiceButton, VoiceStatus } from "@/components/VoiceInput";
+import { useSpeechInput } from "@/lib/useSpeechInput";
 
 /**
  * The conversation: the momentum (or client stance) meter, the pinned brief, the transcript, and
@@ -57,6 +59,17 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const failureCardRef = useRef<HTMLDivElement>(null);
+  // Voice input fills the reply box; the user still reads, edits and sends it
+  const speech = useSpeechInput({
+    value: userInput,
+    onChange: setUserInput,
+    onDone: () => inputRef.current?.focus(),
+  });
+  // Every send stops the microphone first, so no late words land in the cleared box
+  const send = (text?: string) => {
+    speech.cancel();
+    sendTurn(text);
+  };
 
   const completedTurns = Math.max(0, momentumHistory.length - 1);
   const lastDelta = lastDeltaOf(momentumHistory);
@@ -87,7 +100,7 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      sendTurn();
+      send();
     }
   };
 
@@ -226,7 +239,7 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
               <p role="alert" className="flex-1 text-xs text-red-400">{error}</p>
               {(failedTurnText || openFailed) && (
                 <button
-                  onClick={() => (failedTurnText ? sendTurn(failedTurnText) : activePack && openConversation(activePack.id))}
+                  onClick={() => (failedTurnText ? send(failedTurnText) : activePack && openConversation(activePack.id))}
                   disabled={isLoading}
                   className="shrink-0 min-h-[44px] min-w-[44px] px-3 rounded-lg text-xs font-mono uppercase tracking-wide text-gray-200 border border-subtle hover:border-muted transition-colors disabled:opacity-50"
                 >
@@ -241,6 +254,8 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
               value={userInput}
               onChange={(e) => setUserInput(e.target.value)}
               onKeyDown={handleKeyDown}
+              // While the mic listens the box shows what is heard; edit it after Stop
+              readOnly={speech.status === "listening"}
               placeholder={
                 awaitingOpening
                   ? "The client speaks first..."
@@ -252,16 +267,24 @@ export default function NegotiationScreen({ game }: { game: GameController }) {
               }
               rows={2}
               disabled={isLoading}
+              aria-label="Your reply"
               className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none disabled:opacity-50"
             />
+            <VoiceButton speech={speech} disabled={isLoading || awaitingOpening} fieldLabel="your reply" />
             <button
               data-testid="send-button"
-              onClick={() => sendTurn()}
+              onClick={() => send()}
               disabled={!userInput.trim() || isLoading || awaitingOpening}
               className="btn-primary px-4 py-3 rounded-xl text-sm shrink-0 disabled:bg-none disabled:bg-subtle disabled:text-gray-300 disabled:!opacity-100"
             >
               {turnNumber === TOTAL_TURNS - 1 ? (isClient ? "Final reply" : "Final move") : "Send"}
             </button>
+          </div>
+          <div className="mt-2 space-y-1">
+            <p data-testid="reply-length-hint" className="text-[11px] text-muted">
+              Two or three sentences is enough.
+            </p>
+            <VoiceStatus speech={speech} />
           </div>
         </div>
       )}

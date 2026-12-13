@@ -58,6 +58,7 @@ const VALID: { [E in EventName]: EventProps[E] } = {
   pass_offer_clicked: {},
   replay_started: { mode: "personal", from_turn: 4 },
   replay_completed: { mode: "client", from_turn: 1 },
+  voice_used: {},
 };
 
 describe("scoreBucket", () => {
@@ -171,6 +172,9 @@ describe("isValidEvent", () => {
     ["replay without a mode", "replay_started", { from_turn: 4 }],
     ["replay with an unknown mode", "replay_completed", { mode: "drill", from_turn: 4 }],
     ["replay carrying a session id", "replay_started", { mode: "client", from_turn: 4, of: "orig-1" }],
+    ["voice_used carrying the words", "voice_used", { text: "we can do 40" }],
+    ["voice_used carrying a field", "voice_used", { field: "reply" }],
+    ["voice_used carrying a language", "voice_used", { lang: "en-GB" }],
   ])("rejects %s", (_label, event, props) => {
     expect(isValidEvent(event, props)).toBe(false);
   });

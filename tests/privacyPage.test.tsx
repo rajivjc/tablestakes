@@ -69,6 +69,18 @@ describe("Privacy page (server render)", () => {
     expect(text).not.toMatch(/We do not use analytics/);
   });
 
+  it("says voice input is transcribed by the browser's maker and TableStakes never receives audio", () => {
+    expect(text).toContain(
+      "Voice input is turned into text by your browser's maker (for example Google in Chrome, Apple in Safari). TableStakes never receives audio."
+    );
+    expect(html).toContain('data-testid="privacy-voice"');
+    expect(text).toMatch(/uses your browser's own speech recognition/);
+    expect(text).toMatch(/TableStakes never receives audio, and nothing is sent until you press Send/);
+    expect(text).toMatch(/whether you have seen the voice input note/);
+    expect(text).toMatch(/nothing you typed, said or the AI wrote/);
+    expect(text).toMatch(/Pressing the mic counts as one event, with no labels at all/);
+  });
+
   it("links to terms and uses no emoji", () => {
     expect(html).toContain('href="/terms"');
     expect(text).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);

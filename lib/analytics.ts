@@ -58,6 +58,8 @@ export interface EventProps {
   /** Replay from a turn of a finished game: started (from the review) and its review shown. */
   replay_started: { mode: AnalyticsMode; from_turn: number };
   replay_completed: { mode: AnalyticsMode; from_turn: number };
+  /** The voice input mic was pressed to start listening. Carries nothing: no text, no field. */
+  voice_used: Empty;
 }
 
 export type EventName = keyof EventProps;
@@ -109,6 +111,7 @@ const SCHEMA: { [E in EventName]: { [K in keyof EventProps[E]]-?: Check } } = {
   pass_offer_clicked: {},
   replay_started: { mode: oneOf(...MODES), from_turn: intIn(1, TOTAL_TURNS) },
   replay_completed: { mode: oneOf(...MODES), from_turn: intIn(1, TOTAL_TURNS) },
+  voice_used: {},
 };
 
 /** True when props has exactly the schema's keys and every value passes its check. */

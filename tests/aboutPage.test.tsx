@@ -126,6 +126,14 @@ describe("About page (server render)", () => {
     expect(text).not.toMatch(/in validation/);
   });
 
+  it("says the microphone is allowed for this site only, for voice input the browser transcribes", () => {
+    expect(text).toContain("Camera and location are switched off; the microphone is allowed for this site only, for voice input.");
+    expect(text).not.toMatch(/camera, microphone and location are switched off/);
+    expect(text).toMatch(/Voice input uses your browser's own speech recognition/);
+    expect(text).toMatch(/TableStakes never receives audio/);
+    expect(text).toContain("Only the words you sent are judged, typed or spoken into the reply box, where you can read and edit them before you send.");
+  });
+
   it("uses no emoji", () => {
     expect(text).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
   });

@@ -14,6 +14,8 @@ import ChatBubble, { TypingIndicator } from "@/components/ChatBubble";
 import { track, trackApiFailure, scoreBucket } from "@/lib/analytics";
 import { serviceUnavailableMessage } from "@/lib/serviceUnavailable";
 import type { Mode } from "@/lib/modes";
+import { VoiceButton, VoiceStatus } from "@/components/VoiceInput";
+import { useSpeechInput } from "@/lib/useSpeechInput";
 
 interface DrillActiveProps {
   drillType: DrillType;
@@ -78,6 +80,13 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const debriefRef = useRef<HTMLDivElement>(null);
+  // Voice input fills the reply box; the user still reads, edits and sends it
+  const speech = useSpeechInput({
+    value: userInput,
+    onChange: setUserInput,
+    onDone: () => inputRef.current?.focus(),
+  });
+  const { cancel: cancelSpeech } = speech;
 
   const drillInfo = DRILL_TYPES.find((d) => d.type === drillType);
 
@@ -97,6 +106,8 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
   const handleSubmit = useCallback(async () => {
     const trimmed = userInput.trim();
     if (!trimmed || submitted || isLoading) return;
+    // Stop the microphone first, so no late words land after the reply is sent
+    cancelSpeech();
 
     setUserResponse(trimmed);
     setSubmitted(true);
@@ -147,7 +158,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
     } finally {
       setIsLoading(false);
     }
-  }, [userInput, submitted, isLoading, scenario]);
+  }, [userInput, submitted, isLoading, scenario, cancelSpeech]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -157,6 +168,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
   };
 
   const handleTryAgain = () => {
+    cancelSpeech();
     const newScenario = nextScenario(drillType, mode, scenario.id);
     setScenario(newScenario);
     setUserInput("");
@@ -242,10 +254,14 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
               value={userInput}
               onChange={(e) => setUserInput(e.target.value)}
               onKeyDown={handleKeyDown}
+              // While the mic listens the box shows what is heard; edit it after Stop
+              readOnly={speech.status === "listening"}
               placeholder={PLACEHOLDER_TEXT[drillType]}
               rows={3}
+              aria-label="Your reply"
               className="flex-1 min-w-0 bg-surface-raised border border-subtle rounded-xl px-4 py-3 text-base text-gray-200 placeholder:text-muted focus:outline-none focus:border-accent/50 resize-none"
             />
+            <VoiceButton speech={speech} disabled={isLoading} fieldLabel="your reply" />
             <button
               onClick={handleSubmit}
               disabled={!userInput.trim() || isLoading}
@@ -254,6 +270,7 @@ export default function DrillActive({ drillType, onBack, onBackToDrills, mode = 
               Send
             </button>
           </div>
+          <VoiceStatus speech={speech} />
         </div>
       )}
 

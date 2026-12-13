@@ -35,6 +35,11 @@ export interface Prefs {
    * opens on the current mode. Changing the mode on setup clears it.
    */
   historyMode: Mode | null;
+  /**
+   * The voice input note (who turns speech into text) has been shown once in this browser.
+   * Present only when true; older values read as not shown.
+   */
+  voiceNoteSeen?: true;
 }
 
 export const DEFAULT_PREFS: Prefs = { planFirst: false, mode: DEFAULT_MODE, historyMode: null };
@@ -59,15 +64,20 @@ export function parsePrefs(raw: string | null | undefined): Prefs {
     planFirst: typeof p.planFirst === "boolean" ? p.planFirst : DEFAULT_PREFS.planFirst,
     mode: isMode(p.mode) ? p.mode : DEFAULT_PREFS.mode,
     historyMode: isMode(p.historyMode) ? p.historyMode : DEFAULT_PREFS.historyMode,
+    ...(p.voiceNoteSeen === true ? { voiceNoteSeen: true as const } : {}),
   };
 }
 
-/** The known fields only; historyMode is written only when History has its own choice. */
+/**
+ * The known fields only; historyMode is written only when History has its own choice, and
+ * voiceNoteSeen only once the note has been shown.
+ */
 export function serializePrefs(prefs: Prefs): string {
   return JSON.stringify({
     planFirst: prefs.planFirst,
     mode: prefs.mode,
     ...(isMode(prefs.historyMode) ? { historyMode: prefs.historyMode } : {}),
+    ...(prefs.voiceNoteSeen === true ? { voiceNoteSeen: true } : {}),
   });
 }
 

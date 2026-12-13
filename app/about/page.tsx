@@ -152,7 +152,7 @@ const NOT_THE_SCORE: string[] = [
   "Not for hiring, promotion or performance decisions about anyone.",
   "Not a prediction of how a real conversation will go. Six exchanges with a simulated client show part of a skill at best.",
   "Not checked by people. One model reads one transcript; no expert has rated these conversations.",
-  "Not about tone of voice, pace or timing. Only the words you typed are judged.",
+  "Not about tone of voice, pace or timing. Only the words you sent are judged, typed or spoken into the reply box, where you can read and edit them before you send.",
   "Not comparable with games from before the scorecard, which kept the earlier grader's single number. History marks those as Earlier scoring, keeps them out of the average and the trend line, and never shows a change between an Earlier scoring number and a scorecard number.",
 ];
 
@@ -275,7 +275,7 @@ const SAFETY: Item[] = [
   {
     term: "Security headers",
     detail:
-      "A Content Security Policy limits where scripts, styles, fonts and connections can come from. The app cannot be framed, and camera, microphone and location are switched off.",
+      "A Content Security Policy limits where scripts, styles, fonts and connections can come from. The app cannot be framed. Camera and location are switched off; the microphone is allowed for this site only, for voice input.",
   },
 ];
 
@@ -286,6 +286,7 @@ const PRIVACY: string[] = [
   "To generate replies and scores, your scenario and messages are sent to Anthropic's API for that request.",
   "A game in progress is kept in this tab's sessionStorage so a reload can resume it. It is cleared when the debrief arrives or you start over.",
   "Share result asks the server to draw an image from numbers and ids only: score, opponent, difficulty, scenario type and momentum. Nothing you wrote is sent.",
+  "Voice input uses your browser's own speech recognition: your browser's maker (for example Google in Chrome, Apple in Safari) turns speech into text in the reply box, and you read and send it. TableStakes never receives audio.",
   "Usage is counted as anonymous daily totals of fixed event names: no IP, no id, nothing you typed. Browsers with Global Privacy Control or Do Not Track send nothing.",
 ];
 

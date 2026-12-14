@@ -8,15 +8,22 @@ import {
   createSpeechSession,
   recognitionCtorOf,
   speechLang,
+  speechRefused,
+  subscribeSpeechRefused,
   type SpeechSession,
   type SpeechState,
 } from "@/lib/speechInput";
 
-/** "unknown" until the page has run in a browser (the server render shows no button and no hint). */
-export type SpeechSupport = "unknown" | "supported" | "unsupported";
+/**
+ * "unknown" until the page has run in a browser (the server render shows no button and no hint);
+ * "refused" once the browser has refused speech recognition itself on this page load.
+ */
+export type SpeechSupport = "unknown" | "supported" | "unsupported" | "refused";
 
 export interface SpeechInput extends SpeechState {
   support: SpeechSupport;
+  /** A touch screen (coarse pointer): the hint points to the keyboard's mic, not the computer's dictation. */
+  touch: boolean;
   /** The note on who transcribes: shown from the first press in this browser until the next press. */
   noteVisible: boolean;
   /** The mic button: start listening, or stop when listening. */
@@ -26,8 +33,11 @@ export interface SpeechInput extends SpeechState {
 }
 
 const noSubscribe = () => () => {};
-const browserSupport = (): SpeechSupport => (recognitionCtorOf(window) ? "supported" : "unsupported");
+const browserSupport = (): SpeechSupport =>
+  !recognitionCtorOf(window) ? "unsupported" : speechRefused() ? "refused" : "supported";
 const serverSupport = (): SpeechSupport => "unknown";
+const browserTouch = () => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+const serverTouch = () => false;
 
 /**
  * Push-to-talk into one text field. What is said is appended to the field as it is heard
@@ -44,7 +54,8 @@ export function useSpeechInput({
   /** Called when a session ends with something heard, e.g. to focus the field for editing. */
   onDone?: () => void;
 }): SpeechInput {
-  const support = useSyncExternalStore(noSubscribe, browserSupport, serverSupport);
+  const support = useSyncExternalStore(subscribeSpeechRefused, browserSupport, serverSupport);
+  const touch = useSyncExternalStore(noSubscribe, browserTouch, serverTouch);
   const [state, setState] = useState<SpeechState>(IDLE);
   const [noteVisible, setNoteVisible] = useState(false);
   const sessionRef = useRef<SpeechSession | null>(null);
@@ -67,7 +78,7 @@ export function useSpeechInput({
       return;
     }
     const Recognition = recognitionCtorOf(window);
-    if (!Recognition) return;
+    if (!Recognition || speechRefused()) return;
     // The note shows from the first press in this browser until the next press
     const firstUse = !readPrefs().voiceNoteSeen;
     setNoteVisible(firstUse);
@@ -95,5 +106,5 @@ export function useSpeechInput({
   // Leaving the screen stops the microphone
   useEffect(() => cancel, [cancel]);
 
-  return { support, ...state, noteVisible, toggle, cancel };
+  return { support, touch, ...state, noteVisible, toggle, cancel };
 }

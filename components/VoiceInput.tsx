@@ -1,16 +1,20 @@
 "use client";
 
+import { SPEECH_REFUSED } from "@/lib/speechInput";
 import type { SpeechInput } from "@/lib/useSpeechInput";
 
-/** Shown where the browser has no speech recognition (the keyboard's own dictation still works). */
+/** Shown on a touch screen where the browser has no speech recognition (the keyboard's own dictation still works). */
 export const VOICE_HINT = "To talk instead of typing, use your keyboard's mic.";
+/** The same on a computer: name the browsers that have it, and the system's own dictation. */
+export const VOICE_HINT_DESKTOP =
+  "Voice input works in Chrome, Edge and Safari. In this browser, type or use your computer's dictation.";
 export const VOICE_LISTENING = "Listening. Press stop when you're done.";
 /** Shown by the button the first time voice input is used in this browser. */
 export const VOICE_NOTE =
   "Your browser turns speech into text using its maker's service (for example Google in Chrome, Apple in Safari). TableStakes never receives audio.";
 
 /** The parts of the hook's result the view reads; tests render it with plain objects. */
-export type VoiceView = Pick<SpeechInput, "support" | "status" | "error" | "noteVisible" | "toggle">;
+export type VoiceView = Pick<SpeechInput, "support" | "touch" | "status" | "error" | "noteVisible" | "toggle">;
 
 function MicIcon() {
   return (
@@ -33,7 +37,8 @@ function StopIcon() {
 /**
  * The push-to-talk button beside a text field: a mic when idle, a stop square while listening.
  * A toggle: its accessible name stays the same and `aria-pressed` says whether it is listening.
- * Rendered only where the browser has speech recognition. It fills the field; it never sends.
+ * Rendered only where the browser has speech recognition and has not refused it on this page
+ * load. It fills the field; it never sends.
  */
 export function VoiceButton({
   speech,
@@ -70,15 +75,25 @@ export function VoiceButton({
 /**
  * The line under the field: listening (with a dot that pulses only when motion is allowed),
  * an error in one honest line, the first-use note on who transcribes, or, where the browser
- * has no speech recognition, the keyboard-mic hint. The listening and error lines sit in a
- * polite live region that is always present, so screen readers hear them change.
+ * has no speech recognition, a hint (the keyboard's mic on a touch screen; the browsers that
+ * have it and the computer's dictation elsewhere), and once the browser has refused speech
+ * recognition, that line in place of the mic. The listening and error lines sit in a polite
+ * live region that is always present, so screen readers hear them change.
  */
 export function VoiceStatus({ speech, hint = true }: { speech: VoiceView; hint?: boolean }) {
   if (speech.support === "unknown") return null;
-  if (speech.support === "unsupported") {
+  const still =
+    speech.support === "unsupported"
+      ? speech.touch
+        ? VOICE_HINT
+        : VOICE_HINT_DESKTOP
+      : speech.support === "refused" && speech.status !== "error"
+        ? SPEECH_REFUSED
+        : null;
+  if (still) {
     return hint ? (
       <p data-testid="voice-hint" className="text-[11px] text-muted">
-        {VOICE_HINT}
+        {still}
       </p>
     ) : null;
   }

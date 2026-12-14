@@ -2447,7 +2447,8 @@ rec('── 14. Replay from a turn ──');
 // ── 15. Voice input: push-to-talk fills the reply box; nothing is sent until Send ──
 // Headless Chromium has no working speech service. An init script reads localStorage
 // 'smoke-voice': 'fake' installs a fake recognition that hears an interim phrase, then the
-// final words on Stop; 'deny' fails with not-allowed; 'none' removes the constructors (the
+// final words on Stop; 'deny' fails with not-allowed; 'refuse' fails with service-not-allowed
+// (the browser refusing speech recognition itself); 'none' removes the constructors (the
 // unsupported path). Any other value leaves the browser as it is.
 rec('── 15. Voice input ──');
 await page.addInitScript(() => {
@@ -2464,7 +2465,7 @@ await page.addInitScript(() => {
     constructor() { this.onresult = null; this.onerror = null; this.onend = null; this.lang = ''; }
     start() {
       log.push(`start:${this.lang}:${this.continuous}:${this.interimResults}`);
-      if (flag === 'deny') { setTimeout(() => { this.onerror && this.onerror({ error: 'not-allowed' }); this.onend && this.onend(); }, 100); return; }
+      if (flag === 'deny' || flag === 'refuse') { const error = flag === 'deny' ? 'not-allowed' : 'service-not-allowed'; setTimeout(() => { this.onerror && this.onerror({ error }); this.onend && this.onend(); }, 100); return; }
       setTimeout(() => this.onresult && this.onresult({ results: list([['So the budget review', false]]) }), 150);
     }
     stop() {
@@ -2563,7 +2564,7 @@ await page.addInitScript(() => {
   await composer().fill('Typed first.');
   await micBtn().click(); await page.waitForTimeout(400);
   const v5 = await voiceState();
-  assert(v5.status === 'The microphone is blocked. Allow it for this site, or type instead.' && v5.value === 'Typed first.' && v5.button && v5.button.pressed === 'false',
+  assert(v5.status === "The microphone is blocked. Allow it in your browser's settings, or type instead." && v5.value === 'Typed first.' && v5.button && v5.button.pressed === 'false',
     `V7. a denied microphone shows one honest line and leaves the box as it was ${JSON.stringify({ status: v5.status, value: v5.value })}`);
   await check('voice / denied'); await shot('15b-voice-denied');
   // Sending the typed reply clears the error line: it does not follow the user into later turns
@@ -2573,13 +2574,39 @@ await page.addInitScript(() => {
   assert(turnBodies.length === 1 && turnBodies[0].messages[turnBodies[0].messages.length - 1].content === 'Typed first.' && v5b.status === '' && v5b.value === '',
     `V7b. sending the typed reply clears the error line ${JSON.stringify({ sent: turnBodies.length, status: v5b.status, value: v5b.value })}`);
 
-  // No speech recognition in this browser: no button, the keyboard-mic hint
+  // The browser refuses speech recognition itself: its own line, and the mic goes for this page load
+  await setVoice('refuse');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
+  await composer().fill('Typed again.');
+  await micBtn().click(); await page.waitForTimeout(400);
+  const v5r = await voiceState();
+  const refusedLine = "This browser won't transcribe speech for websites. Type, or use your device's dictation.";
+  assert(!v5r.button && v5r.status === refusedLine && v5r.value === 'Typed again.',
+    `V7c. a browser that refuses speech recognition shows its own line (not "blocked"), hides the mic, and leaves the box as it was ${JSON.stringify({ button: v5r.button, status: v5r.status, value: v5r.value })}`);
+  await check('voice / refused'); await shot('15b2-voice-refused');
+  turnBodies = [];
+  await page.getByTestId('send-button').click(); await page.waitForTimeout(900);
+  const v5s = await voiceState();
+  assert(turnBodies.length === 1 && !v5s.button && v5s.status === '' && v5s.hint === refusedLine,
+    `V7d. after sending, the mic stays hidden and the refusal stays as a still line ${JSON.stringify({ sent: turnBodies.length, button: v5s.button, status: v5s.status, hint: v5s.hint })}`);
+
+  // No speech recognition in this browser: no button; on a computer, the browsers that have it
   await setVoice('none');
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByTestId('resume-banner').getByRole('button', { name: 'Resume' }).click(); await page.waitForTimeout(600);
   const v6 = await voiceState();
-  assert(!v6.button && v6.hint === "To talk instead of typing, use your keyboard's mic." && v6.lengthHint === 'Two or three sentences is enough.',
-    `V8. without speech recognition there is no mic button, and a one-line hint to use the keyboard's mic ${JSON.stringify({ button: v6.button, hint: v6.hint })}`);
+  assert(!v6.button && v6.hint === "Voice input works in Chrome, Edge and Safari. In this browser, type or use your computer's dictation." && v6.lengthHint === 'Two or three sentences is enough.',
+    `V8. without speech recognition there is no mic button, and (fine pointer) a one-line hint naming the browsers that have it ${JSON.stringify({ button: v6.button, hint: v6.hint })}`);
+  {
+    // A touch screen gets the keyboard-mic hint instead
+    const touchCtx = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+    const touchPage = await touchCtx.newPage();
+    await touchPage.addInitScript(() => { for (const k of ['SpeechRecognition', 'webkitSpeechRecognition']) { try { delete window[k]; } catch {} try { window[k] = undefined; } catch {} } });
+    const coarse = await touchPage.evaluate(() => matchMedia('(pointer: coarse)').matches).catch(() => null);
+    await touchCtx.close();
+    assert(coarse === true, `V8b. an emulated phone reports a coarse pointer, so it gets the keyboard-mic hint (${coarse})`);
+  }
   await check('voice / unsupported'); await shot('15c-voice-unsupported');
 
   // The prep plan's three fields and the drill reply have it too

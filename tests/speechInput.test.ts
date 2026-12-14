@@ -2,8 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SPEECH_LANG,
   STOP_GRACE_MS,
+  MIC_BLOCKED,
+  SPEECH_REFUSED,
   createSpeechSession,
   joinSpeech,
+  resetSpeechRefusedForTests,
+  speechRefused,
+  subscribeSpeechRefused,
   recognitionCtorOf,
   speechErrorMessage,
   speechLang,
@@ -80,6 +85,7 @@ function startSession(base = "") {
 }
 
 beforeEach(() => {
+  resetSpeechRefusedForTests();
   FakeRecognition.instances = [];
   FakeRecognition.failStart = false;
   FakeRecognition.failStop = false;
@@ -129,14 +135,18 @@ describe("transcriptOf and joinSpeech", () => {
 
 describe("speechErrorMessage", () => {
   it("gives one honest line per error, and none for our own abort", () => {
-    expect(speechErrorMessage("not-allowed")).toBe("The microphone is blocked. Allow it for this site, or type instead.");
-    expect(speechErrorMessage("service-not-allowed")).toBe(speechErrorMessage("not-allowed"));
+    expect(speechErrorMessage("not-allowed")).toBe("The microphone is blocked. Allow it in your browser's settings, or type instead.");
+    expect(speechErrorMessage("not-allowed")).toBe(MIC_BLOCKED);
+    // The browser refusing speech recognition itself is not a blocked microphone: allowing it would not help
+    expect(speechErrorMessage("service-not-allowed")).toBe(SPEECH_REFUSED);
+    expect(SPEECH_REFUSED).not.toBe(MIC_BLOCKED);
+    expect(SPEECH_REFUSED).toMatch(/dictation/);
     expect(speechErrorMessage("no-speech")).toBe("No speech heard. Try again, or type instead.");
     expect(speechErrorMessage("audio-capture")).toBe("No microphone found. Type instead.");
     expect(speechErrorMessage("network")).toMatch(/speech service did not answer/);
     expect(speechErrorMessage("something-new")).toBe("Voice input stopped. Type instead.");
     expect(speechErrorMessage("aborted")).toBeNull();
-    for (const code of ["not-allowed", "no-speech", "audio-capture", "network", "language-not-supported", "x"]) {
+    for (const code of ["not-allowed", "service-not-allowed", "no-speech", "audio-capture", "network", "language-not-supported", "x"]) {
       const line = speechErrorMessage(code)!;
       expect(line.split(/\s+/).length).toBeLessThanOrEqual(14);
       expect(line).not.toMatch(/[!]|sorry|oops/i);
@@ -236,6 +246,42 @@ describe("createSpeechSession", () => {
     expect(last()).toEqual({ status: "error", error: speechErrorMessage("not-allowed") });
     expect(texts).toEqual([]);
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("error: a denied microphone does not mark speech recognition refused (allowing it and pressing again works)", () => {
+    const { rec } = startSession();
+    rec.fail("not-allowed");
+    rec.end();
+    expect(speechRefused()).toBe(false);
+  });
+
+  it("error: the browser refusing speech recognition ends in its own line and marks the page load refused", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeSpeechRefused(listener);
+    const { rec, last, onDone } = startSession("typed");
+    expect(speechRefused()).toBe(false);
+    rec.fail("service-not-allowed");
+    expect(listener).not.toHaveBeenCalled();
+    rec.end();
+    expect(last()).toEqual({ status: "error", error: SPEECH_REFUSED });
+    expect(speechRefused()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+    // A second refusal does not notify again
+    const second = startSession();
+    second.rec.fail("service-not-allowed");
+    second.rec.end();
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("error: a refusal followed by a later different error keeps the later line, and is not marked", () => {
+    const { rec, last } = startSession();
+    rec.fail("service-not-allowed");
+    rec.fail("network");
+    rec.end();
+    expect(last()).toEqual({ status: "error", error: speechErrorMessage("network") });
+    expect(speechRefused()).toBe(false);
   });
 
   it("error: no speech (the browser's error, or an end with nothing heard)", () => {

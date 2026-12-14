@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { VOICE_HINT, VOICE_LISTENING, VOICE_NOTE, VoiceButton, VoiceStatus, type VoiceView } from "@/components/VoiceInput";
+import { SPEECH_REFUSED } from "@/lib/speechInput";
+import { VOICE_HINT, VOICE_HINT_DESKTOP, VOICE_LISTENING, VOICE_NOTE, VoiceButton, VoiceStatus, type VoiceView } from "@/components/VoiceInput";
 import PrepScreen from "@/components/PrepScreen";
 import DrillActive from "@/components/DrillActive";
 
@@ -10,6 +11,7 @@ const noop = () => {};
 
 const view = (patch: Partial<VoiceView> = {}): VoiceView => ({
   support: "supported",
+  touch: true,
   status: "idle",
   error: null,
   noteVisible: false,
@@ -44,6 +46,10 @@ describe("VoiceButton", () => {
     expect(renderToStaticMarkup(<VoiceButton speech={view({ support: "unsupported" })} fieldLabel="x" />)).toBe("");
     expect(renderToStaticMarkup(<VoiceButton speech={view({ support: "unknown" })} fieldLabel="x" />)).toBe("");
   });
+
+  it("renders nothing once the browser has refused speech recognition on this page load", () => {
+    expect(renderToStaticMarkup(<VoiceButton speech={view({ support: "refused" })} fieldLabel="x" />)).toBe("");
+  });
 });
 
 describe("VoiceStatus", () => {
@@ -75,10 +81,28 @@ describe("VoiceStatus", () => {
     expect(VOICE_NOTE).toContain("TableStakes never receives audio.");
   });
 
-  it("where unsupported shows the keyboard-mic hint once (or not at all when asked)", () => {
+  it("where unsupported on a touch screen shows the keyboard-mic hint once (or not at all when asked)", () => {
     expect(text(renderToStaticMarkup(<VoiceStatus speech={view({ support: "unsupported" })} />))).toBe(VOICE_HINT);
     expect(VOICE_HINT).toBe("To talk instead of typing, use your keyboard's mic.");
     expect(renderToStaticMarkup(<VoiceStatus speech={view({ support: "unsupported" })} hint={false} />)).toBe("");
+  });
+
+  it("where unsupported on a computer names the browsers that have it and the computer's dictation", () => {
+    const html = renderToStaticMarkup(<VoiceStatus speech={view({ support: "unsupported", touch: false })} />);
+    expect(text(html)).toBe(VOICE_HINT_DESKTOP);
+    expect(html).toContain('data-testid="voice-hint"');
+    expect(VOICE_HINT_DESKTOP).toBe("Voice input works in Chrome, Edge and Safari. In this browser, type or use your computer's dictation.");
+    expect(renderToStaticMarkup(<VoiceStatus speech={view({ support: "unsupported", touch: false })} hint={false} />)).toBe("");
+  });
+
+  it("once refused: the refusal in the live line on the press that failed, then a still line in place of the mic", () => {
+    const failed = renderToStaticMarkup(<VoiceStatus speech={view({ support: "refused", status: "error", error: SPEECH_REFUSED })} />);
+    expect(failed).toContain('aria-live="polite"');
+    expect(text(failed)).toBe(SPEECH_REFUSED);
+    const later = renderToStaticMarkup(<VoiceStatus speech={view({ support: "refused" })} />);
+    expect(later).toContain('data-testid="voice-hint"');
+    expect(text(later)).toBe(SPEECH_REFUSED);
+    expect(renderToStaticMarkup(<VoiceStatus speech={view({ support: "refused" })} hint={false} />)).toBe("");
   });
 
   it("renders nothing before the page has run in a browser", () => {

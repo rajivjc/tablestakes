@@ -84,8 +84,14 @@ export function joinSpeech(base: string, spoken: string): string {
   return `${base} ${said}`;
 }
 
-/** Recognition error codes that mean the user (or the browser) said no to the microphone. */
-const BLOCKED = new Set(["not-allowed", "service-not-allowed"]);
+/** "not-allowed": the microphone permission was denied for this site. Allowing it and pressing again works. */
+export const MIC_BLOCKED = "The microphone is blocked. Allow it in your browser's settings, or type instead.";
+/**
+ * "service-not-allowed": the browser itself will not run speech recognition for websites here (on an
+ * iPhone, typically a browser other than Safari, the home-screen app, or Siri & Dictation turned off).
+ * Pressing again will not help, so the mic is hidden for the rest of the page load.
+ */
+export const SPEECH_REFUSED = "This browser won't transcribe speech for websites. Type, or use your device's dictation.";
 
 /**
  * One honest line per error code; null for "aborted" (our own cancel, not a failure).
@@ -93,7 +99,8 @@ const BLOCKED = new Set(["not-allowed", "service-not-allowed"]);
  */
 export function speechErrorMessage(code: string): string | null {
   if (code === "aborted") return null;
-  if (BLOCKED.has(code)) return "The microphone is blocked. Allow it for this site, or type instead.";
+  if (code === "not-allowed") return MIC_BLOCKED;
+  if (code === "service-not-allowed") return SPEECH_REFUSED;
   if (code === "no-speech") return "No speech heard. Try again, or type instead.";
   if (code === "audio-capture") return "No microphone found. Type instead.";
   if (code === "network") return "Your browser's speech service did not answer. Type instead.";
@@ -133,6 +140,35 @@ export interface SpeechSessionOptions {
   onDone?: () => void;
 }
 
+/*
+ * The browser refused speech recognition itself ("service-not-allowed") on this page load. Every
+ * field's mic reads it (through useSyncExternalStore), so all of them hide at once; a reload resets it.
+ */
+let refused = false;
+const refusedListeners = new Set<() => void>();
+
+export function speechRefused(): boolean {
+  return refused;
+}
+
+export function subscribeSpeechRefused(listener: () => void): () => void {
+  refusedListeners.add(listener);
+  return () => {
+    refusedListeners.delete(listener);
+  };
+}
+
+function markSpeechRefused() {
+  if (refused) return;
+  refused = true;
+  for (const listener of [...refusedListeners]) listener();
+}
+
+/** Tests only: forget an earlier refusal. */
+export function resetSpeechRefusedForTests() {
+  refused = false;
+}
+
 /** At most one session listens at a time across the page: starting one cancels the other. */
 let activeSession: SpeechSession | null = null;
 
@@ -147,6 +183,7 @@ export function createSpeechSession(options: SpeechSessionOptions): SpeechSessio
   let finished = false;
   let heard = false;
   let pendingError: string | null = null;
+  let pendingRefusal = false;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   let recognition: RecognitionLike | null = null;
 
@@ -165,6 +202,7 @@ export function createSpeechSession(options: SpeechSessionOptions): SpeechSessio
     finished = true;
     detach();
     if (activeSession === session) activeSession = null;
+    if (state.status === "error" && pendingRefusal) markSpeechRefused();
     onState(state);
     if (heard && state.status !== "error") onDone?.();
   };
@@ -228,7 +266,10 @@ export function createSpeechSession(options: SpeechSessionOptions): SpeechSessio
       if (finished) return;
       const message = speechErrorMessage(String(event?.error ?? ""));
       // A no-speech error after words were heard is not a failure: the words stay
-      if (message && !(event?.error === "no-speech" && heard)) pendingError = message;
+      if (message && !(event?.error === "no-speech" && heard)) {
+        pendingError = message;
+        pendingRefusal = event?.error === "service-not-allowed";
+      }
     };
     recognition.onend = () => end();
     onState({ status: "listening", error: null });

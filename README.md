@@ -52,8 +52,8 @@ overall score and the Delivery read are the app's own output.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/conversation.jpg" alt="A client conversation on a phone: the client stance meter at the top, the conversation, and the reply box with a microphone button" /></td>
-    <td width="50%"><img src="docs/images/drill.jpg" alt="A one-turn client drill on a phone, scored 84" /></td>
+    <td width="50%" align="center"><img width="320" src="docs/images/conversation.jpg" alt="A client conversation on a phone: the client stance meter at the top, the conversation, and the reply box with a microphone button" /></td>
+    <td width="50%" align="center"><img width="320" src="docs/images/drill.jpg" alt="A one-turn client drill on a phone, scored 84" /></td>
   </tr>
   <tr>
     <td><sub>A renewal with a 9% price rise, four turns in. The stance meter reads the client from

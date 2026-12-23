@@ -1,0 +1,12 @@
+# Changes to the guardrails themselves need the owner's review.
+# Takes effect once branch protection on main requires code-owner review.
+/.github/            @rajivjc
+/.claude/            @rajivjc
+/scripts/verify.sh   @rajivjc
+/CLAUDE.md           @rajivjc
+/REVIEW.md           @rajivjc
+/package.json        @rajivjc
+/package-lock.json   @rajivjc
+/tsconfig.json       @rajivjc
+/next.config.ts      @rajivjc
+/lib/server/         @rajivjc

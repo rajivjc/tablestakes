@@ -24,35 +24,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Lint
-        run: npm run lint
-      - name: Typecheck
-        run: npx tsc --noEmit
-      - name: Unit, route and component tests
-        run: npm test
-      - name: Debrief eval (mock client, no key)
-        run: npm run eval:debrief -- --yes
-        env:
-          EVAL_MOCK: "1"
-      - name: Debrief eval, client packs set (mock client, no key)
-        run: npm run eval:debrief -- --yes
-        env:
-          EVAL_MOCK: "1"
-          EVAL_SET: packs
-      - name: Debrief eval, client packs with a curveball or a plan (mock client, no key)
-        run: npm run eval:debrief -- --yes
-        env:
-          EVAL_MOCK: "1"
-          EVAL_SET: packs-context
-      - name: Client drill grader eval (mock client, no key)
-        run: npm run eval:drill -- --yes
-        env:
-          EVAL_MOCK: "1"
-      - name: Build
-        run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-      - name: No prompt material in the client bundle
-        run: npm run test:bundle
-        env:
-          REQUIRE_BUILD: "1"
+      # The one gate, the same script the pre-PR and Stop hooks run (see CLAUDE.md, "Verification").
+      # Lint, typecheck, tests, the four mock grader evals, build, then the bundle check.
+      - name: Verify
+        run: bash scripts/verify.sh
